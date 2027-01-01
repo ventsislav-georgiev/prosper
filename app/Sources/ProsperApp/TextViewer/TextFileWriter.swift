@@ -318,7 +318,7 @@ enum TextFileWriter {
         var read = 0
         while read < sweepLimit, let e = readdir(d) {
             read += 1
-            let raw = withUnsafeBytes(of: e.pointee.d_name) { Array($0.prefix(Int(e.pointee.d_namlen))) }
+            let raw = Array(UnsafeRawBufferPointer(start: UnsafeRawPointer(e) + MemoryLayout<dirent>.offset(of: \.d_name)!, count: Int(e.pointee.d_namlen)))   // in place: a record is shorter than the field
             // A name that is not UTF-8 never matches (decoding would name another file). readdir never yields a "/" in a name.
             let entry = String(decoding: raw, as: UTF8.self)
             guard entry.utf8.elementsEqual(raw), entry != keep,

@@ -120,7 +120,7 @@ struct KitPOSIXDirStream: KitDirStream {
         func next() -> (name: [UInt8]?, error: Int32) {
             errno = 0
             guard let e = readdir(d) else { return (nil, errno) }
-            return (withUnsafeBytes(of: e.pointee.d_name) { raw in Array(raw.prefix { $0 != 0 }) }, 0)
+            return (Array(UnsafeRawBufferPointer(start: UnsafeRawPointer(e) + MemoryLayout<dirent>.offset(of: \.d_name)!, count: Int(e.pointee.d_namlen))), 0)   // in place: a record is shorter than the field
         }
     }
 }

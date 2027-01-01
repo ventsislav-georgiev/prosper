@@ -56,7 +56,7 @@ enum PointerMapPassing {
         var seen = 0
         while seen < most, let entry = readdir(list) {
             seen += 1
-            let raw = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix(Int(entry.pointee.d_namlen))) }
+            let raw = Array(UnsafeRawBufferPointer(start: UnsafeRawPointer(entry) + MemoryLayout<dirent>.offset(of: \.d_name)!, count: Int(entry.pointee.d_namlen)))   // in place: a record is shorter than the field
             let name = String(decoding: raw, as: UTF8.self), id = String(name.dropFirst(persons.count))
             // The bytes too: a name that is no UTF-8 would be decoded to another one.
             guard name.hasPrefix(persons), UUID(uuidString: id)?.uuidString == id, name.utf8.elementsEqual(raw), name != keep else { continue }
