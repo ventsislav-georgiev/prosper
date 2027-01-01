@@ -20,6 +20,18 @@ signed anew on the Mac. It is the one program of Prosper that `LabBrakes.never` 
 
 A build without a team (self-signed, ad hoc) trusts nobody, so there Process Lab opens nothing.
 
+## The copy that is practised on (#3558)
+
+The program in the bundle is hardened, so macOS lets no program read its memory. At a press of Practice, and never otherwise, Prosper writes its bytes
+into `~/Library/Application Support/Prosper/Process Lab/Practice`, signs them there for nobody and without the hardened mark, reads that
+back, and starts the copy through macOS. It is never a child of Prosper: macOS would answer its questions with what Prosper may do. Only the
+process that macOS names, at exactly the path of the copy, is offered for opening, and the tool asks for it as for any other program. Nothing
+trusts "this is our copy". Switched off, the copy is taken away unless it runs.
+
+A limit: every step of ours opens the folders one below the other and follows no link, but `codesign` takes a path. In the moment between
+writing and signing, another program of the same person could put a link there, and `codesign` would sign again what it leads to. That was
+accepted: it opens nothing and starts nothing. Should Prosper ever have a way to start a program without its own permissions, `codesign` goes that way.
+
 ## What is checked where
 
 | Where | What |

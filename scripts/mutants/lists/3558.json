@@ -57,6 +57,14 @@
    "new": "        let pid: Int32\n",
    "filter": "ProcessLabPracticeTests/testTheWindowClosedInBetweenStartsNothing",
    "expect": "killed"
+  },
+  {
+   "name": "a-copy-that-runs-is-taken-away",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "guard isOff(), !hands.running().contains(where: { hands.path($0) == program }) else { return }",
+   "new": "guard isOff() else { return }",
+   "filter": "ProcessLabPracticeTests/testTheCopyIsTakenAwayOnlyIfItDoesNotRun",
+   "expect": "killed"
   }
  ]
 }
