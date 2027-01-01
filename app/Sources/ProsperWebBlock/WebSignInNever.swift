@@ -4,8 +4,8 @@
 ///
 /// Only the *sites* of a target are held against it: signing in through accounts.google.com is what this is for, and that
 /// host is shut to the block once the page has landed (#3355).
-enum WebSignInNever {
-    enum Reason: String, Sendable, CaseIterable {
+package enum WebSignInNever {
+    package enum Reason: String, Sendable, CaseIterable {
         /// The agent could add a passkey, a recovery address or a device, which stays after the login ends.
         case account
         /// The agent could make an administrator, or let itself into everything behind the company's sign-in.

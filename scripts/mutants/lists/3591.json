@@ -1,0 +1,33 @@
+{
+  "entry": 3591,
+  "filter": "WebSignInMissingTests|WebHostListsTests",
+  "mutants": [
+    {"name": "h2_the_hosts_of_the_target_count_too", "file": "app/Sources/ProsperWebBlock/WebSignInMissing.swift",
+     "old": "name.utf8.count <= Self.longest, !listed.contains(name) else", "new": "name.utf8.count <= Self.longest else",
+     "expect": "killed", "filter": "WebSignInMissingTests/testANameOfTheTargetAndWhatIsNoNameDoNotCount", "note": "a sign-in host after the landing would look as if it were missing"},
+    {"name": "h3_what_is_no_name_is_shown", "file": "app/Sources/ProsperWebBlock/WebSignInMissing.swift",
+     "old": "guard PasskeyAsk.name(name) == name else {", "new": "guard PasskeyAsk.name(name) != nil else {",
+     "expect": "killed", "filter": "WebSignInMissingTests/testANameOfTheTargetAndWhatIsNoNameDoNotCount", "note": "another spelling of a name"},
+    {"name": "h4_the_port_tells_without_the_password", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "no == .forbidden, case .success(let r) = WebProxyRequest.parse(whole, authorization: core.authorization), r.port == 443 { door.misses(r.host) }", "new": "no == .forbidden { door.misses(String(decoding: whole, as: UTF8.self).components(separatedBy: \" \").dropFirst().first?.components(separatedBy: \":\").first ?? \"\") }",
+     "expect": "killed", "filter": "WebProxyTests/testThePortTellsARefusedNameOnlyWithTheRightPassword", "note": "any program on this Mac could plant a name"},
+    {"name": "h5_pictures_take_the_places_of_pages", "file": "app/Sources/ProsperWebBlock/WebSignInMissing.swift",
+     "old": "let kind: WritableKeyPath<Group, [Name]> = use.isPart ? \\.parts : \\.pages", "new": "let kind: WritableKeyPath<Group, [Name]> = \\.parts",
+     "expect": "killed", "filter": "WebSignInMissingTests/testPicturesTakeNoPlaceOfAPageAndTheFirstStay", "note": "one list for both"},
+    {"name": "h6_a_made_event_counts", "file": "app/Sources/ProsperWebBlock/WebSignInMissing.swift",
+     "old": "if (!e.isTrusted || !(e.target instanceof HTMLElement)) return;", "new": "if (!(e.target instanceof HTMLElement)) return;",
+     "expect": "killed", "filter": "WebHostListsTests/testThePageAndTheGuardTellTheHostAndNothingElseOfTheAddress", "note": "the page could name any host without asking for it"},
+    {"name": "h6_the_whole_address_is_handed_over", "file": "app/Sources/ProsperWebBlock/WebSignInMissing.swift",
+     "old": "const host = url.hostname;", "new": "const host = url.href;",
+     "expect": "killed", "filter": "WebHostListsTests/testThePageAndTheGuardTellTheHostAndNothingElseOfTheAddress", "note": "Swift then drops it as no name"},
+    {"name": "h9_the_names_stay_after_the_hour", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "        for request in requests where request.over.map({ now - $0 >= Self.kept }) == true { request.missed = nil }\n", "new": "",
+     "expect": "killed", "filter": "WebSignInMissingTests/testClearTheSwitchAndAStuckBlockLetThemGoToo", "note": "of one whose block does not close"},
+    {"name": "h7_a_long_name_is_cut", "file": "app/Sources/ProsperApp/AgentWindow/AgentRefusedHosts.swift",
+     "old": "                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)", "new": "                    .textSelection(.enabled).lineLimit(1)",
+     "expect": "killed", "filter": "WebSignInMissingTests/testALongNameIsWholeAndWrapped", "note": "whose name it is stands at the end"},
+    {"name": "h1_what_comes_after_the_landing_stands_with_the_rest", "file": "app/Sources/ProsperWebBlock/WebSignInMissing.swift",
+     "old": "        if hasLanded { notes(", "new": "        if false { notes(",
+     "expect": "killed", "filter": "WebHostListsTests/testWhatIsAskedForByCommandIsNotNotedAndAfterTheLandingNoHostOfTheTargetIs", "note": "sec-1: an agent was working in the page then"}
+  ]
+}

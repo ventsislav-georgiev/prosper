@@ -136,6 +136,11 @@ package final class WebProxyPort: Sendable {
         }
     }
 
+    /// #3591: told the host of each request that had the right password, for port 443, and is not on the list. Of a sign-in only. On the proxy's queue.
+    private let missing = OSAllocatedUnfairLock<(@Sendable (String) -> Void)?>(initialState: nil)
+    func onMissing(_ told: @escaping @Sendable (String) -> Void) { missing.withLock { $0 = told } }
+    func misses(_ host: String) { missing.withLock { $0 }?(host) }
+
     func ends() { state.withLock { $0.isOver = true } }
     func refuses() { state.withLock { $0.refused += 1 } }
 
@@ -438,14 +443,18 @@ final class WebProxyPeer: @unchecked Sendable {
         let end = self.head.range(of: Data("\r\n\r\n".utf8))
         if (end?.upperBound ?? self.head.count) > self.core.limits.headBytes { return self.refuse(400) }
         guard let end else { return over ? close() : readHead() }
-        let request = WebProxyRequest.parse(self.head[..<end.lowerBound], authorization: self.core.authorization, names: self.names.now)
+        let whole = self.head[..<end.lowerBound]
+        let request = WebProxyRequest.parse(whole, authorization: self.core.authorization, names: self.names.now)
         self.head = Data(self.head[end.upperBound...])   // what came right behind it belongs to the tunnel
         switch request {
         case .success(let r):
             (self.request, self.host, self.port) = (r, r.host, r.port)
             core.admit(self)
         case .failure(.credential) where !asked: askForPassword()
-        case .failure(let no): self.refuse(no == .credential ? 403 : no.rawValue)
+        case .failure(let no):
+            // #3591: only the list refused it. Without the right password it is none of a page, so nothing is told.
+            if let door, no == .forbidden, case .success(let r) = WebProxyRequest.parse(whole, authorization: core.authorization), r.port == 443 { door.misses(r.host) }
+            self.refuse(no == .credential ? 403 : no.rawValue)
         }
     }
 

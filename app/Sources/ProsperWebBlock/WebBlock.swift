@@ -408,6 +408,10 @@ import WebKit
         view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
         passkeys = signIn.map { [view] in WebPasskeys($0, in: view) }
         if signIn == nil { view.configuration.userContentController.addUserScript(WebNoPasskeyScript.userScript()) }   // #3350
+        if let hosts {   // #3591
+            WebMissingNews.hears(view.configuration.userContentController, for: hosts)
+            port?.onMissing { [weak hosts] name in Task { @MainActor in hosts?.misses(name, .connection) } }
+        }
         guardian.block = self
     }
 
@@ -981,6 +985,8 @@ import WebKit
         // reload, a POST and each redirect. What wants a new window would become this page.
         if let block, !block.allows(url, inMainFrame: action.targetFrame?.isMainFrame != false) {
             block.blocked(url)
+            // #3591: an address an agent or the person gave is refused before it gets here (WebBlocks.open), so a page or a server asks.
+            block.hosts?.misses(url, inMainFrame: action.targetFrame?.isMainFrame != false)
             decisionHandler(.cancel)
             if isAppsLoad(action) { block.neverStarts() }
             if action.targetFrame?.isMainFrame == true { block.neverMoves(action.navigationType) }

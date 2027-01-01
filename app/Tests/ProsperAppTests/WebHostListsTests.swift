@@ -1106,3 +1106,144 @@ extension WebHostListsTests {
         XCTAssertEqual(seen(s).filter { $0.host == Self.sign }.count, asked, "and its frame stays shut")
     }
 }
+
+// MARK: - the hosts that were refused (#3591)
+
+extension WebHostListsTests {
+    /// What the page of `script` asks for, in order of the names.
+    private func told(_ names: [WebSignInMissing.Name]) -> [String] { names.map { "\($0.name) \($0.uses.map(\.rawValue).joined(separator: "+"))" }.sorted() }
+    /// An element of the page; "" when it went in.
+    private func adds(_ tag: String, _ url: String, to block: WebBlock, line: UInt = #line) async {
+        let key = tag == "link" ? "href" : "src"
+        let done = await js(block.view, "(() => { const e = document.createElement('\(tag)'); if ('\(tag)' === 'link') e.rel = 'stylesheet'; e.\(key) = '\(url)'; document.documentElement.append(e); return 'added'; })()")
+        XCTAssertEqual(done, "added", tag, line: line)
+    }
+    /// A picture of a host of its own: once that one is told, everything the page asked for before is told too.
+    private func fence(_ name: String, _ block: WebBlock, _ missing: WebSignInMissing, line: UInt = #line) async {
+        await adds("img", "https://\(name)/", to: block, line: line)
+        let came = await until { (missing.before.parts + missing.after.parts).contains { $0.name == name } }
+        XCTAssertTrue(came, "\(name) was not told", line: line)
+    }
+
+    func testThePageAndTheGuardTellTheHostAndNothingElseOfTheAddress() async throws {
+        let s = try site(), l = landing(s), (request, block) = try await opened(l), missing = try XCTUnwrap(request.missed)
+        XCTAssertTrue(missing.isEmpty)
+        XCTAssertTrue(l.commands.signIns.missing(row: request.id) == nil)
+        let window = hiddenWindow(block.view)   // WebKit loads no sound or video for a view without one
+        defer { block.view.removeFromSuperview(); window.close() }
+        for (tag, host) in [("script", "js.out.test"), ("link", "css.out.test"), ("img", "pic.out.test"), ("video", "film.out.test"), ("audio", "sound.out.test")] {
+            await adds(tag, "https://\(host)/secretpath/x?token=secretquery#secretpart", to: block)
+        }
+        await adds("iframe", "https://frame.out.test/secretpath?token=secretquery", to: block)
+        _ = await js(block.view, "location.href = 'https://page.out.test/secretpath?token=secretquery#secretpart', 1")
+        let came = await until { missing.count == 7 }
+        XCTAssertTrue(came, "\(missing.count) of 7")
+        XCTAssertEqual(told(missing.before.pages), ["frame.out.test frame", "page.out.test page"])
+        XCTAssertEqual(told(missing.before.parts), ["css.out.test style", "film.out.test media", "js.out.test script", "pic.out.test picture", "sound.out.test media"])
+        XCTAssertTrue(missing.after.isEmpty)
+        XCTAssertTrue(missing.before.parts.allSatisfy { $0.frame == nil }, "the page itself")
+
+        // Not for https on its usual port, and an address without a name.
+        await adds("img", "http://plain.out.test/", to: block)
+        await adds("img", "https://port.out.test:8443/", to: block)
+        await adds("img", "https://192.0.2.7/", to: block)
+        // Made by the page, for an element that loads nothing.
+        let made = await js(block.view, """
+        (() => { const e = document.createElement('script'); e.type = 'text/plain'; e.src = 'https://made.out.test/'; document.documentElement.append(e);
+          e.dispatchEvent(new Event('error')); e.dispatchEvent(new ErrorEvent('error', { message: 'x' })); return 'made'; })()
+        """)
+        XCTAssertEqual(made, "made")
+        await fence("fence.out.test", block, missing)
+        XCTAssertEqual(missing.before.parts.count, 6, "the fence alone: \(told(missing.before.parts))")
+        XCTAssertEqual(missing.before.unnamed, 1)
+
+        // Nothing of it in a reply, a line of the log, or what writes a value out.
+        var out = l.rig.notes.joined()
+        for (command, args) in [("web.sign_in", ["id": ControlJSON.string(request.id)]), ("web.list", [:])] { out += "\(try await l.send(command, args))" }
+        dump(request, to: &out)
+        dump(missing, to: &out)
+        dump(missing.before, to: &out)
+        dump(l.commands.signIns.rows, to: &out)
+        XCTAssertFalse(out.contains("out.test"))
+
+        // The port has one way in, and its name comes from another queue.
+        block.port?.misses("socket.out.test")
+        let atPort = await until { missing.before.parts.contains { $0.name == "socket.out.test" && $0.uses == [.connection] } }
+        XCTAssertTrue(atPort)
+    }
+
+    func testAPartInAFrameNamesTheHostOfTheFrameAndADocumentWrittenAnewIsHeard() async throws {
+        let s = try site(), l = landing(s), (request, block) = try await opened(l), missing = try XCTUnwrap(request.missed)
+        let u = "https://inner.out.test/x".addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        await adds("iframe", "https://\(Self.part)/go?way=image&u=\(u)", to: block)
+        let came = await until { missing.before.parts.last?.name == "inner.out.test" }
+        XCTAssertTrue(came)
+        XCTAssertEqual(missing.before.parts.last?.frame, Self.part)
+        _ = await js(block.view, "document.open(), document.write('<p>anew'), document.close(), 1")
+        await fence("anew.out.test", block, missing)
+    }
+
+    /// An agent's own load and the person's address line, and then the page's own move, before the landing and after it.
+    func testWhatIsAskedForByCommandIsNotNotedAndAfterTheLandingNoHostOfTheTargetIs() async throws {
+        let s = try site(), l = landing(s), (request, block) = try await opened(l), missing = try XCTUnwrap(request.missed), id = try XCTUnwrap(request.block)
+        func commands(_ line: UInt = #line) async throws {
+            let had = missing.count
+            for host in ["asked.out.test", Self.part] {
+                let reply = try await l.send("web.open", ["block": .string(id), "url": .string("https://\(host)/")])
+                XCTAssertEqual(reply.ok, false, line: line)
+                let state = await l.b.open(id, "https://\(host)/")
+                XCTAssertEqual(state, .refused("only addresses of this sign-in open here"), line: line)
+            }
+            XCTAssertEqual(missing.count, had, line: line)
+        }
+        try await commands()
+        _ = await js(block.view, "location.href = 'https://early.out.test/', 1")
+        let early = await until { missing.before.pages.last?.name == "early.out.test" }
+        XCTAssertTrue(early)
+
+        await moves(block, Self.sign, "/set")
+        try l.rig.sent(request)
+        await moves(block, Self.app, "/home")
+        await isIn(request, .signedIn)
+        try await commands()
+        for host in [Self.sign, "late.out.test"] { _ = await js(block.view, "location.href = 'https://\(host)/', 1") }
+        let late = await until { missing.after.pages.last?.name == "late.out.test" }
+        XCTAssertTrue(late)
+        for host in [Self.sign, Self.login] { await adds("img", "https://\(host)/x", to: block) }
+        await adds("iframe", "https://\(Self.sign)/frame", to: block)
+        await fence("fence.out.test", block, missing)
+        XCTAssertEqual(told(missing.after.names), ["fence.out.test picture", "late.out.test page"], "the sign-in hosts are refused on purpose")
+        XCTAssertEqual(told(missing.before.names), ["early.out.test page"])
+    }
+
+    func testOneDocumentTellsSixteenNamesAndAPageStillHasItsPlace() async throws {
+        let s = try site(), l = landing(s), (request, block) = try await opened(l), missing = try XCTUnwrap(request.missed)
+        _ = await js(block.view, "Array.from({ length: 40 }, (_, i) => { const e = new Image(); e.src = `https://p${i}.out.test/`; document.documentElement.append(e); }).length")
+        let full = await until { missing.before.parts.count == 16 }
+        XCTAssertTrue(full, "\(missing.before.parts.count)")
+        _ = await js(block.view, "location.href = 'https://needed.out.test/', 1")
+        let came = await until { missing.before.pages.last?.name == "needed.out.test" }
+        XCTAssertTrue(came)
+        XCTAssertFalse(missing.before.isMore, "the script told no seventeenth")
+        XCTAssertEqual(missing.before.unnamed, 0)
+    }
+
+    /// Any other block has nobody to tell, and hears nothing.
+    func testABlockThatIsNoSignInHasNoListener() async throws {
+        let s = try site(), b = blocks(s), signIn = try await opened(b, start())
+        let state = await b.open("b", "https://\(Self.app)/plain")
+        XCTAssertEqual(state, .loaded)
+        let plain = try XCTUnwrap(b.blocks["b"])
+        func has(_ block: WebBlock) async -> String {
+            let value = try? await block.view.evaluateJavaScript("String('missingScript' in (webkit.messageHandlers || {}))", in: nil, contentWorld: WebPageNews.world)
+            return value as? String ?? "nothing"
+        }
+        let inSignIn = block(signIn, hears: WebMissingNews.script.source), inPlain = block(plain, hears: WebMissingNews.script.source)
+        XCTAssertEqual([inSignIn, inPlain], [true, false])
+        let page = await js(signIn.view, "!!(window.webkit && webkit.messageHandlers && webkit.messageHandlers.missingScript)")
+        XCTAssertEqual(page, "false", "the page has no way to it")
+        let ours = await has(signIn)
+        XCTAssertNotEqual(ours, "nothing")
+    }
+    private func block(_ block: WebBlock, hears source: String) -> Bool { block.view.configuration.userContentController.userScripts.contains { $0.source == source } }
+}

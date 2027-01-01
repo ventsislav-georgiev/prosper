@@ -91,6 +91,9 @@ import SwiftUI
     func login(of block: String) -> String? { engine?.login(of: block) }
     func end(_ id: String) { engine?.end(row: id) }
     func refuse(_ id: String) { engine?.refuse(row: id) }
+    /// #3591: the hosts the page of a row was refused; nil: none.
+    func missing(_ id: String) -> WebSignInMissing? { engine?.missing(row: id) }
+    func clears(_ id: String) { engine?.clears(row: id) }
     /// The logins alone: an open request has its own button.
     func endAllLogins() { for row in rows where row.isLogin { end(row.id) } }
 }
@@ -104,6 +107,7 @@ enum AgentSignInText {
 
     static func line(_ row: WebSignInRow, time: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }) -> String {
         let session = OutsideText.shown(row.session, max: 60)
+        if row.isDone { return "\(session): \(words(row.state)). \(AgentRefusedText.kept)" }
         guard let since = row.since else { return "\(session): \(words(row.state))" }
         guard let ends = row.ends else { return "\(session): could not be closed. It has no way to the network any more." }
         return "\(session), since \(time(since)). Ends at \(time(ends)) unless it is used."
@@ -141,6 +145,7 @@ enum AgentSignInText {
 
     static func spoken(_ row: WebSignInRow) -> String {
         let session = OutsideText.shown(row.session, max: 60)
+        if row.isDone { return "Clear the hosts that were refused in the sign-in to \(row.target) of \(session)" }
         return row.isLogin ? "End the sign-in to \(row.target) of \(session)" : "Refuse the sign-in to \(row.target) for \(session)"
     }
 }
@@ -150,6 +155,8 @@ struct AgentSignInRows: View {
     @ObservedObject var signIns: AgentSignIns
     /// The switch "Browser pane for Claude".
     let browserPane: Bool
+    /// #3591: for the pictures of the tests: the refused hosts are unfolded from the start.
+    var opensRefused = false
 
     var body: some View {
         let rows = signIns.rows, phone = signIns.phone, isSet = phone.record != nil
@@ -198,12 +205,13 @@ struct AgentSignInRows: View {
             }
             ForEach(rows) { row in
                 NeonRow(row.target, subtitle: AgentSignInText.line(row)) {
-                    Button(row.isLogin ? AgentSignInText.end : AgentSignInText.refuse) {
-                        if row.isLogin { signIns.end(row.id) } else { signIns.refuse(row.id) }
+                    Button(row.isDone ? AgentRefusedText.clear : row.isLogin ? AgentSignInText.end : AgentSignInText.refuse) {
+                        if row.isDone { signIns.clears(row.id) } else if row.isLogin { signIns.end(row.id) } else { signIns.refuse(row.id) }
                     }
                     .buttonStyle(.neon).fixedSize()
                     .accessibilityLabel(AgentSignInText.spoken(row))
                 }
+                if let missing = signIns.missing(row.id) { AgentRefusedHosts(missing: missing, target: row.target, isOpen: opensRefused) }
             }
             if logins > 0 { caption(AgentSignInText.notTheSite) }
         }

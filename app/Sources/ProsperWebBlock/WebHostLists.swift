@@ -4,7 +4,9 @@ import WebKit
 /// #2921: the hosts of one sign-in as its walls hold them: the guard, the rule list and the port at the proxy each ask here. One
 /// for each sign-in, for as long as its block or a new view of it may come; WebBlocks keeps it. It only ever gets narrower.
 ///
-/// The names are on disk in one place, the compiled rule lists (WebRules), and never in a log or an error text.
+/// The names are on disk in one place, the compiled rule lists (WebRules), and never in a log or an error text. #3591: the names that are *not*
+/// on these lists and were asked for are in memory in one place more, WebSignInMissing. The entry of the sign-in holds it, and here is only the
+/// weak way to it (`start.missing`): it stays after these lists are gone, at most an hour after the end, and only Settings shows it.
 @MainActor package final class WebHostLists: PasskeyPrivate {
     /// Of the folder of its compiled lists; it tells nothing.
     nonisolated let id = UUID().uuidString.lowercased()
@@ -51,6 +53,16 @@ import WebKit
     func shutsLater(_ url: URL?) -> Bool {
         guard !hasLanded, let host = url.flatMap(WebAddress.host(of:)), !target.sites.contains(host) else { return false }
         return target.signIn.contains(host) || cookieless.contains(host)
+    }
+
+    /// #3591: a page asked for `name` and did not get it.
+    func misses(_ name: String, _ use: WebSignInMissing.Use, in frame: String? = nil) {
+        start.missing?.notes(name, use, in: frame, hasLanded: hasLanded)
+    }
+    /// The same of a move the guard refused. Nothing where another name on the lists would not help: http, another port, another scheme.
+    func misses(_ url: URL?, inMainFrame: Bool) {
+        guard let url, url.scheme?.lowercased() == "https", (url.port ?? 443) == 443, let host = WebAddress.host(of: url) else { return }
+        misses(host, inMainFrame ? .page : .frame)
     }
 
     func lands() { hasLanded = true }

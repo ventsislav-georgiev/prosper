@@ -70,6 +70,8 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     package let signIn: WebSignIn
     /// Told the id of the block before its page loads: the page may ask before `WebSignInSeams.open` has answered.
     package var began: @MainActor (_ block: String) -> Void = { _ in }
+    /// #3591: of the entry, which alone holds it.
+    weak var missing: WebSignInMissing?
     package nonisolated var sizes: KeyValuePairs<String, Int> { target.sizes }
 }
 
@@ -97,6 +99,8 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     package fileprivate(set) var why: String?
     /// What a reply says beside the state.
     package var reason: String? { why ?? (needsPerson ? WebSignIns.personsPage : nil) }
+    /// #3591: what its page was refused. For Settings alone: no reply, frame or log asks for it.
+    fileprivate(set) var missed: WebSignInMissing?
     /// The last state a reply told the agent.
     var told: WebSignInState?, toldPerson = false
 
@@ -134,7 +138,10 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     /// Of a login: since when, and when it ends unless a command uses it.
     package let since: Date?, ends: Date?
 
-    package var isLogin: Bool { since != nil }
+    /// #3591: it ended, and is only here for the hosts it was refused (`missing(row:)`).
+    package var isDone = false
+
+    package var isLogin: Bool { since != nil && !isDone }
 }
 
 /// #3253: the sign-ins agents asked for: one after the other, with their states and limits, and the logins they became.
@@ -414,6 +421,9 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         let soft = clock() + Self.untilQuestion, hard = soft + Self.forQuestion
         (request.target, request.soft, request.hard, request.until) = (target, soft, hard, soft)
         request.device = device
+        let missing = WebSignInMissing(target)
+        missing.changed = { [weak self] in self?.changed() }
+        request.missed = missing
         request.sleeps = seams.awake()
         let signIn = WebSignIn(hosts: target.asking, ends: hard, asks: { [weak self, weak request] question in
             guard let self, let request else { return question.refuse() }
@@ -425,7 +435,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         })
         turn(request, .page)
         arm()
-        let start = WebSignInStart(session: request.session, target: target, signIn: signIn, began: { [weak request] in request?.opening = $0 })
+        let start = WebSignInStart(session: request.session, target: target, signIn: signIn, began: { [weak request] in request?.opening = $0 }, missing: missing)
         Task {
             let block = await seams.open(start)
             opened(request, block)
@@ -503,11 +513,20 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     /// What is open and what is signed in, and a login whose block could not be closed: End tries again.
     package var rows: [WebSignInRow] {
         requests.compactMap { request in
-            guard !request.state.isOver || request.login != nil && request.block != nil else { return nil }
+            let isDone = request.state.isOver && (request.login == nil || request.block == nil)
+            guard !isDone || request.missed?.isEmpty == false else { return nil }
             let left = request.state == .signedIn ? (Self.unused - (clock() - request.used)) / .seconds(1) : nil
             return WebSignInRow(id: request.id, target: request.name, session: request.session, state: request.state, since: request.since,
-                                ends: left.map { date().addingTimeInterval($0) })
+                                ends: left.map { date().addingTimeInterval($0) }, isDone: isDone)
         }
+    }
+    /// #3591: the hosts the page of this row was refused; nil: none.
+    package func missing(row id: String) -> WebSignInMissing? { requests.first { $0.id == id }?.missed.flatMap { $0.isEmpty ? nil : $0 } }
+    /// "Clear" on the row of an ended one.
+    package func clears(row id: String) {
+        guard let request = requests.first(where: { $0.id == id }), request.state.isOver else { return }
+        request.missed = nil
+        arm()
     }
     /// A request is open, from the asking to the landing.
     package var hasOpen: Bool { current != nil }
@@ -529,6 +548,10 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
 
     /// The switch goes off, or every page is closed: requests and logins.
     package func endAll() {
+        // #3591: the names of ended ones too: `tick` does no more than this while the switch is off.
+        let hadNames = requests.contains { $0.missed != nil }
+        for request in requests { request.missed = nil }
+        defer { if hadNames { arm() } }
         // The line first, so that none of it has its turn.
         for request in requests.reversed() where !request.state.isOver { finish(request, .gone) }
     }
@@ -606,6 +629,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         guard !request.state.isOver else { return }
         if state == .refused { quiets(request) }
         (request.over, request.until, request.needsPerson) = (clock(), nil, false)
+        request.missed?.ends()
         if state == .failed, request.answered != nil, request.state != .signedIn { request.why = request.why ?? Self.broken }
         turn(request, state)
         letSleep(request)
@@ -685,6 +709,8 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
                 loadsAnew(request)
             }
         }
+        // #3591: also of one that stays below.
+        for request in requests where request.over.map({ now - $0 >= Self.kept }) == true { request.missed = nil }
         // One whose block is still there stays, for `isStuck` and for End.
         let ended = requests.filter { $0.state.isOver && $0.block == nil }
         let old = ended.filter { $0.over.map { now - $0 >= Self.kept } ?? true } + ended.dropLast(Self.mostKept)
@@ -692,15 +718,17 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         arm()
     }
 
-    /// Nothing runs while there is no request and no login.
+    /// Nothing runs while there is no request and no login, but for the end of the names of an ended one (#3591): one wait of at most an hour.
     private func arm() {
         defer { changed() }   // each step from one state to the next ends here
         timer?.cancel()
         timer = nil
         let now = clock(), open = requests.filter { !$0.state.isOver }
-        guard !open.isEmpty else { return }
+        let named = requests.compactMap { $0.missed?.isEmpty == false ? $0.over : nil }
+        guard !open.isEmpty || !named.isEmpty else { return }
         // Nobody tells of a session that ended before it had a block.
-        var next: Duration = open.contains { $0.state != .signedIn } ? .seconds(10) : .seconds(60)
+        var next: Duration = open.isEmpty ? Self.kept : open.contains { $0.state != .signedIn } ? .seconds(10) : .seconds(60)
+        for over in named { next = min(next, max(over + Self.kept - now, .zero)) }
         for case let until? in open.map({ $0.until }) + open.map({ $0.state == .sent ? $0.anewAt : nil }) { next = min(next, max(until - now, .zero)) }
         timer = Task { [weak self, nap, next] in
             await nap(next)
