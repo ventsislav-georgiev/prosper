@@ -98,9 +98,21 @@ The tool never pauses what is in `LabBrakes`. Whoever adds a program to Prosper 
 ## The map of pointers (#3467)
 
 `LabCall.mapStart` makes a map of the pointers of the opened program (`PointerMapJob`), never beside a search: whichever comes second is
-refused. `cancel` ends either. The map stays open in the tool (`LabMap`), which also searches it (below): of the map itself Prosper hears
+refused. `cancel` ends either. The map stays open in the tool (`LabMap`), which also searches it (below): of what is in the map Prosper hears
 numbers only. Its file loses its name as soon as it is open, so it goes with the tool, also in a crash. What a crash leaves before that is taken away at the
 next start, once it is a minute old. Nothing in Prosper asks for a map yet.
+
+## The open file of the map or of the paths (#3614)
+
+Prosper can hold the file of a saved start open. It never reads that file and never maps it, and of what is in it Prosper hears numbers only.
+One type holds it (`StageFile`): it can look at what the file is, send it and close it, and gives its number to nobody. Nothing in the app asks for
+one yet, and no script, no agent and no `ctl` has a way to it.
+
+Version 17 of the wire. `handMap(address)` and `handPaths` are answered by `handed(size)`, and the open file goes with the first byte of that frame.
+Nothing is made for it, and a map with names that a person gave stays in the tool. Each end looks at the file: open for reading only, a regular file
+of this user without a name, as long as was said, 20 GB at most. Both ends read this pipe with `recvmsg` alone (`StagePipe.receiveLoad`), as a plain
+read leaves a file that came along open in the reader. A file without a message that needs one, a message without its file, two files at once, or
+more than there is room for: all are closed and the pipe has ended. Who sent it is asked before that.
 
 ## The paths in it (#3478)
 

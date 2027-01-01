@@ -42,7 +42,8 @@ package enum LabWire {
     /// 14, #3570: a search, a list of regions and the texts can keep to changed pages, one byte more in the kinds of pages.
     /// 15, #3564: a look for texts says which forms it keeps and whose memory it goes through, a byte each.
     /// 16, #3600: several sets of results, each call and news of a search says which.
-    package static let version: UInt8 = 16
+    /// 17, #3614: the open file of a map or of a list of paths, which goes along with the first byte of its frame.
+    package static let version: UInt8 = 17
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     /// #3600: sets of results at a time. A fence against a fault of ours, no number a person meets.
@@ -80,6 +81,7 @@ package enum LabWire {
     /// What a row takes in the frame.
     static func size(_ row: LabRow) -> Int { 8 + says(row).count + 1 + 4 + row.old.count + 1 + (row.now.map { 4 + $0.count } ?? 0) }
 
+    /// Without the file of `handed`: LabOutbox sends that along.
     package static func frame(_ message: LabMessage) -> [UInt8] {
         let (kind, rest): (UInt8, [UInt8]) = switch message {
         case .ask: (1, [])
@@ -143,6 +145,8 @@ package enum LabWire {
         case .textsStop(let keeps): [22, keeps ? 1 : 0]
         case .texts(let number, let from, let count): [23] + bytes(number) + bytes(from) + bytes(count)
         case .dropSet(let set): [24] + bytes(set)
+        case .handMap(let address): [25] + bytes(address)
+        case .handPaths: [26]
         }
     }
 
@@ -272,6 +276,7 @@ package enum LabWire {
         case .heard: out = [16]
         case .paths(let page): out = [17] + paths(page)
         case .texts(let page): out = [18] + texts(page)
+        case .handed(let handed): out = [19] + bytes(handed.size)
         }
         return out
     }
@@ -343,7 +348,12 @@ package enum LabWire {
 }
 
 /// Takes any bytes in any pieces. After the first problem it stays broken, as StageDecoder.
-package struct LabDecoder: StageTaking, Sendable, SizesOnly {
+///
+/// #3614: a file belongs to the frame whose first byte it came with. A problem are: a file anywhere else, a second one in a read, one with a
+/// message that has none, and a message that needs one without it. Then every file here is let go, which closes it.
+package struct LabDecoder: StageTakingFiles, Sendable, SizesOnly {
+    /// Each with its place in `kept`.
+    private var files: [(at: Int, file: StageFile)] = []
     private var kept: [UInt8] = []
     private var problem: StageDecoder.Problem?
     private let longest: Int
@@ -355,24 +365,49 @@ package struct LabDecoder: StageTaking, Sendable, SizesOnly {
     package var isEmpty: Bool { kept.isEmpty }
     package var sizes: String { "\(kept.count) bytes" }
     package mutating func push(_ bytes: [UInt8]) { if problem == nil { kept += bytes } }
+    package mutating func push(_ load: StageLoad) {
+        guard problem == nil else { return }
+        switch load.cargo {
+        case .none: break
+        case .one(let file): files.append((kept.count, file))
+        case .tooMuch: return (problem, kept, files) = (.payload, [], [])
+        }
+        kept += load.bytes
+    }
+    /// The pipe has ended: no file is held for a message that will not come.
+    package mutating func close() { (kept, files) = ([], []) }
 
     package mutating func next() throws(StageDecoder.Problem) -> LabMessage? {
         if let problem { throw problem }
         do throws(StageDecoder.Problem) {
             while let message = try read() {
-                if !onlyLastWords || message.isLastWord { return message }
+                if !onlyLastWords || message.isLastWord { return message }   // else its file goes here too
             }
+            // The frame at the front is not whole, so all that came behind its first byte is a part of it.
+            guard files.allSatisfy({ $0.at == 0 }) else { throw .payload }
             return nil
         } catch {
-            (problem, kept) = (error, [])
+            (problem, kept, files) = (error, [], [])
             throw error
         }
+    }
+
+    /// The one that came with the frame of so many bytes that was just taken from the front.
+    private mutating func file(of count: Int) throws(StageDecoder.Problem) -> StageFile? {
+        var mine: StageFile?
+        while let first = files.first, first.at < count {
+            guard first.at == 0, mine == nil else { throw .payload }
+            mine = first.file
+            files.removeFirst()
+        }
+        for index in files.indices { files[index].at -= count }
+        return mine
     }
 
     private mutating func read() throws(StageDecoder.Problem) -> LabMessage? {
         guard let length = try StageFrame.length(kept, longest: longest),
               let body = try StageFrame.cut(&kept, length: length, version: LabWire.version) else { return nil }
-        var parts = LabParts(bytes: body, at: 2)
+        var parts = LabParts(bytes: body, at: 2, gift: try file(of: 4 + length))
         let message: LabMessage
         switch body[1] {
         case 1: message = .ask
@@ -401,12 +436,14 @@ package struct LabDecoder: StageTaking, Sendable, SizesOnly {
     }
 }
 
-/// The fields of one frame, from the front. Never reads past its end.
+/// The fields of one frame, from the front, and the file that came with it. Never reads past its end.
 private struct LabParts: SizesOnly {
     typealias Problem = StageDecoder.Problem
     let bytes: [UInt8]
     var at: Int
-    var isEmpty: Bool { at == bytes.count }
+    /// nil also once the message that needs it has it.
+    var gift: StageFile?
+    var isEmpty: Bool { at == bytes.count && gift == nil }
     var sizes: String { "\(bytes.count) bytes" }
 
     mutating func take(_ count: Int) throws(Problem) -> ArraySlice<UInt8> {
@@ -577,6 +614,8 @@ private struct LabParts: SizesOnly {
         case 22: return .textsStop(keeps: try flag())
         case 23: return .texts(number: try number(UInt32.self), from: try number(UInt64.self), count: try number(UInt16.self))
         case 24: return .dropSet(try number(UInt32.self))
+        case 25: return .handMap(try number(UInt64.self))
+        case 26: return .handPaths
         default: throw .payload
         }
     }
@@ -695,6 +734,11 @@ private struct LabParts: SizesOnly {
         case 16: return .heard
         case 17: return .paths(try paths())
         case 18: return .texts(try texts())
+        case 19:
+            let size = try number(UInt64.self)
+            guard let file = gift else { throw .payload }
+            gift = nil
+            return .handed(LabHanded(size: size, file: file))
         default: throw .payload
         }
     }
@@ -793,16 +837,22 @@ private struct LabParts: SizesOnly {
 }
 
 /// What waits to go out, in order. Nobody waits in here: `push` sends what fits and comes back. On one queue only.
+/// #3614: the file of a message is held here until the first byte of its frame went, and it with that, or until `close`.
 package final class LabOutbox: SizesOnly {
+    /// Each with the place of its frame in `bytes`.
+    private var files: [(at: Int, file: StageFile)] = []
     private var bytes: [UInt8] = []
     private var sent = 0
 
     package init() {}
     package var isEmpty: Bool { bytes.isEmpty }
+    /// The pipe has ended: nothing more goes out, and no file is held for it.
+    package func close() { (bytes, files, sent) = ([], [], 0) }
     package var sizes: String { "\(bytes.count) bytes" }
 
     /// false: the pipe is broken.
     package func send(_ message: LabMessage, to pipe: Int32) -> Bool {
+        if case .reply(_, .handed(let handed)) = message { files.append((bytes.count, handed.file)) }
         bytes += LabWire.frame(message)
         return push(to: pipe) != nil
     }
@@ -811,15 +861,22 @@ package final class LabOutbox: SizesOnly {
     package func push(to pipe: Int32) -> Int? {
         let from = sent
         while sent < bytes.count, sent - from < Int(StageWire.room) {
-            let start = sent, end = min(bytes.count, start + Int(StageWire.room))
+            let start = sent, file = files.first.flatMap { $0.at == start ? $0.file : nil }
+            // Not past the first byte of the next frame that has a file.
+            let end = min(files.first { $0.at > start }?.at ?? bytes.count, start + Int(StageWire.room))
             let (n, error) = bytes.withUnsafeBytes { all in
+                if let file { return file.send(UnsafeRawBufferPointer(rebasing: all[start..<end]), to: pipe) }
                 let n = Darwin.send(pipe, all.baseAddress.map { $0 + start }, end - start, 0)
                 return (n, errno)
             }
             guard n > 0 else {
-                guard n < 0, [EAGAIN, EINTR, ENOBUFS].contains(error) else { return nil }
+                guard n < 0, [EAGAIN, EINTR, ENOBUFS].contains(error) else {
+                    close()
+                    return nil
+                }
                 break
             }
+            if file != nil { files.removeFirst() }
             sent += n
         }
         let out = sent - from

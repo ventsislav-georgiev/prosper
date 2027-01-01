@@ -1,5 +1,6 @@
 import Foundation
 @testable import ProcessMemoryCore
+@testable import ProcessMemoryToolCore
 import XCTest
 
 /// #3613: a map and a list of paths that go from hand to hand as an open file without a name, and what is done with them in a later
@@ -150,6 +151,9 @@ final class ProcessMemoryPointerHandedTests: XCTestCase {
         // What a person called a row stays here.
         let named = try SearchRig.map(SearchRig.tree([2, 2]), folder.appendingPathComponent("maps/b.map"), names: [.init(row: KeptID(number: 1), name: "Secret gold", address: SearchRig.heap)])
         XCTAssertEqual(fault { _ = try named.handed() }, .hasOwnNames)
+        // #3614: what the tool says then.
+        XCTAssertEqual(LabWork.handed { () throws(PointerHandFault) in try named.handed() }, .refused(.cannotHand))
+        XCTAssertEqual(LabWork.handed { () throws(PointerHandFault) in try copy.handed() }, .refused(.cannotHand))
     }
 
     // MARK: What is not taken

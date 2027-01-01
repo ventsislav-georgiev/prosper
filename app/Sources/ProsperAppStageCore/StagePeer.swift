@@ -126,6 +126,20 @@ package struct StageProven: Sendable {
         return StagePipe.rest(pipe).map(Look.gone) ?? .other
     }
 
+    /// #3614: as the other `hand`, for a pipe on which files travel. false: whoever has `load` lets go of it, which closes its file, and nobody
+    /// has looked at it.
+    package func hand(_ load: StageLoad, from pipe: Int32, to decoder: inout some StageTakingFiles) -> Bool {
+        if let now = read(pipe) {
+            guard now == token else { return false }
+            decoder.push(load)
+        } else {
+            guard let rest = StagePipe.restOfLoads(pipe) else { return false }
+            decoder.onlyLastWords = true
+            for one in [load] + rest { decoder.push(one) }
+        }
+        return true
+    }
+
     /// Hands bytes that were just read from `pipe` to the decoder. false: they are somebody else's, and none was handed on.
     /// Of a process that is gone the decoder gives only its last words from here on (StageMessage.isLastWord).
     package func hand(_ bytes: [UInt8], from pipe: Int32, to decoder: inout some StageTaking) -> Bool {

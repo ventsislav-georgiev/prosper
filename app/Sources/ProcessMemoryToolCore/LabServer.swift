@@ -125,12 +125,12 @@ package final class LabServer: @unchecked Sendable {
     private func read() {
         // Before anything is taken: the alarm may come behind it, above all after sleep.
         if endsUnused() { return }
-        switch StagePipe.receive(pipe) {
+        switch StagePipe.receiveLoad(pipe) {
         case .nothing: return
         case .end: return finish(.done)
-        case .bytes(let bytes):
+        case .load(let load):
             // Of a Prosper that is gone nothing is a last word to us, so nothing of it is taken.
-            guard let prosper, prosper.hand(bytes, from: pipe, to: &decoder) else { return finish(.foreign) }
+            guard let prosper, prosper.hand(load, from: pipe, to: &decoder) else { return finish(.foreign) }
         }
         do {
             while state != .ended, let message = try decoder.next() { take(message) }
@@ -177,7 +177,7 @@ package final class LabServer: @unchecked Sendable {
                 guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
                 hand.pause(mayChange, reply)
             case .goOn: hand.goOn(reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts:
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)
@@ -464,6 +464,8 @@ package final class LabServer: @unchecked Sendable {
         let map = work?.map, paths = work?.paths
         work = nil
         if let source { source.cancel() } else { close(pipe) }
+        out.close()
+        decoder.close()
         source = nil
         endChanges { [onEnd, queue, limits] in
             guard let map, let paths else { return onEnd(exit) }

@@ -437,7 +437,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
                                 .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo(), .forget(),
                                 .results(from: .max, count: 1000), .askToChange, .takeBack, .letGo([0, .max]), .pause, .goOn, .mapStart(MemoryMapWish()), .mapStart(MemoryMapWish(step: 4, readOnlyToo: true, mappedFiles: true, systemLibraries: true)),
                                 .pathsStart(MemoryPathsWish(target: .max)), .pathsStart(MemoryPathsWish(target: 1, settings: everyOther)), .pathsAnswer(.max, goOn: false), .paths(from: .max, count: 1000, bytes: 64),
-                                .textsStart(MemoryTextsWish(number: .max, filter: filter, least: 64, typed: String(repeating: "\u{1F600}", count: 64))), .textsStart(MemoryTextsWish(number: 1)), .textsStop(keeps: true), .textsStop(keeps: false), .texts(number: .max, from: .max, count: 1000),
+                                .textsStart(MemoryTextsWish(number: .max, filter: filter, least: 64, typed: String(repeating: "\u{1F600}", count: 64))), .textsStart(MemoryTextsWish(number: 1)), .textsStop(keeps: true), .textsStop(keeps: false), .texts(number: .max, from: .max, count: 1000), .handMap(.max), .handPaths,
                                 .change([MemoryChange(address: .max, new: [1, 2], expected: [3, 4]), MemoryChange(address: 0, new: [5], expected: [5])]),
                                 .hold([MemoryHold(id: .max, address: .max, bytes: [1, 2, 3])] + ValueType.allCases.enumerated().flatMap { at, type in
                                     [MemoryHold(id: UInt32(at), address: 1, bytes: [UInt8](repeating: 7, count: type.size), way: .onlyGrows(type)),

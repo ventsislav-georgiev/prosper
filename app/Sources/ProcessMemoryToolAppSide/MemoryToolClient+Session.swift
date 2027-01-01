@@ -113,6 +113,7 @@ extension MemoryAnswer {
         case .success(.heard): .success(.heard)
         case .success(.paths(let page)): .success(.paths(page))
         case .success(.texts(let page)): .success(.texts(page))
+        case .success(.handed): .failure(.cannotHand)   // #3614: no MemoryAsk asks for a file, so none comes here
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
         case .failure(.badRule): .failure(.scan(.badRule))
@@ -155,6 +156,9 @@ extension MemoryNo {
         case .badTexts: .badTexts
         case .setGone: .setGone
         case .tooManySets: .tooManySets
+        case .notInMap: .notInMap
+        case .noPaths: .noPaths
+        case .cannotHand: .cannotHand
         }
     }
 }

@@ -1,0 +1,86 @@
+{
+  "entry": 3614,
+  "filter": "ProcessMemoryToolHandedTests",
+  "mutants": [
+    {
+      "name": "a-file-nobody-has-stays-open",
+      "file": "app/Sources/ProsperAppStageCore/StageFile.swift",
+      "old": "deinit { close(descriptor) }",
+      "new": "deinit {}",
+      "filter": "ProcessMemoryToolHandedTests/testWhatDoesNotGoTogetherIsAProblemAndNothingStaysOpen",
+      "expect": "killed"
+    },
+    {
+      "name": "a-child-could-get-the-file",
+      "file": "app/Sources/ProsperAppStageCore/StageFile.swift",
+      "old": "_ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)",
+      "new": "_ = fcntl(descriptor, F_GETFD)",
+      "filter": "ProcessMemoryToolHandedTests/testAFileArrivesWithItsMessageAndOnlyOnce",
+      "expect": "killed"
+    },
+    {
+      "name": "files-without-room-are-passed-over",
+      "file": "app/Sources/ProsperAppStageCore/StageFile.swift",
+      "old": "message.msg_flags & MSG_CTRUNC != 0 || all.count > 1",
+      "new": "all.count > 1",
+      "filter": "ProcessMemoryToolHandedTests/testFilesWithoutRoomEndThePipe",
+      "expect": "killed"
+    },
+    {
+      "name": "a-message-without-its-file-is-taken",
+      "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+      "old": "guard let file = gift else",
+      "new": "guard let file = gift ?? StageFile(copying: 2) else",
+      "filter": "ProcessMemoryToolHandedTests/testWhatDoesNotGoTogetherIsAProblemAndNothingStaysOpen",
+      "expect": "killed"
+    },
+    {
+      "name": "a-writable-file-is-taken",
+      "file": "app/Sources/ProsperAppStageCore/StageFile.swift",
+      "old": "return mode & O_ACCMODE == O_RDONLY && passing",
+      "new": "return passing",
+      "filter": "ProcessMemoryToolHandedTests/testTheFileIsLookedAt",
+      "expect": "killed"
+    },
+    {
+      "name": "only-reading-lets-the-map-out",
+      "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+      "old": "case .regions, .readMany, .textsStart, .textsStop, .texts: true",
+      "new": "case .regions, .readMany, .textsStart, .textsStop, .texts, .handMap: true",
+      "filter": "ProcessMemoryToolHandedTests/testTheWordsOnTheWire",
+      "expect": "killed"
+    },
+    {
+      "name": "the-file-is-sent-twice",
+      "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+      "old": "if file != nil { files.removeFirst() }",
+      "new": "if file != nil { if files.count == 1 { files.append((sent + n, files[0].file)) }; files.removeFirst() }",
+      "filter": "ProcessMemoryToolHandedTests/testAFrameInPartsBringsItsFileOnce",
+      "expect": "killed"
+    },
+    {
+      "name": "the-end-leaves-waiting-files-open",
+      "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+      "old": "        out.close()\n",
+      "new": "",
+      "filter": "ProcessMemoryToolHandedTests/testTheToolEndsWithFilesStillWaiting",
+      "expect": "killed"
+    },
+    {
+      "name": "prosper-takes-a-file-that-is-not-as-told",
+      "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift",
+      "old": "(.handPaths, .handed(let got)): got.isRight ",
+      "new": "(.handPaths, .handed(let got)): got.size == got.size ",
+      "filter": "ProcessMemoryToolHandedTests/testProsperTakesOnlyTheFileItAskedForAndAsItShouldBe",
+      "expect": "killed"
+    },
+    {
+      "name": "a-file-inside-a-frame-that-is-not-whole-waits",
+      "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+      "old": "            guard files.allSatisfy({ $0.at == 0 }) else { throw .payload }\n",
+      "new": "",
+      "filter": "ProcessMemoryToolHandedTests/testWhatDoesNotGoTogetherIsAProblemAndNothingStaysOpen",
+      "expect": "killed"
+    }
+  ]
+}

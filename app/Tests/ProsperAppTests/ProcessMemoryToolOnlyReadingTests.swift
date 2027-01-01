@@ -117,7 +117,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
     /// Every call there is. Two switches without a default: a new call compiles here only with a kind of its own, and each kind is sent.
     private enum Kind: CaseIterable {
         case regions, readMany, scanStart, scanNext, scanUndo, forget, results, askToChange, takeBack, change, hold, letGo, modulesStamp, modules, pause, goOn
-        case mapStart, pathsStart, pathsAnswer, paths, textsStart, texts, textsStop, dropSet
+        case mapStart, pathsStart, pathsAnswer, paths, textsStart, texts, textsStop, dropSet, handMap, handPaths
         init(_ call: LabCall) {
             self = switch call {
             case .regions: .regions
@@ -144,6 +144,8 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
             case .textsStart: .textsStart
             case .textsStop: .textsStop
             case .texts: .texts
+            case .handMap: .handMap
+            case .handPaths: .handPaths
             }
         }
         /// Each one that would be done with a yes for changing: `place` has 111,111.
@@ -174,6 +176,8 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
             case .textsStart: .textsStart(MemoryTextsWish(number: 1))
             case .texts: .texts(number: 1, from: 0, count: 10)
             case .textsStop: .textsStop(keeps: true)
+            case .handMap: .handMap(place)
+            case .handPaths: .handPaths
             }
         }
     }
@@ -508,7 +512,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         func problem(_ bytes: [UInt8]) -> StageDecoder.Problem? { do throws(StageDecoder.Problem) { _ = try read(bytes); return nil } catch { return error } }
         // 4 for the length, version, message; then pid, unique number, version of the program, session.
         let place = 4 + 2 + 4 + 8 + 4 + 1
-        XCTAssertEqual(LabWire.version, 16)
+        XCTAssertEqual(LabWire.version, 17)
         for reach in LabReach.allCases {
             let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "Prosper", session: .none, reach: reach)), frame = LabWire.frame(open)
             XCTAssertEqual(try read(frame), open)

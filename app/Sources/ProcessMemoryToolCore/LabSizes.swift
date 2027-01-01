@@ -7,6 +7,7 @@ extension LabTarget: SizesOnly { package var sizes: String { "path of \(path.cou
 extension LabOpen: SizesOnly { package var sizes: String { "\(session), \(reach), asker of \(asker.count) characters, \(target.sizes)" } }
 extension LabPiece: SizesOnly { package var sizes: String { "\(count) bytes" } }
 extension LabRow: SizesOnly { package var sizes: String { Self.hit(old, now, form) } }
+extension LabHanded: SizesOnly { package var sizes: String { "a file of \(size) bytes" } }
 extension LabRegions: SizesOnly { package var sizes: String { "\(regions.count) of \(count), \(bytes) bytes" } }
 
 extension LabRule: SizesOnly {
@@ -40,6 +41,8 @@ extension LabCall: SizesOnly {
         case .textsStart(let wish): "textsStart, \(wish.sizes)"
         case .textsStop(let keeps): "textsStop, \(keeps)"
         case .texts(let number, let from, let count): "texts, number \(number), \(count) from \(from)"
+        case .handMap: "handMap"
+        case .handPaths: "handPaths"
         }
     }
 }
@@ -64,6 +67,7 @@ extension LabReply: SizesOnly {
         case .heard: "heard"
         case .paths(let page): "paths, \(page.rows.count) of \(page.count)"
         case .texts(let page): "texts, \(page.sizes)"
+        case .handed(let handed): "handed, \(handed.sizes)"
         case .refused(let why): "refused, \(why)"
         }
     }

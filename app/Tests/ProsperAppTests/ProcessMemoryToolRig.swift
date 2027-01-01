@@ -113,8 +113,8 @@ final class LabToolRig: @unchecked Sendable {
         let end = Date(timeIntervalSinceNow: 60)
         while Date() < end {
             if let message = try decoder.next() { return message }
-            switch StagePipe.receive(prosper) {
-            case .bytes(let bytes): decoder.push(bytes)
+            switch StagePipe.receiveLoad(prosper) {
+            case .load(let load): decoder.push(load)
             case .end: return nil
             case .nothing: usleep(1000)
             }
@@ -324,7 +324,7 @@ extension LabCall {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending, _, _): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
         case .scanNext(let rule, let base, let repeats, _): "scanNext \(rule.told) base \(base) repeats \(repeats)"
-        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts: "\(self)"
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths: "\(self)"
         }
     }
 }

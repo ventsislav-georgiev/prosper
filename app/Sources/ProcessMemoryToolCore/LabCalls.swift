@@ -199,6 +199,9 @@ package enum LabCall: Equatable, Sendable {
     case textsStop(keeps: Bool)
     /// As `results`: the texts of the start with this number, each read now.
     case texts(number: UInt32, from: UInt64, count: UInt16)
+    /// #3614: the open file of the map that is there, when this address lies in it, or of the list of paths that is there. Nothing is made for
+    /// it, and both stay as they are. Nothing in the app asks yet, and no MemoryAsk does: no script, no agent and no ctl has a way here.
+    case handMap(UInt64), handPaths
 
     /// #3559: what a tool that was started as only reading answers; any other call is refused. A list of what is allowed, without a default: a
     /// new call does not compile until somebody decides.
@@ -206,7 +209,7 @@ package enum LabCall: Equatable, Sendable {
         switch self {
         case .regions, .readMany, .textsStart, .textsStop, .texts: true
         case .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn,
-             .mapStart, .pathsStart, .pathsAnswer, .paths: false
+             .mapStart, .pathsStart, .pathsAnswer, .paths, .handMap, .handPaths: false
         }
     }
 
@@ -214,7 +217,7 @@ package enum LabCall: Equatable, Sendable {
     package var fits: Bool {
         switch self {
         case .scanUndo(let set), .forget(let set), .dropSet(let set): set != 0
-        case .regions, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop: true
+        case .regions, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop, .handMap, .handPaths: true
         case .textsStart(let wish): wish.typed.utf8.count <= LabWire.longestFilter
         case .texts(_, _, let count): (1...MemoryTextsPage.most).contains(Int(count))
         case .pathsStart(let wish): wish.settings.lastOffsets.count <= PointerSearchSettings.depths.upperBound
@@ -240,7 +243,7 @@ package enum LabCall: Equatable, Sendable {
         case .mapStart(let wish): wish.makesSense
         case .pathsStart(let wish): wish.makesSense
         case .textsStart(let wish): wish.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts: true
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts, .handMap, .handPaths: true
         }
     }
 }
@@ -312,6 +315,9 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case textsRun, textsGone, badTexts
     /// #3600: no set has this number any more, or none had it yet; over LabWire.mostSets.
     case setGone, tooManySets
+    /// #3614: the address is not in the map; there is no list of paths; the file cannot be handed on, as names a person gave are in it or it
+    /// is no clone.
+    case notInMap, noPaths, cannotHand
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -341,6 +347,8 @@ package enum LabReply: Equatable, Sendable {
     case heard
     case paths(MemoryPathsPage)
     case texts(MemoryTextsPage)
+    /// #3614: its file goes with the first byte of the frame.
+    case handed(LabHanded)
     case refused(LabNo)
 }
 

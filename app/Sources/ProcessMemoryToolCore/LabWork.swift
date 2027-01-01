@@ -162,8 +162,23 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             return .heard
         case .texts(let number, let from, let count):
             return try texts.page(number, from: from, count: Int(count)) { address, count throws(ReadFault) in try bytes(address, count) }
+        case .handMap(let address):
+            if map.isRunning { return .refused(.mapRuns) }
+            guard let made = map.made else { return .refused(.noMap) }
+            guard made.region(of: address) != nil else { return .refused(.notInMap) }
+            return Self.handed { () throws(PointerHandFault) in try made.handed() }
+        case .handPaths:
+            if paths.isRunning { return .refused(.pathsRun) }
+            guard let found = paths.found else { return .refused(.noPaths) }
+            return Self.handed { () throws(PointerHandFault) in try found.results.handed() }
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
+    }
+
+    /// Also why one is not given: what a person typed never leaves the tool (`hasOwnNames`).
+    static func handed(_ open: () throws(PointerHandFault) -> PointerHandedFile) -> LabReply {
+        guard let file = try? open(), let handed = LabHanded(file) else { return .refused(.cannotHand) }
+        return .handed(handed)
     }
 
     private func listed(_ answer: () throws(ProgramModuleFault) -> LabReply) throws(ReadFault) -> LabReply {

@@ -183,6 +183,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case textsRun, textsGone, badTexts
     /// #3600: no set has this number; there are too many.
     case setGone, tooManySets
+    /// #3614: what cannot be saved as a start, or as its list of paths.
+    case notInMap, noPaths, cannotHand
     /// `MemoryNews.over` says why.
     case over
 
@@ -217,6 +219,9 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .badTexts: "Texts cannot be looked for with these settings."
         case .setGone: "The results of this search are not kept any more. Search again."
         case .tooManySets: "There are too many searches at a time. Close one first."
+        case .notInMap: "This address is not in the map of the pointers."
+        case .noPaths: "There are no paths to keep. Search for them first."
+        case .cannotHand: "The map of the pointers could not be kept."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }

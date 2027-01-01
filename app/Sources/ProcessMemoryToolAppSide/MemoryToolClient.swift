@@ -183,14 +183,14 @@ package final class MemoryToolClient: @unchecked Sendable {
 
     private func read() {
         guard source != nil else { return }
-        switch StagePipe.receive(pipe) {
+        switch StagePipe.receiveLoad(pipe) {
         case .nothing: return
         case .end: return pipeEnded()
-        case .bytes(let bytes):
+        case .load(let load):
             if let proven {
-                guard proven.hand(bytes, from: pipe, to: &decoder) else { return finish(.foreign) }
+                guard proven.hand(load, from: pipe, to: &decoder) else { return finish(.foreign) }
             } else {
-                decoder.push(bytes)
+                decoder.push(load)
             }
         }
         do {
@@ -242,6 +242,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         case (.modules(let from), .modules(let page)): page.fits(from: Int(from))
         case (.paths(let from, let count, let bytes), .paths(let page)): page.fits(from: Int(clamping: from), count: Int(count), bytes: Int(bytes))
         case (.texts(let number, let from, let count), .texts(let page)): page.fits(number: number, from: Int(clamping: from), count: Int(count))
+        case (.handMap, .handed(let got)), (.handPaths, .handed(let got)): got.isRight   // #3614: else its file is closed with the end
         default: false   // the compiler cannot go through all pairs any more; one that is missing above ends the tool
         }
     }
@@ -279,6 +280,8 @@ package final class MemoryToolClient: @unchecked Sendable {
         end = why
         source?.cancel()
         source = nil
+        out.close()
+        decoder.close()
         if let child { queue.asyncAfter(deadline: .now() + limits.leave) { child.end() } }   // nothing, when it has ended
         let waiting = calls.values.map(\.reply) + drops.map(\.reply)
         (calls, drops) = ([:], [])

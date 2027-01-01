@@ -102,6 +102,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .call(6, .scanStart(LabRule(.upBy, .float, first: "1.5", rounding: .near, locale: "bg"), step: 0, .all, range: ScanRange(start: 5, end: 1 << 40), ending: ScanEnding(0x4A0, digits: 3))),
             .call(3, .scanNext(LabRule(.between, .int8, first: "1", second: "2", isNot: true, isPercent: true, locale: "bg"))),
             .reply(4, .results([LabRow(address: 1, old: [1, 2], now: nil, form: .utf16), LabRow(address: 2, old: [3], now: [4], form: .utf8), LabRow(address: 3, old: [], now: [])])),
+            .call(34, .handMap(0x0102030405060708)), .reply(35, .refused(.cannotHand)),
             .call(16, .pause), .call(17, .goOn), .reply(18, .paused(true)), .reply(19, .paused(false)), .reply(20, .refused(.neverPaused)),
             .call(21, .mapStart(MemoryMapWish(step: 4, mappedFiles: true))), .reply(22, .refused(.mapRuns)), .news(.mapStopped(.freeSpace, limit: 5)),
             .news(.mapProgress(MemoryMapProgress(done: 5, all: 9, pointers: 3))), .news(.mapMade(MemoryMapMade(pointers: 5, size: 1 << 40, hasGaps: true, hasLoaded: false))),

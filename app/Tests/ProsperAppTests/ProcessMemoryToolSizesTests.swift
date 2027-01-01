@@ -2,6 +2,7 @@ import Foundation
 @testable import ProcessMemoryCore
 @testable import ProcessMemoryToolAppSide
 @testable import ProcessMemoryToolCore
+import ProsperAppStageCore
 import XCTest
 
 /// #3401: whatever writes out a value that carries a searched text or bytes of another program sees kinds and sizes.
@@ -45,14 +46,17 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo(), .forget(), .results(from: 1, count: 2),
             .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn, .mapStart(MemoryMapWish()),
             .pathsStart(MemoryPathsWish(target: number, settings: secret)), .pathsAnswer(1, goOn: true), .paths(from: 1, count: 2, bytes: 4),
-            .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2)]
+            .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2), .handMap(number), .handPaths]
         let page = ProgramModulePage(stamp: number, count: 2, cache: ProgramSharedCache(id: UUID(), slide: number), files: [ProgramModuleFound(path: "/" + text, header: number, isMain: true)])
         let system = LabSystem(readPort: { _ in (KERN_FAILURE, 0) }, controlPort: { _ in (KERN_FAILURE, 0) })
         let hand = LabHand(TargetIdentity(pid: 7, version: 1), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { _ in })
         let row = LabRow(address: number, old: bytes, now: bytes, form: .utf8), gone = LabRow(address: number, old: bytes, now: nil)
         let regions = LabRegions(count: 1, bytes: 9, isWhole: true, regions: [MachRegion(memory: MemoryRegion(start: number, size: number), protection: 1, tag: 1)])
         let hits = LabHits(count: 1, notReadBytes: 2, dropped: 3)
-        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts)]
+        let null = Darwin.open("/dev/null", O_RDONLY)
+        defer { close(null) }
+        let handed = LabHanded(size: 5, file: try XCTUnwrap(StageFile(copying: null)))
+        let replies: [LabReply] = [.pieces([bytes, nil]), .results([row, gone]), .regions(regions), .undone(hits), .started, .forgotten, .refused(.badRule), .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .handed(handed)]
         let searches = try [XCTUnwrap(search([.shape(.text), .value(text), .start(hex)])),
                             XCTUnwrap(search([.shape(.whole8), .rule(.between), .value("\(number)"), .secondValue("\(number + 1)"), .start(hex)]))]
         let spot = MemorySpot(address: number, count: 4), hit = MemoryRow(address: number, old: bytes, now: bytes, form: .utf16)

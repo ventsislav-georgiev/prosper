@@ -152,6 +152,44 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         XCTAssertEqual(try results.handed().size, UInt64(results.size))
     }
 
+    /// #3614: the map and the list that are there, each as an open file; why not, when there is none or one is being made. Both stay.
+    func testTheToolHandsOverTheMapAndTheListThatAreThere() throws {
+        let rig = try Rig(tempDir()), inside = Self.heap + 0x1000
+        func handed(_ call: LabCall) throws -> LabHanded? { if case .handed(let handed) = try rig.work.answer(call) { handed } else { nil } }
+        XCTAssertEqual(try rig.work.answer(.handMap(inside)), .refused(.noMap))
+        XCTAssertEqual(try rig.work.answer(.handPaths), .refused(.noPaths))
+
+        let stop = ReadStop(), holds = Shared(true)
+        rig.program.target.onRead = { _ in if holds.change({ defer { $0 = false }; return $0 }) { stop.hold() } }
+        XCTAssertEqual(try rig.work.answer(.mapStart(MemoryMapWish())), .started)
+        XCTAssertTrue(stop.waitUntilHeld())
+        XCTAssertEqual(try rig.work.answer(.handMap(inside)), .refused(.mapRuns))
+        stop.letGo()
+        guard case .mapMade? = rig.next() else { return XCTFail("no map") }
+
+        let map = try XCTUnwrap(rig.work.map.made), first = try XCTUnwrap(try handed(.handMap(inside)))
+        XCTAssertEqual(first.size, UInt64(map.size))
+        XCTAssertTrue(first.isRight)
+        XCTAssertEqual(try rig.work.answer(.handMap(0x10)), .refused(.notInMap))
+        XCTAssertEqual(try rig.work.answer(.handMap(.max)), .refused(.notInMap))
+        XCTAssertTrue(rig.work.map.made === map, "it stays")
+        XCTAssertEqual(try rig.work.answer(.handPaths), .refused(.noPaths))
+
+        // It stands at a limit: still one that runs.
+        XCTAssertEqual(try rig.work.answer(.pathsStart(Self.wish(2))), .started)
+        XCTAssertEqual(rig.next(), Self.asks(1, 2))
+        XCTAssertEqual(try rig.work.answer(.handPaths), .refused(.pathsRun))
+        XCTAssertEqual(try rig.work.answer(.pathsAnswer(1, goOn: false)), .heard)
+        guard case .pathsFound? = rig.next() else { return XCTFail("no paths") }
+        let found = try XCTUnwrap(rig.work.paths.found), list = try XCTUnwrap(try handed(.handPaths))
+        XCTAssertEqual(list.size, UInt64(found.results.size))
+        XCTAssertTrue(list.isRight)
+        XCTAssertTrue(rig.work.paths.found === found)
+        rig.work.clear()
+        XCTAssertTrue(first.isRight && list.isRight, "whoever has the file has it also when the tool closes the program")
+        XCTAssertEqual(try rig.work.answer(.handMap(inside)), .refused(.noMap))
+    }
+
     /// The path with fewer steps, then the smaller sum, but the program's own always first.
     func testTheProgramsOwnComeFirst() throws {
         let folder = tempDir(), goal = SearchRig.heap + 0x100

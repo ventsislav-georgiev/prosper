@@ -6,7 +6,7 @@
      "old": "case .foreign: return finish(.foreign)", "new": "case .foreign: break",
      "expect": "killed", "filter": "ProcessMemoryToolServerTests/testWhoIsNotProvenHearsNothing", "note": "a stranger is asked"},
     {"name": "m2_another_token_is_taken", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
-     "old": "guard let prosper, prosper.hand(bytes, from: pipe, to: &decoder) else { return finish(.foreign) }", "new": "decoder.push(bytes)",
+     "old": "guard let prosper, prosper.hand(load, from: pipe, to: &decoder) else { return finish(.foreign) }", "new": "decoder.push(load)",
      "expect": "killed", "filter": "ProcessMemoryToolServerTests/testAnotherTokenLaterIsForeign", "note": "the look after every read"},
     {"name": "m3_its_parent_is_opened", "file": "app/Sources/ProcessMemoryToolCore/LabSystem.swift",
      "old": "        if target.pid == parent { return .parent }\n", "new": "",
