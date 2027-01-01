@@ -31,6 +31,8 @@ package struct HelperJobLoaded: Sendable, Equatable {
     package var program: String?
     /// false: launchd keeps it running.
     package var isOnDemand: Bool?
+    /// With the program's own name first, as launchd has them.
+    package var arguments: [String] = []
     package init(label: String, pid: Int32? = nil, program: String? = nil, isOnDemand: Bool? = nil) {
         (self.label, self.pid, self.program, self.isOnDemand) = (label, pid, program, isOnDemand)
     }
@@ -43,6 +45,9 @@ package struct HelperJobFile: Sendable, Equatable {
     /// The name of the file where it cannot be read.
     package var label: String
     package var program: String?
+    package var arguments: [String] = []
+    /// What the file itself says; launchd's own word counts more. nil: it says nothing.
+    package var isOff: Bool?
     package var keepAlive = KeepAlive.no
     /// Seconds between two starts, when the file has a number of its own.
     package var throttle: Int?
@@ -104,6 +109,11 @@ package enum HelperPathFault: Error, Sendable, Equatable {
         return facts.hasGrants ? .grants(inFolder: !isLast) : nil
     }
 
+    /// For HelperJobRefusal.all.
+    fileprivate static let all: [HelperPathFault] = [false, true].flatMap {
+        [.owner(inFolder: $0), .mode(inFolder: $0), .grants(inFolder: $0), .volume(inFolder: $0), .link(inFolder: $0)]
+    } + [.unclear]
+
     fileprivate var words: String {
         switch self {
         case .owner(let inFolder): inFolder ? "a folder above it belongs to another user" : "it belongs to another user"
@@ -118,7 +128,7 @@ package enum HelperPathFault: Error, Sendable, Equatable {
 
 /// Why nobody is asked about a job.
 package enum HelperJobRefusal: Error, Sendable, Equatable {
-    package enum Part: Sendable { case file, program }
+    package enum Part: Sendable, CaseIterable { case file, program, argument }
     /// The list or the files could not be read.
     case notTold
     case noSuchJob
@@ -151,6 +161,7 @@ package enum HelperJobRefusal: Error, Sendable, Equatable {
         case .fileUnreadable: "The property list of this job cannot be read, so Prosper leaves it alone."
         case .changeable(.file, let why): "Not only an administrator could have changed the property list of this job: \(why.words)."
         case .changeable(.program, let why): "Not only an administrator could have changed the program of this job: \(why.words)."
+        case .changeable(.argument, let why): "Not only an administrator could have changed a file that this job is started with: \(why.words)."
         case .noFile: "This job has no property list in the folders of macOS, so it cannot be loaded."
         case .isLoaded: "This job is loaded already."
         case .notLoaded: "This job is not loaded. Load it first."
@@ -158,6 +169,20 @@ package enum HelperJobRefusal: Error, Sendable, Equatable {
         case .runsNot: "This job does not run."
         case .isOff: "This job is switched off. Switch it on first."
         }
+    }
+}
+
+extension HelperJobRefusal {
+    /// #3679: for the wire: the place in this list, from 1 on. What can grow stands at the end. Another list needs a higher ProcessHelper.version.
+    package static let all: [HelperJobRefusal] = [.notTold, .noSuchJob, .twoJobs, .label, .system, .prosper, .programNotTold, .processNotTold, .fileUnreadable,
+                                                  .noFile, .isLoaded, .notLoaded, .runs, .runsNot, .isOff]
+        + Part.allCases.flatMap { part in HelperPathFault.all.map { .changeable(part, $0) } } + ActionVerdict.Reason.allCases.map { .program($0) }
+
+    /// 0: it is not in the list.
+    package var number: Int32 { Self.all.firstIndex(of: self).map { Int32($0) + 1 } ?? 0 }
+    package init?(number: Int32) {
+        guard number > 0, Int(number) <= Self.all.count else { return nil }
+        self = Self.all[Int(number) - 1]
     }
 }
 
@@ -183,8 +208,8 @@ package struct HelperJobEyes {
 }
 
 /// What the list says after an act. Never how launchctl ended.
-package enum HelperJobOutcome: Sendable, Equatable {
-    case runs
+package enum HelperJobOutcome: Int32, Sendable, CaseIterable {
+    case runs = 1
     /// Loaded, without a process.
     case loaded
     case notLoaded
@@ -202,8 +227,12 @@ package enum HelperJobOutcome: Sendable, Equatable {
 package struct HelperJobAsk: Sendable, Equatable {
     /// All that has to be the same when the yes is used.
     struct Seen: Sendable, Equatable {
+        /// Of an argument: a log grows between the question and the yes. Only root could put another text in it: the whole path is judged again.
+        struct Place: Sendable, Equatable { let device: Int32, inode: UInt64 }
         var label: String, file: HelperJobFile?, fileMark: HelperPathFacts.Mark? = nil
         var programs: [String] = [], marks: [HelperPathFacts.Mark?] = [], codes: [Data?] = []
+        /// Root reads or runs these files too. nil: no file is there.
+        var arguments: [String: Place?] = [:]
         var isLoaded: Bool, keepAlive: HelperJobFile.KeepAlive
         var process: ProcessRef?
     }
@@ -263,6 +292,15 @@ package struct HelperJobAsk: Sendable, Equatable {
             seen.marks.append(try mark(program, .program, act, eyes))
             seen.codes.append(facts.codeHash)
         }
+        if !act.onlyTakesAway {
+            for argument in (job?.arguments ?? []) + (file?.arguments ?? [])
+            where argument.hasPrefix("/") && !seen.programs.contains(argument) && !seen.arguments.keys.contains(argument) {
+                let path = real(argument, eyes)
+                // Nothing is there, or no file: then one that appears after the yes makes it another job.
+                if let facts = eyes.path(path), ![.file, .link].contains(facts.kind) { seen.arguments.updateValue(nil, forKey: argument); continue }
+                seen.arguments.updateValue(try mark(path, .argument, act, eyes).map { Seen.Place(device: $0.device, inode: $0.inode) }, forKey: argument)
+            }
+        }
         if let pid = job?.pid {
             // The process can be another program than the file: one starts the other.
             guard case .found(let ref) = eyes.programs.look(pid) else { throw .processNotTold }
@@ -274,6 +312,13 @@ package struct HelperJobAsk: Sendable, Equatable {
         }
         try fits(act, seen, eyes)
         return seen
+    }
+
+    /// Two links at the top come with macOS, and ordinary jobs name their settings and logs by them. No other link is followed, here or further down.
+    private static func real(_ argument: String, _ eyes: HelperJobEyes) -> String {
+        let top = argument.dropFirst().prefix { $0 != "/" }
+        guard top == "etc" || top == "var", let link = eyes.path("/" + top), link.kind == .link, link.owner == 0 else { return argument }
+        return "/private" + argument
     }
 
     /// What has to be the same after the yes. nil: nothing is there, or it cannot be seen; only where the act just takes away.

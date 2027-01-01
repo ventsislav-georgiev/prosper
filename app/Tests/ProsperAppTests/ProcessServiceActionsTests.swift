@@ -105,6 +105,140 @@ final class ProcessServiceActionsTests: XCTestCase {
         XCTAssertTrue(try r.hint("Start", r.jobs("com.example.backup"))?.contains("disabled") == true)
     }
 
+    // MARK: jobs of the whole Mac (#3679)
+
+    private final class Root {
+        var asked: [String] = [], told = ServiceRoot.Told.done, off: String?, isHeld = false, cancelled = 0
+        @MainActor var root: ServiceRoot {
+            ServiceRoot(whyNot: { self.off }, run: { action, job in
+                self.asked.append("\(ServiceRoot.step(action, job)) \(job.label)")
+                while self.isHeld {
+                    do { try await Task.sleep(for: .milliseconds(2)) } catch { self.cancelled += 1; return .nothing }
+                }
+                return self.told
+            })
+        }
+    }
+    private func whole() async throws -> (Rig, Root) {
+        let r = try await rig(), root = Root()
+        try r.s.feed.put("com.example.daemon", .daemons, ["KeepAlive": true])
+        try r.s.feed.put("com.example.now-and-then", .daemons)
+        r.s.feed.loaded[.system]? += [LaunchLoaded(label: "com.example.daemon", pid: 15, status: 0), LaunchLoaded(label: "com.example.now-and-then", status: 0)]
+        r.s.live.ask(isFull: true)
+        await eventually("the daemons") { r.s.list.rows.count == 7 }
+        r.acts.root = root.root
+        return (r, root)
+    }
+
+    func testTheMenuOfAJobOfTheWholeMac() async throws {
+        let (r, root) = try await whole()
+        XCTAssertEqual(try r.titles(r.jobs("com.example.daemon")), ["(Start", "Stop\u{2026}", "Restart\u{2026}", "Disable\u{2026}", "Go to Program"])
+        XCTAssertEqual(try r.titles(r.jobs("com.example.now-and-then")), ["Start", "(Stop\u{2026}", "(Restart\u{2026}", "Disable\u{2026}", "(Go to Program"])
+        XCTAssertEqual(try r.hint("Start", r.jobs("com.example.now-and-then")), "Run it now. macOS asks for an administrator's password")
+        XCTAssertEqual(try r.titles(r.jobs("com.apple.other")).filter { !$0.hasPrefix("(") }, [], "macOS' own")
+        XCTAssertTrue(try r.hint("Start", r.jobs("com.apple.other"))?.contains("part of macOS") == true)
+        // One password for one job.
+        let several = try r.jobs("com.example.sync", "com.example.daemon")
+        XCTAssertEqual(r.titles(several).dropFirst().first, "Stop 1 of 2\u{2026}")
+        XCTAssertTrue(r.hint("Stop", several)?.contains("Choose it alone") == true)
+        root.off = "it is off"
+        XCTAssertEqual(try r.hint("Stop", r.jobs("com.example.daemon")), "Stop is not possible: it is off")
+        r.acts.root = nil
+        XCTAssertTrue(try r.hint("Stop", r.jobs("com.example.daemon"))?.contains("whole Mac, which only an administrator") == true)
+        r.acts.ask(.stop, try r.jobs("com.example.daemon"))
+        XCTAssertTrue(r.acts.question == nil)
+        XCTAssertEqual(root.asked, [])
+    }
+
+    func testAJobOfTheWholeMacGoesToTheHelperAlone() async throws {
+        let (r, root) = try await whole(), daemon = try r.jobs("com.example.daemon")
+        r.acts.ask(.stop, daemon)
+        XCTAssertEqual(r.acts.question?.warning, "macOS keeps it running, so it stays away only until this Mac starts again or you choose Start. Disable keeps it away for longer. It works for the whole Mac. macOS asks for an administrator's password.")
+        XCTAssertEqual(root.asked, [], "not before the yes")
+        root.isHeld = true
+        r.acts.answer(true)
+        await eventually("the word in the list") { r.status("com.example.daemon") == "Stopping" }
+        XCTAssertEqual(r.acts.work?.text, "Stopping com.example.daemon\u{2026} macOS asks for an administrator's password.")
+        XCTAssertTrue(try r.hint("Start", r.jobs("com.example.now-and-then"))?.contains("waits for com.example.daemon") == true, "one at a time")
+        root.isHeld = false
+        await eventually("over") { r.acts.work == nil }
+        XCTAssertEqual(r.acts.notes, [])
+        XCTAssertEqual(r.said.last, "com.example.daemon was stopped")
+        XCTAssertEqual(root.asked, ["unload com.example.daemon"], "one that is kept only stays away unloaded")
+
+        root.told = .line("it ended, and macOS starts it again by itself.")
+        r.acts.ask(.restart, daemon)
+        r.acts.answer(true)
+        await eventually("a line") { r.acts.work == nil && r.acts.notes.map(\.text) == ["com.example.daemon: it ended, and macOS starts it again by itself."] }
+        root.told = .nothing
+        r.acts.ask(.start, try r.jobs("com.example.now-and-then"))
+        XCTAssertTrue(r.acts.question == nil, "Start takes nothing away")
+        await eventually("a no") { r.acts.work == nil && root.asked.last == "start com.example.now-and-then" }
+        XCTAssertEqual(r.acts.notes.count, 1, "nothing is said of it")
+        r.acts.ask(.disable, daemon)
+        XCTAssertTrue(r.acts.question?.also == nil, "that would be a second password")
+        r.acts.answer(true, stopsToo: true)
+        await eventually("disabled") { r.acts.work == nil && root.asked.last == "switchOff com.example.daemon" }
+        XCTAssertEqual(r.launchctl.calls, [], "never by this person's own way")
+    }
+
+    func testCancelAndAClosedWindowGiveItUp() async throws {
+        let (r, root) = try await whole(), daemon = try r.jobs("com.example.daemon")
+        root.isHeld = true
+        r.acts.ask(.restart, daemon)
+        r.acts.answer(true)
+        await eventually("asked") { root.asked.count == 1 }
+        r.acts.cancel()
+        await eventually("given up") { root.cancelled == 1 }
+        XCTAssertEqual(r.acts.notes.map(\.text), ["com.example.daemon: Prosper waits no longer. Without a password nothing was done; if you gave it, Restart goes on"])
+        r.acts.ask(.restart, daemon)
+        r.acts.answer(true)
+        await eventually("asked again") { root.asked.count == 2 }
+        r.acts.stop()
+        await eventually("given up too") { root.cancelled == 2 }
+        XCTAssertTrue(r.acts.root == nil)
+    }
+
+    /// The window of the Process Inspector alone: no ctl command, extension, notification, agent or remote session.
+    func testOnlyTheWindowHasTheWayToTheHelper() throws {
+        XCTAssertTrue(ServiceActions().root == nil)
+        XCTAssertTrue(ProcessFeed([]).model().frame.services.actions.root == nil)
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources").standardized
+        var gives: [String] = [], asks: [String] = []
+        for case let file as URL in try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)) where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            if text.contains("actions.root = ") { gives.append(file.lastPathComponent) }
+            if text.contains("ServiceRoot") { asks.append(file.lastPathComponent) }
+        }
+        XCTAssertEqual(gives, ["ProcessInspectorWindow.swift"])
+        XCTAssertEqual(asks.sorted(), ["ProcessServiceActions.swift", "ProcessServicesRoot.swift"])
+        let off = ServiceRoot.live(ProcessHelperSwitch())
+        XCTAssertEqual(off.whyNot(), ServiceRoot.wholeMac, "a build without the helper says what it said before")
+    }
+
+    func testLookOfTheWholeMac() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] else { throw XCTSkip("no folder") }
+        let (r, root) = try await whole(), page = try XCTUnwrap(r.s.window.contentView), daemon = try r.jobs("com.example.daemon")
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        page.appearance = NSApp?.appearance
+        func save(_ name: String) async throws {
+            await r.s.settle()
+            let picture = try XCTUnwrap(page.bitmapImageRepForCachingDisplay(in: page.bounds))
+            page.cacheDisplay(in: page.bounds, to: picture)
+            try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("3679-\(name).png"))
+        }
+        r.acts.ask(.stop, daemon)
+        try await save("question")
+        root.isHeld = true
+        r.acts.answer(true)
+        await eventually("waits") { r.status("com.example.daemon") == "Stopping" }
+        try await save("waits")
+        root.told = .line("it is not known yet what became of it. Look at the list again in a moment.")
+        root.isHeld = false
+        await eventually("over") { r.acts.work == nil }
+        try await save("result")
+    }
+
     // MARK: asking and doing
 
     func testStopAsksAndTellsWhatWasRead() async throws {

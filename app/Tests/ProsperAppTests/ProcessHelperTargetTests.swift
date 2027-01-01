@@ -96,7 +96,7 @@ final class ProcessHelperTargetTests: XCTestCase {
             guard !file.hasPrefix("ProcessHelperCore/") else { continue }
             seen += 1
             let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
-            if ["ProcessHelperActs", "ProcessHelperEyes", "ProcessHelperServer", "ProcessHelperDaemon"].contains(where: { file == "ProcessHelperService/\($0).swift" }) {
+            if ["HelperJobRun", "ProcessHelperActs", "ProcessHelperEyes", "ProcessHelperServer", "ProcessHelperDaemon"].contains(where: { file == "ProcessHelperService/\($0).swift" }) {
                 XCTAssertTrue(text.contains(names), "control")
                 continue
             }
@@ -109,9 +109,11 @@ final class ProcessHelperTargetTests: XCTestCase {
             XCTAssertFalse(text.contains(names) || text.contains(/\bProcessHelper(?:Acts|Eyes|Acting)\b|\.act\(groups:/), file)
         }
         XCTAssertGreaterThan(seen, 500)
-        XCTAssertEqual(ends, ["ProcessHelperAppSide/ProcessHelperClient.swift", "ProcessHelperAppSide/HelperActing.swift"])
-        // #3670: the questions of the windows. #3677: the button of the page Memory. #3678: one file for a press in the tab Network; its run is named nowhere else.
-        XCTAssertEqual(runs, ends.union(["ProcessOthersEnd", "ProcessConnectionClose", "SystemCaches"].map { "ProsperApp/ProcessWindow/\($0).swift" }), "who may ask for an action")
+        let wireEnds: Set = ["ProcessHelperAppSide/ProcessHelperClient.swift", "ProcessHelperAppSide/HelperActing.swift"]
+        XCTAssertEqual(ends, wireEnds.union(["ProcessHelperAppSide/HelperActJob.swift"]))
+        // #3670: the questions of the windows. #3677: the button of the page Memory. #3678: one file for a press in the tab Network; its run is
+        // named nowhere else. #3679: the jobs of the whole Mac in the tab Services.
+        XCTAssertEqual(runs, wireEnds.union(["ProcessOthersEnd", "ProcessConnectionClose", "SystemCaches", "ProcessServicesRoot"].map { "ProsperApp/ProcessWindow/\($0).swift" }), "who may ask for an action")
         XCTAssertEqual(closers, ["ProsperApp/ProcessWindow/ProcessConnectionClose.swift", "ProsperApp/ProcessWindow/ProcessNetworkTab.swift"], "no command of the control channel, no extension, no notification and no agent")
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
         let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
@@ -147,12 +149,12 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(try sources("ProsperProcessHelper").mapValues(ImportScan.modules), ["main.swift": ["ProcessHelperService"]])
         let service = try sources("ProcessHelperService")
         XCTAssertEqual(Set(service.keys), ["HelperSwitchFile.swift", "ProcessHelperClientRule.swift", "ProcessHelperDaemon.swift",
-                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift", "DiskTraceRun.swift", "HelperReset.swift", "PurgeRun.swift"])
+                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift", "DiskTraceRun.swift", "HelperReset.swift", "PurgeRun.swift", "HelperJobRun.swift"])
         XCTAssertEqual(Set(service.values.flatMap(ImportScan.modules)),
                        ["Darwin", "Dispatch", "Foundation", "os", "Security", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
         XCTAssertEqual(service.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["ReadsRight.swift", "ReadsRightLive.swift"])
         let client = try sources("ProcessHelperAppSide")
-        XCTAssertEqual(Set(client.keys), ["HelperActing.swift", "HelperPermit.swift", "ProcessHelperClient.swift", "ProcessHelperFlag.swift"])
+        XCTAssertEqual(Set(client.keys), ["HelperActJob.swift", "HelperActing.swift", "HelperPermit.swift", "ProcessHelperClient.swift", "ProcessHelperFlag.swift"])
         XCTAssertEqual(Set(client.values.flatMap(ImportScan.modules)), ["Dispatch", "Foundation", "ProcessHelperCore", "Security"])
         XCTAssertEqual(client.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["HelperPermit.swift"])
         XCTAssertEqual(client["ProcessHelperFlag.swift"].map(ImportScan.modules), ["Foundation"], "it asks macOS nothing")
@@ -174,6 +176,8 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
                                    "posix_spawnattr_destroy", "posix_spawnattr_setsigmask", "posix_spawnattr_setsigdefault", "posix_spawnattr_setflags",
                                    "kill", "SIGINT", "SIGKILL", "SIGSTOP", "O_WRONLY"],
             "PurgeRun.swift": ["kill", "SIGINT", "SIGKILL"],       // #3677: its own child only; the start is that of DiskTraceRun
+            // #3679: the word of the tool that only reads, and a signal to its own child.
+            "HelperJobRun.swift": ["kill", "SIGKILL", "print"],
             "ProcessHelperActs.swift": ["SIGTERM", "SIGKILL", "proc_signal_with_audittoken", "setpriority"],   // #3654: no signal by number
             "HelperSwitchFile.swift": ["mkdir", "fchmod", "unlinkat", "renameat", "write", "O_WRONLY", "O_CREAT"]]
         XCTAssertEqual(try words(never, "x = kill(pid, SIGSTOP); task_for_pid(a)"), ["kill", "SIGSTOP", "task_for_pid"], "control")
@@ -231,7 +235,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
             if text.contains("helper.turnOn()") || text.contains("allFacts.turnOn") { turnsOn.insert(file) }
         }
         XCTAssertEqual(knows, Set(["ProcessHelperSwitch", "ProcessHelperPanel", "ProcessColumnChoice", "ProcessCommands", "ProcessFrame", "ProcessFrameViews",
-                                   "ProcessDetailWindow", "ProcessInspectorWindow", "ProcessNetworkTab", "ProcessDiskTab", "SystemCaches"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift"]))
+                                   "ProcessDetailWindow", "ProcessInspectorWindow", "ProcessNetworkTab", "ProcessDiskTab", "SystemCaches", "ProcessServicesRoot"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift"]))
         XCTAssertEqual(turnsOn, [window + "ProcessHelperPanel.swift"])
     }
 

@@ -30,9 +30,10 @@ One request for each connection. Unknown numbers, both bits at once or a wrong c
 | 3 | approve | request, the four numbers of the form | nothing: the yes | until the person answers, 2 minutes at most |
 | 4 | perform | request | one result for each program, in the order of add (4 bytes each) | up to about 3 s for each program |
 | 5 | withdraw | request | nothing | a moment, but behind an add or a perform that runs |
+| 6 | addJob | request, the four numbers of the job | nothing; with `jobRefused` the reason | up to about 10 s: signatures are read |
 
 Kinds: 1 end, 2 end at once, 3 priority (value 0 to 20), 4 background (value 0 or 1), 5 clear the memory caches (value 0), 6 close a connection
-(value: the kernel's id of it, not 0). Eight programs at most, one for kind 6 and none with kind 5.
+(value: the kernel's id of it, not 0), 7 a job of the whole Mac (value 1 to 7, below). Eight programs at most, one for kind 6, none with kind 5, or one job.
 
 Before every step the helper reads anew who sits at the screen and whether the connection is there; during perform also before each
 single program. The acts do not depend on the switch "reads", but turning the reads off ends every open or approved request. So do a
@@ -75,6 +76,7 @@ refusals in a row there is a pause of a minute.
 | 20 | `failed` | kind 5: Apple's tool could not be started, took too long, or did not end well |
 | 21 | `stillThere` | a reset was sent, and the connection is in the kernel's list all the same |
 | 22 | `notThisWay` | the connection is not IPv4 |
+| 23 | `jobRefused` | nobody is asked about this job; the answer carries the reason |
 
 With kind 5, `tooEarly` means: less than 30 seconds since the last run.
 
@@ -121,6 +123,7 @@ eight programs, one password.
 
 | What comes out | When | What to do |
 | --- | --- | --- |
+| `job` | the helper answered perform for a job | show its line, if it has one; read the list again |
 | `results` | the helper answered perform: one result for each program, in the order given | show the line of each; read the list again |
 | `alone` | the same for the kind without a program: one result | show its line |
 | `notKnown` | no answer to perform, or one that is none | say so and read the list again. It is never sent a second time |
@@ -130,7 +133,7 @@ eight programs, one password.
 - `sentence` has the words. It is nil where nothing is to be said, as after `declined`.
 - `done` of "end" means asked to end, not ended.
 - One run at a time in the app; the next one gets `anotherRun`. The helper would otherwise drop the first one's request.
-- Limits: 130 s for approve, 30 s for perform, 5 s for the rest. After that the connection is closed, so the helper begins nothing more.
+- Limits: 130 s for approve, 30 s for perform (100 s for a job), 15 s for addJob, 5 s for the rest. After that the connection is closed, so the helper begins nothing more.
 - The reads go on meanwhile over the same connection. While a run has the place, a read without an answer does not close it.
 
 ### Who starts a run
@@ -166,6 +169,32 @@ has one result for the whole.
 `SystemCaches.swift` in the app is the one place that asks for it, by its button alone. No command, extension, notification, agent or remote
 session can. It compares the last reading of the page before the press with the first one after the end. "Memory used" has no cached files
 in it, so the sentence tells both.
+
+## Jobs of the whole Mac (kind 7)
+
+launchd's system domain: start, restart, stop, load, unload, switch on, switch off (values 1 to 7, `HelperJobAct`). One job in a request, no
+program beside it, and a password for each.
+
+- **Which job:** the caller sends the SHA-256 of its label as four numbers (`addJob`). The helper looks for it in its own fresh list: what launchd
+  has loaded, and the property lists in `/Library/LaunchDaemons` and `/System/Library/LaunchDaemons`.
+- **Which are left alone:** `HelperJobs.swift` has the rules. Apple's jobs, Prosper's own, programs that protect this Mac or hold keys, a label that is
+  there twice or has other signs than letters, digits, `.`, `-` and `_`. For what starts something (start, restart, load, switch on) nobody but root may be able to
+  change the property list, the program, or a file whose full path is one of the job's arguments, nor a folder above them. Of links only `/etc`
+  and `/var` are followed, for arguments alone. Not judged: a folder, a relative path, a path inside an argument (`--config=/x`), a file that is not
+  there yet, the working folder, variables in the property list. Whoever can write there gets root at the job's next start without Prosper too.
+- **The reason** comes back with `jobRefused` as one number: the place in `HelperJobRefusal.all`. New reasons go to the end of their part.
+- **The dialog** names the act, the whole label and the name of the program, all from the helper's own list.
+- **After the yes** everything is looked up once more. If the label, a file, the program, the process or an argument is another one: `gone`, and nothing is done.
+  Of an argument only its place on the disk counts, for a log grows.
+- **The act** is `/bin/launchctl` by its fixed path, with fixed words, no shell, an empty environment and nothing else open. It has 15 s, then it is
+  ended by force. One at a time; the helper waits for it.
+- **What came of it** is read from launchd's list, never from how the tool ended. launchd starts a job at most once in 10 s, or as its file says, so the
+  helper looks for 15 s, up to 65 s for a job with a longer pause of its own, and 25 s for an unload. Meanwhile other acts wait.
+- **The answer** to perform has two numbers: a result, and the `HelperJobOutcome` (0: none). `notKnownYet` is no failure: the tool was cut off or macOS does not tell.
+- **The log** has the number of the job's process, and not its label.
+
+In the app only the tab Services of the Process Inspector's window asks, by `ProcessServicesRoot.swift`. Stop unloads a job that launchd keeps running,
+as it does for this person's jobs; Start loads one that is not loaded.
 
 ## The disk trace (calls 10 and 11, from version 4 on)
 

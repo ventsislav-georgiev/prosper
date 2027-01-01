@@ -31,7 +31,7 @@ enum HelperActTold: Sendable, Equatable {
     case notSent
     /// It may have got it, and may have done it: too late, the connection is gone, or the answer is none.
     case noAnswer
-    /// The data only with `.done`, unchecked.
+    /// The data only with `.done` and `.jobRefused`, unchecked.
     case said(HelperResult, Data?)
     case info(HelperInfo)
 }
@@ -100,6 +100,10 @@ package final class ProcessHelperClient: @unchecked Sendable {
     package static let usualPersonLimit = 130.0
     /// #3667: seconds for eight programs, each of which the helper looks at anew for up to 3.
     package static let usualPerformLimit = 30.0
+    /// #3679: a job is looked at anew, its tool has 15 s, and what came of it shows after a minute at most: HelperJobAsk.patience.
+    static let jobLimit = 100.0
+    /// Up to three programs are looked at, for 3 s each.
+    static let addJobLimit = 15.0
     /// #3202: for the switch in the app: the name of the job, and the version of the helper that came with this app.
     package static let label = ProcessHelper.label, helperVersion = ProcessHelper.version
     /// What the helper must be signed as; the switch looks at its file before it registers it.
@@ -238,9 +242,10 @@ package final class ProcessHelperClient: @unchecked Sendable {
         }
     }
 
-    func act(_ call: HelperActCall) async -> HelperActTold {
+    /// - Parameter time: seconds; nil: the usual ones.
+    func act(_ call: HelperActCall, within time: Double? = nil) async -> HelperActTold {
         await withCheckedContinuation { waiting in
-            queue.async { [self] in send(call, nil, call.name == .perform ? performLimit : limit) { waiting.resume(returning: $0) } }
+            queue.async { [self] in send(call, nil, time ?? (call.name == .perform ? performLimit : limit)) { waiting.resume(returning: $0) } }
         }
     }
 
@@ -266,7 +271,7 @@ package final class ProcessHelperClient: @unchecked Sendable {
         }
         let take = expect(limit, permit, tell)
         line.act(call) { result, data in
-            take(HelperResult(rawValue: result).map { .said($0, $0 == .done ? data : nil) } ?? .noAnswer)
+            take(HelperResult(rawValue: result).map { .said($0, $0 == .done || $0 == .jobRefused ? data : nil) } ?? .noAnswer)
         }
     }
 

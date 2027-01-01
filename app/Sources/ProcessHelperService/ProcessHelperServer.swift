@@ -20,6 +20,8 @@ struct ProcessHelperActing: Sendable {
     var later: @Sendable (UInt64, _ work: @escaping @Sendable () -> Void) -> Void
     /// #3678: the connection as it was when the person was asked, and its program.
     var close: @Sendable (HelperConnection, ProcessRef) -> (result: HelperResult, errno: Int32) = { _, _ in (.unreadable, 0) }
+    /// #3679
+    var jobs = HelperJobOutside.none
 
     /// From 15.4 on macOS notes in a program what started it. Without that every program would be refused, one after the other.
     var knowsParents: Bool { (system.majorVersion, system.minorVersion) >= (15, 4) }
@@ -388,6 +390,20 @@ final class ProcessHelperServer: @unchecked Sendable {
             guard let candidate else { return refused }
             let judged = candidate.judged(outside.acting.eyes(person))
             return step(id) { _, now in (grants.add(candidate, judged, now: now), nil) }
+        case .addJob(let number, let key):
+            var act: HelperJobAct?
+            let refused = step(id) { caller, now in
+                let (result, found) = grants.considerJob(number, from: caller, now: now)
+                act = found
+                return found == nil ? (result, nil) : nil
+            }
+            guard let act else { return refused }
+            let found = HelperJobAsk.find(key, act, outside.acting.jobs.eyes(person), digest: HelperJobKey.init(label:))
+            return step(id) { caller, now in
+                let result = grants.addJob(number, found, from: caller, now: now)
+                guard result == .jobRefused, case .failure(let why) = found else { return (result, nil) }
+                return (result, HelperActAnswer.data(why))
+            }
         case .approve(let number, let form):
             return step(id) { caller, now in
                 switch grants.approve(number, form, from: caller, now: now, questions: &questions) {
@@ -412,6 +428,7 @@ final class ProcessHelperServer: @unchecked Sendable {
                 return found == nil ? (result, nil) : nil
             }
             guard let grant else { return refused }
+            if case .job = grant.action { return (.done, performJob(grant, id, person)) }
             return (.done, HelperActAnswer.data(perform(grant, id, person)))
         }
     }
@@ -456,6 +473,14 @@ final class ProcessHelperServer: @unchecked Sendable {
         }
         outside.log(.action(grant.action, pid: 0, result, errno: errno))
         return result
+    }
+
+    /// #3679: the same for a job. The log has the number of its process and never its label.
+    private func performJob(_ grant: HelperGrant, _ id: UInt64, _ person: uid_t) -> Data {
+        guard let job = grant.takeJob() else { return HelperActAnswer.data(.needsApproval, nil) }
+        let done = HelperJobRun.run(job, outside.acting.jobs, person, now: outside.now) { step(id) { _, _ in nil }?.0 }
+        outside.log(.action(grant.action, pid: job.pid, done.result, errno: done.errno))
+        return HelperActAnswer.data(done.result, done.outcome)
     }
 
     /// A moment later than that: `expire` goes by the clock nobody can set, and an early look would find nothing.

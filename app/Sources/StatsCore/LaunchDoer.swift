@@ -55,7 +55,7 @@ public actor LaunchDoer {
     // MARK: what can be done
 
     /// Letters, digits, ".", "-" and "_": nothing that launchctl could take for another target or for a switch.
-    static func isPlain(_ label: String) -> Bool {
+    public static func isPlain(_ label: String) -> Bool {
         let bytes = label.utf8
         guard bytes.count <= longestLabel, bytes.first != UInt8(ascii: "-") else { return false }
         func isWord(_ byte: UInt8) -> Bool { (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) }
@@ -70,7 +70,11 @@ public actor LaunchDoer {
 
     /// Why the action makes no sense for it now.
     public static func obstacle(_ action: LaunchAction, _ job: LaunchJob) -> String? {
-        if let why = outside(job) { return why }
+        outside(job) ?? inTheWay(action, job)
+    }
+
+    /// #3679: the same, whoever's job it is.
+    public static func inTheWay(_ action: LaunchAction, _ job: LaunchJob) -> String? {
         switch action {
         case .enable: return job.isDisabled == false ? "it is enabled already" : nil
         case .disable: return job.isDisabled == true ? "it is disabled already" : nil

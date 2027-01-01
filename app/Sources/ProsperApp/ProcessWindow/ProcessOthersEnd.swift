@@ -292,7 +292,7 @@ final class ProcessOthersEnd {
         let ones = asked.others.ones, whose = ones.contains(where: \.isOwn) ? "" : " of macOS or another user"
         let heading = ones.count == 1 ? "" : "\(ones.count) programs\(whose): "
         switch outcome {
-        case .busy, .alone: break      // `alone` is the answer of the one kind without a program, which no question of this file asks for
+        case .busy, .alone, .job: break      // the last two are answers to kinds that no question of this file asks for
         case .nothing(.program(let program, _)):
             guard let why = outcome.sentence else { return }
             let rest = ones.filter { $0.program != program }.map(\.target.id), id = ones.first { $0.program == program }?.target.id ?? first.target.id

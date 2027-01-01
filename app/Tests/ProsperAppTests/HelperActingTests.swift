@@ -59,7 +59,7 @@ final class HelperActingTests: XCTestCase {
                 case .begin: _added = 0; return HelperActAnswer.data(request: 7)
                 case .add: _added += 1; return nil
                 case .perform: return HelperActAnswer.data(_results ?? Array(repeating: .done, count: _added))
-                case .approve, .withdraw: return nil
+                case .approve, .withdraw, .addJob: return nil
                 }
             }
         }
@@ -86,6 +86,7 @@ final class HelperActingTests: XCTestCase {
                     case .approve(let number, let form): "approve \(number) \(form.first)"
                     case .perform(let number): "perform \(number)"
                     case .withdraw(let number): "withdraw \(number)"
+                    case .addJob(let number, let key): "addJob \(number) \(key == HelperJobKey(label: "com.example.agent"))"
                     }
                     let data = self.data(call)
                     self.take("\(call.name)", line, reply) { reply(HelperResult.done.rawValue, data) }
@@ -271,6 +272,75 @@ final class HelperActingTests: XCTestCase {
         XCTAssertEqual(said(.done, .end, "\u{202E}\n"), "process 100 was asked to end.")
         XCTAssertEqual(said(.done, .end, String(repeating: "x", count: 500)), "\u{2068}" + String(repeating: "x", count: 39) + "…\u{2069} (100) was asked to end.")
         XCTAssertEqual(said(.done, .end, "a/b.app"), "\u{2068}a/b.app\u{2069} (100) was asked to end.", "a name, not a path")
+    }
+
+    // MARK: a job of the whole Mac (#3679)
+
+    private func job(_ client: ProcessHelperClient, _ what: HelperActJob.What = .restart) -> HelperActRun { HelperActRun(client, HelperActJob(label: "com.example.agent", what: what)) }
+
+    func testOneJobAndNoProgram() async {
+        let wire = Wire(), client = wire.client()
+        wire.next("perform", .raw(0, HelperActAnswer.data(.done, .startsAgain)))
+        let outcome = await job(client).start()
+        XCTAssertEqual(wire.sent, ["info", "begin job(ProcessHelperCore.HelperJobAct.restart)", "addJob 7 true", "approve 7 1", "perform 7"])
+        XCTAssertEqual(outcome, .job(HelperActJobDone(result: .done, outcome: .startsAgain)))
+        XCTAssertTrue(outcome.sentence == nil)
+        await isFree(client, "over")
+
+        wire.next("perform", .raw(0, HelperActAnswer.data([.done])))
+        let odd = await job(client).start()
+        XCTAssertEqual(odd, .notKnown, "the answer for a program is none for a job")
+    }
+
+    func testAJobThatIsLeftAlone() async {
+        let wire = Wire(), client = wire.client()
+        wire.next("addJob", .raw(HelperResult.jobRefused.rawValue, HelperActAnswer.data(.system)))
+        let outcome = await job(client).start()
+        XCTAssertEqual(outcome, .nothing(.job(.system)))
+        XCTAssertEqual(outcome.sentence, "This job is a part of macOS, so Prosper leaves it alone. Nothing was done.")
+        XCTAssertEqual(wire.times("approve"), 0)
+        wire.next("addJob", .raw(HelperResult.jobRefused.rawValue, Data([1])))
+        let bare = await job(client).start()
+        XCTAssertEqual(bare, .nothing(.job(nil)))
+        XCTAssertEqual(bare.sentence, "The helper leaves this job alone. Nothing was done.")
+        wire.next("approve", .say(.declined))
+        let no = await job(client).start()
+        XCTAssertEqual(no, .nothing(.helper(.declined)))
+        XCTAssertTrue(no.sentence == nil)
+        wire.next("perform", .lose)
+        let lost = await job(client).start()
+        XCTAssertEqual(lost, .notKnown)
+        await isFree(client, "over")
+    }
+
+    /// The helper looks for a minute at most; before that the app must not hang up.
+    func testAJobHasMoreTime() async {
+        let wire = Wire(), client = wire.client(performLimit: 0.05)
+        wire.next("perform", .hold)
+        let run = job(client), waiting = Task { await run.start() }
+        await held(wire, .perform)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(wire.closed, 0)
+        client.end()
+        let outcome = await waiting.value
+        XCTAssertEqual(outcome, .notKnown)
+        // 60 s and 5 more for a job whose file says so, and the looks before: two files and a process, 3 s each, and the sessions.
+        XCTAssertGreaterThan(ProcessHelperClient.jobLimit, 65 + 15 + 9)
+    }
+
+    func testTheWordsForAJob() {
+        func said(_ outcome: HelperJobOutcome?, _ what: HelperActJob.What, _ result: HelperResult = .done) -> String? { HelperActJobDone(result: result, outcome: outcome).sentence(what) }
+        let reached: [(HelperJobOutcome, HelperActJob.What)] = [(.runs, .start), (.anotherProcess, .restart), (.loaded, .stop), (.notLoaded, .stop), (.runs, .load), (.notLoaded, .unload), (.isOn, .switchOn), (.isOff, .switchOff)]
+        for what in HelperActJob.What.allCases {
+            for outcome in HelperJobOutcome.allCases { XCTAssertEqual(said(outcome, what) == nil, reached.contains { $0.0 == outcome && $0.1 == what }, "\(outcome) \(what)") }
+            XCTAssertEqual(said(.notKnownYet, what), "it is not known yet what became of it. Look at the list again in a moment.")
+            XCTAssertEqual(said(nil, what), said(.notKnownYet, what))
+            XCTAssertEqual(said(nil, what, .gone), "it was left alone: it is not as it was when you were asked. Look at the list and try again.")
+            XCTAssertEqual(what.act, HelperJobAct.allCases[HelperActJob.What.allCases.firstIndex(of: what)!])
+        }
+        XCTAssertEqual(said(.startsAgain, .stop), "it ended, and macOS starts it again by itself.")
+        XCTAssertEqual(said(.loaded, .restart), "it ended and does not run again.")
+        for result in HelperResult.allCases where result != .done { XCTAssertTrue(said(nil, .stop, result) != nil, "\(result)") }
     }
 
     // MARK: no answer

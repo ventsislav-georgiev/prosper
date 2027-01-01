@@ -5,7 +5,7 @@
   {
    "name": "m1_perform_is_sent_again",
    "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
-   "old": "        switch await client.act(.perform(used)) {\n",
+   "old": "        switch await client.act(.perform(used), within: job == nil ? nil : ProcessHelperClient.jobLimit) {\n",
    "new": "        var told = await client.act(.perform(used))\n        if told == .noAnswer { _ = await client.actInfo(); told = await client.act(.perform(used)) }\n        switch told {\n",
    "expect": "killed",
    "filter": "HelperActingTests/testTheConnectionIsLostAtEachStep",

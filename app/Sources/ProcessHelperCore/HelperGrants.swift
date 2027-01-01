@@ -35,14 +35,19 @@ package final class HelperGrant: @unchecked Sendable {   // `isUsed` only under 
     package let programs: [ProcessRef]
     /// #3678: of a request to close it.
     package let connection: HelperHeldConnection?
+    /// #3679: then there are no programs.
+    private let job: HelperJobAsk?
     private let lock = NSLock()
     private var isUsed = false
 
-    fileprivate init(_ action: HelperAction, _ programs: [ProcessRef], _ connection: HelperHeldConnection?) {
-        (self.action, self.programs, self.connection) = (action, programs, connection)
+    fileprivate init(_ action: HelperAction, _ programs: [ProcessRef], _ connection: HelperHeldConnection?, _ job: HelperJobAsk?) {
+        (self.action, self.programs, self.connection, self.job) = (action, programs, connection, job)
     }
 
     private func isFirst() -> Bool { lock.withLock { defer { isUsed = true }; return !isUsed } }
+
+    /// #3679: the job that was said yes to, once. nil: it was given already, or the yes was to programs.
+    package func takeJob() -> HelperJobAsk? { isFirst() ? job : nil }
 
     /// One result for each program. Each is looked up and judged anew, just before its turn; what is not as it was when the person
     /// was asked is `gone`, and only that one is left out. A second run does nothing: `needsApproval` for each.
@@ -88,6 +93,7 @@ package struct HelperGrants {
         var refs: [ProcessRef] = []
         var names: [HelperPrompt.Named] = []
         var connection: HelperHeldConnection?
+        var job: HelperJobAsk?
         var state = State.open
     }
 
@@ -142,6 +148,10 @@ package struct HelperGrants {
         case .success(let found): request = found
         case .failure(let refused): return (refused.why, nil)
         }
+        if case .job = request.action {
+            requests[caller.id] = nil
+            return (.notAllowed, nil)
+        }
         let hasRoom = request.refs.count < request.action.mostPrograms
         guard request.action.takesPrograms, hasRoom, !request.refs.contains(ref) else {
             requests[caller.id] = nil
@@ -164,6 +174,39 @@ package struct HelperGrants {
         return .done
     }
 
+    /// #3679: a job in two steps, as HelperJobAsk.find between them may take seconds. nil: why not, and the request has ended.
+    package mutating func considerJob(_ number: UInt64, from caller: HelperCaller, now: UInt64) -> (HelperResult, HelperJobAct?) {
+        let request: Request
+        switch stillOpen(number, caller, now) {
+        case .success(let found): request = found
+        case .failure(let refused): return (refused.why, nil)
+        }
+        guard case .job(let act) = request.action, request.job == nil else {
+            requests[caller.id] = nil
+            return (request.job == nil ? .notAllowed : .tooMany, nil)
+        }
+        return (.done, act)
+    }
+
+    /// The request may have ended meanwhile. A job that is refused ends it: `jobRefused`.
+    package mutating func addJob(_ number: UInt64, _ found: Result<HelperJobAsk, HelperJobRefusal>, from caller: HelperCaller, now: UInt64) -> HelperResult {
+        let request: Request
+        switch stillOpen(number, caller, now) {
+        case .success(let open): request = open
+        case .failure(let refused): return refused.why
+        }
+        guard case .success(let job) = found else {
+            requests[caller.id] = nil
+            return .jobRefused
+        }
+        guard request.action == .job(job.act), request.job == nil else {
+            requests[caller.id] = nil
+            return .notAllowed
+        }
+        requests[caller.id]?.job = job
+        return .done
+    }
+
     package enum Asking: Equatable {
         /// Show macOS' dialog with this text, and tell `answered` what came of it, however late. The rest is for the log.
         case ask(String, HelperAction, pids: [Int32])
@@ -178,9 +221,10 @@ package struct HelperGrants {
         case .success(let found): request = found
         case .failure(let refused): return .refuse(refused.why)
         }
-        guard !request.refs.isEmpty || !request.action.takesPrograms else { return .refuse(.notAllowed) }
+        guard !request.refs.isEmpty || !request.action.takesPrograms || request.job != nil else { return .refuse(.notAllowed) }
         if let why = questions.begin(form, now: now) { return .refuse(why) }
         requests[caller.id]?.state = .asking
+        if let job = request.job { return .ask(job.text, request.action, pids: [job.pid]) }
         return .ask(HelperPrompt.text(request.action, request.names, person: caller.user, connection: request.connection?.connection), request.action, pids: request.refs.map(\.pid))
     }
 
@@ -205,7 +249,7 @@ package struct HelperGrants {
               case .approved(let at) = request.state else { return (.needsApproval, nil) }
         requests[caller.id] = nil
         guard HelperQuestions.isInTime(since: at, now: now, patience: Self.life) else { return (.needsApproval, nil) }
-        return (.done, HelperGrant(request.action, request.refs, request.connection))
+        return (.done, HelperGrant(request.action, request.refs, request.connection, request.job))
     }
 
     // MARK: the end of a request. Each gives the request whose caller still waits for the dialog, so that it gets an answer.

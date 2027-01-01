@@ -61,15 +61,20 @@ struct ServiceGuard: Sendable {
     static let sessions = "dch"
 
     func refusal(_ action: LaunchAction, _ job: LaunchJob) -> String? {
+        if let why = own(job) { return why }
+        guard action == .stop || action == .restart || action == .disable else { return nil }
+        if let pid = job.pid, let why = end(pid) { return why }
+        return (job.program ?? job.arguments.first).map { ($0 as NSString).lastPathComponent }.flatMap { KillProcessSupport.protectedNames.contains($0) ? "protected: \($0)" : nil }
+    }
+
+    /// Whatever is asked for: what Prosper itself is or needs.
+    func own(_ job: LaunchJob) -> String? {
         let names = ([job.program].compactMap { $0 } + job.arguments).map { ($0 as NSString).lastPathComponent }
         let app = job.program.flatMap { ProcessBundle.app(around: $0) }.map { ($0 as NSString).lastPathComponent }
         let label = job.label.lowercased()
         if label == Self.ownLabel || label.hasPrefix(Self.ownLabel + ".") || app == "Prosper.app" || names.first.map(Self.ownPrograms.contains) == true { return "it is a part of Prosper" }
         if names.contains(Self.sessions) { return "Prosper's sessions run in it" }
-        if let pid = job.pid, let why = suspend(pid), Self.ownReasons.contains(why) { return why }
-        guard action == .stop || action == .restart || action == .disable else { return nil }
-        if let pid = job.pid, let why = end(pid) { return why }
-        return names.first.flatMap { KillProcessSupport.protectedNames.contains($0) ? "protected: \($0)" : nil }
+        return job.pid.flatMap(suspend).flatMap { Self.ownReasons.contains($0) ? $0 : nil }
     }
 }
 
@@ -95,6 +100,8 @@ struct ServiceQuestion: Equatable, ProcessAsking {
     var canStop = false
 
     private var isOne: Bool { jobs.count == 1 }
+    /// #3679: then it is the only one.
+    private var isOfMac: Bool { jobs.first?.domain == .system }
     var verb: String { action.verb }
     var also: String? { action == .disable && canStop ? "Stop \(isOne ? "It" : "Them") Too" : nil }
     var title: String { isOne ? "\(verb) \(jobs.first?.shownLabel ?? "")?" : "\(verb) \(jobs.count) services?" }
@@ -107,7 +114,8 @@ struct ServiceQuestion: Equatable, ProcessAsking {
         switch action {
         case .start, .enable: break
         case .stop:
-            let kept = jobs.filter(\.isKept).count, back = jobs.contains { $0.isKept && $0.plist == nil } ? "until you log in again" : "until you log in again or choose Start"
+            let until = isOfMac ? "until this Mac starts again" : "until you log in again"
+            let kept = jobs.filter(\.isKept).count, back = jobs.contains { $0.isKept && $0.plist == nil } ? until : until + (isOfMac ? " or you choose Start" : " or choose Start")
             if kept == jobs.count {
                 all.append("macOS keeps \(isOne ? "it" : "them") running, so \(isOne ? "it stays" : "they stay") away only \(back). Disable keeps \(isOne ? "it" : "them") away for longer.")
             } else if kept > 0 {
@@ -117,10 +125,11 @@ struct ServiceQuestion: Equatable, ProcessAsking {
             }
         case .restart: all.append("\(isOne ? "It ends at once and is" : "They end at once and are") started again. What \(isOne ? "it is" : "they are") doing now is lost.")
         case .disable:
-            all.append("macOS does not start \(isOne ? "it" : "them") at login any more, until you enable \(isOne ? "it" : "them").")
+            all.append("macOS does not start \(isOne ? "it" : "them") \(isOfMac ? "by itself" : "at login") any more, until you enable \(isOne ? "it" : "them").")
             if jobs.contains(where: { $0.pid != nil }) { all.append("What runs now goes on running.") }
         }
         if jobs.contains(where: \.isApple) { all.append("\(isOne ? "It is" : "Some are") part of macOS: something in macOS may stop working until \(action == .disable ? "you enable it and log in again" : "the next login").") }
+        if isOfMac { all.append("It works for the whole Mac. macOS asks for an administrator's password.") }
         return all.joined(separator: " ")
     }
 }
@@ -140,8 +149,10 @@ final class ServiceActions: ObservableObject {
     struct Work: Equatable {
         let action: LaunchAction, job: LaunchJob
         var left = 0
+        /// #3679
+        var isOfMac: Bool { job.domain == .system }
 
-        var text: String { "\(action.now) \(job.shownLabel)\u{2026}" + (left > 0 ? " \(left.formatted()) more to go." : "") }
+        var text: String { "\(action.now) \(job.shownLabel)\u{2026}" + (left > 0 ? " \(left.formatted()) more to go." : "") + (isOfMac ? " macOS asks for an administrator's password." : "") }
     }
     /// How long the outcome is waited for, and how often it is looked at.
     static let patience = Duration.seconds(10), step = Duration.milliseconds(500)
@@ -155,6 +166,8 @@ final class ServiceActions: ObservableObject {
 
     /// nil: nothing can be done. Only `goLive` gives one.
     var doer: LaunchDoer?
+    /// #3679: for the jobs of the whole Mac. nil: they are left alone. Only the window gives one.
+    var root: ServiceRoot?
     var rules = ServiceGuard.live
     var pause: ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }
     var announce: (String) -> Void = { _ in }, giveKeys: () -> Void = {}
@@ -174,14 +187,20 @@ final class ServiceActions: ObservableObject {
     func stop() {
         (isStopped, turn) = (true, turn + 1)
         waiting?.cancel()
-        (waiting, question, work, notes, rest, doer) = (nil, nil, nil, [], [], nil)
+        (waiting, question, work, notes, rest, doer, root) = (nil, nil, nil, [], [], nil, nil)
         (announce, giveKeys, goTo, onChange) = ({ _ in }, {}, { _ in nil }, {})
     }
 
     // MARK: what can be done
 
     /// nil: it can be done.
-    func obstacle(_ action: LaunchAction, _ job: LaunchJob) -> String? {
+    /// - Parameter count: how many are chosen.
+    func obstacle(_ action: LaunchAction, _ job: LaunchJob, of count: Int = 1) -> String? {
+        if let root, job.domain == .system {
+            if let why = root.whyNot() ?? ServiceRoot.obstacle(action, job, rules) { return why }
+            if let work { return "Prosper waits for \(work.job.shownLabel)" }
+            return count > 1 ? "it is a job of the whole Mac and needs a password of its own. Choose it alone" : nil
+        }
         if let why = LaunchDoer.outside(job) { return why }
         if let work { return "Prosper waits for \(work.job.shownLabel)" }
         if doer == nil { return "macOS cannot be asked now" }
@@ -194,9 +213,10 @@ final class ServiceActions: ObservableObject {
     /// The row menu's first part, for the chosen rows. The menu keeps its jobs, whatever is read while it is open.
     func entries(_ jobs: [LaunchJob]) -> [PlainList.Main.Entry?] {
         func entry(_ action: LaunchAction) -> PlainList.Main.Entry {
-            let why = jobs.map { obstacle(action, $0) }, can = why.filter { $0 == nil }.count, first = why.compactMap { $0 }.first
+            let why = jobs.map { obstacle(action, $0, of: jobs.count) }, can = why.filter { $0 == nil }.count, first = why.compactMap { $0 }.first
             let count = jobs.count > 1 ? " \(can.formatted()) of \(jobs.count.formatted())" : ""
             let hint = can == 0 ? "\(action.verb) is not possible: \(first ?? "choose a service")" : action.hint + (first.map { ". Not all of them: \($0)" } ?? "")
+                + (jobs.count == 1 && jobs.first?.domain == .system ? ". macOS asks for an administrator's password" : "")
             return .init(title: action.verb + count + (action.asks ? "\u{2026}" : ""), hint: hint, isEnabled: can > 0) { [weak self] in self?.ask(action, jobs) }
         }
         let states = Set(jobs.map(\.isDisabled)), untold = states.isEmpty || states.contains(nil)
@@ -218,7 +238,7 @@ final class ServiceActions: ObservableObject {
     func ask(_ action: LaunchAction, _ jobs: [LaunchJob]) {
         guard question == nil, work == nil, !isStopped else { return }
         var able: [LaunchJob] = [], left: [(LaunchJob, String)] = []
-        for job in jobs { if let why = obstacle(action, job) { left.append((job, why)) } else { able.append(job) } }
+        for job in jobs { if let why = obstacle(action, job, of: jobs.count) { left.append((job, why)) } else { able.append(job) } }
         let lines = left.map { ServiceNote(id: $0.id, text: "\($0.shownLabel) was left alone: \($1)") }
         guard !able.isEmpty else { return say(lines) }
         guard action.asks else {
@@ -226,7 +246,7 @@ final class ServiceActions: ObservableObject {
             return begin(action, able)
         }
         let new = ServiceQuestion(action: action, jobs: able, refused: left.map { "\($0.shownLabel) is left alone: \($1)" },
-                                  canStop: action == .disable && able.contains { obstacle(.stop, $0) == nil })
+                                  canStop: action == .disable && able.contains { $0.domain == .user && obstacle(.stop, $0) == nil })
         question = new
         announce(new.spoken)
     }
@@ -242,6 +262,7 @@ final class ServiceActions: ObservableObject {
     // MARK: doing
 
     private func begin(_ action: LaunchAction, _ jobs: [LaunchJob], stopsToo: Bool = false) {
+        if let root, let job = jobs.first, job.domain == .system { return begin(action, job, root) }
         guard let doer, work == nil, let head = jobs.first else { return }
         let ids = Set(jobs.map(\.id))
         notes.removeAll { ids.contains($0.id) }
@@ -269,6 +290,26 @@ final class ServiceActions: ObservableObject {
                 }
             }
             self?.finish(turn, done, lines)
+        }
+    }
+
+    /// #3679: one job of the whole Mac. What came of it the helper read from the list; the list here is read again all the same.
+    private func begin(_ action: LaunchAction, _ job: LaunchJob, _ root: ServiceRoot) {
+        guard work == nil else { return }
+        notes.removeAll { $0.id == job.id }
+        turn += 1
+        let turn = turn, now = Work(action: action, job: job)
+        (rest, work) = ([], now)
+        announce(now.text)
+        onChange()
+        waiting = Task { [weak self] in
+            let told = await root.run(action, job)
+            guard let self, isMine(turn) else { self?.onChange(); return }
+            switch told {
+            case .done: finish(turn, [action: [job]], [])
+            case .nothing: finish(turn, [:], [])
+            case .line(let text): finish(turn, [:], [ServiceNote(id: job.id, text: "\(job.shownLabel): \(text)", again: action)])
+            }
         }
     }
 
@@ -345,7 +386,8 @@ final class ServiceActions: ObservableObject {
         waiting?.cancel()
         let left = rest.map { ServiceNote(id: $0.id, text: "\($0.shownLabel) was left alone: you pressed Cancel") }
         (self.work, waiting, rest) = (nil, nil, [])
-        say([ServiceNote(id: work.job.id, text: "\(work.job.shownLabel): Prosper waits no longer. What macOS was asked, \(work.action.verb), goes on")] + left)
+        let what = work.isOfMac ? "Without a password nothing was done; if you gave it, \(work.action.verb) goes on" : "What macOS was asked, \(work.action.verb), goes on"
+        say([ServiceNote(id: work.job.id, text: "\(work.job.shownLabel): Prosper waits no longer. \(what)")] + left)
         onChange()
         return true
     }
@@ -398,7 +440,7 @@ struct ServiceResults: View {
         if let work = actions.work {
             ProcessResultBar(count: 1, clear: nil) {
                 line(work.text)
-                ProcessButton(title: "Cancel") { actions.cancel() }.help("Wait no longer. What macOS was asked goes on")
+                ProcessButton(title: "Cancel") { actions.cancel() }.help(work.isOfMac ? "Wait no longer. Without a password nothing is done" : "Wait no longer. What macOS was asked goes on")
             }
         }
         if !actions.notes.isEmpty {

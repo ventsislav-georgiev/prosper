@@ -35,6 +35,8 @@ package enum HelperActRefusal: Sendable, Equatable {
     case givenUp
     /// One program was refused, and nobody was asked. The caller may start a new run without it.
     case program(HelperActProgram, HelperResult)
+    /// #3679: nobody is asked about this job. nil: the helper did not say why.
+    case job(HelperJobRefusal?)
     case helper(HelperResult)
 }
 
@@ -62,6 +64,8 @@ package enum HelperActOutcome: Sendable, Equatable {
     case results([HelperActDone])
     /// #3677: of the kind without a program.
     case alone(HelperResult)
+    /// #3679
+    case job(HelperActJobDone)
 }
 
 /// #3667: one action on up to eight programs, with one administrator's password for all of them, from the first number to the
@@ -72,6 +76,8 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
     package static let mostPrograms = HelperGrants.mostPrograms
 
     package let action: HelperAction, programs: [HelperActProgram]
+    /// #3679: then there are no programs.
+    package let job: HelperActJob?
     private let client: ProcessHelperClient
 
     private enum Phase { case new, running, waiting, over }
@@ -86,7 +92,12 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
     private var state = State()
 
     package init(_ client: ProcessHelperClient, _ action: HelperAction, _ programs: [HelperActProgram]) {
-        (self.client, self.action, self.programs) = (client, action, programs)
+        (self.client, self.action, self.programs, job) = (client, action, programs, nil)
+    }
+
+    /// #3679: one job of the whole Mac, with a password of its own.
+    package init(_ client: ProcessHelperClient, _ job: HelperActJob) {
+        (self.client, action, programs, self.job) = (client, .job(job.what.act), [], job)
     }
 
     deinit { giveUp() }
@@ -130,7 +141,7 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
     private var isGivenUp: Bool { lock.withLock { state.isGivenUp } }
 
     private func fromTheStart() async -> HelperActOutcome {
-        guard !programs.isEmpty || !action.takesPrograms else { return end(.nothing(.noProgram)) }
+        guard job != nil || !programs.isEmpty || !action.takesPrograms else { return end(.nothing(.noProgram)) }
         guard programs.count <= action.mostPrograms else { return end(.nothing(.tooMany(programs.count))) }
         // A value is never brought into its limits, not on the way to the wire either.
         guard HelperAction(kind: action.kind.rawValue, value: action.value) == action else { return end(.nothing(.helper(.unknownCall))) }
@@ -148,6 +159,12 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
         // Given up meanwhile: nobody knew the number yet, so `end` withdraws it.
         lock.withLock { state.request = request }
 
+        if let job {
+            guard !isGivenUp else { return end(.nothing(.givenUp)) }
+            let added = await client.act(.addJob(request, job.key), within: ProcessHelperClient.addJobLimit)
+            if case .said(.jobRefused, let data) = added { return end(.nothing(.job(data.flatMap(HelperActAnswer.refusal)))) }
+            guard case .said(.done, _) = added else { return end(.nothing(Self.why(added))) }
+        }
         for program in programs {
             guard !isGivenUp else { return end(.nothing(.givenUp)) }
             let added = await client.act(.add(request, program.ref))
@@ -177,7 +194,10 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
             return state.request
         }
         guard let used else { return end(.nothing(.givenUp)) }
-        switch await client.act(.perform(used)) {
+        switch await client.act(.perform(used), within: job == nil ? nil : ProcessHelperClient.jobLimit) {
+        case .said(.done, let data) where job != nil:
+            guard let (result, outcome) = data.flatMap(HelperActAnswer.job) else { return end(.notKnown) }
+            return end(.job(HelperActJobDone(result: result, outcome: outcome)))
         case .said(.done, let data):
             guard let results = data.flatMap(HelperActAnswer.results) else { return end(.notKnown) }
             if !action.takesPrograms { return end(results.count == 1 ? results.first.map(HelperActOutcome.alone) ?? .notKnown : .notKnown) }
@@ -221,7 +241,7 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
         case .unreadable: .unreadable
         case .switchedOff, .notConnected, .wrongUser, .needsApproval: .leftOut
         case .stillThere: .stillThere
-        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS, .notThisWay, .failed: .notKnown
+        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS, .notThisWay, .failed, .jobRefused: .notKnown
         }
     }
 }
@@ -247,7 +267,7 @@ extension HelperActOutcome {
         case .nothing(let why): why.sentence
         case .busy: HelperActRefusal.busy
         case .notKnown: "The helper gave no answer, so it is not known what was done. Look at the list again."
-        case .results, .alone(.done): nil
+        case .results, .job, .alone(.done): nil
         case .alone(.failed): "macOS' own tool could not do it, or not in time. Try again later."
         case .alone(let result): HelperActRefusal.helper(result).sentence
         }
@@ -268,6 +288,7 @@ extension HelperActRefusal {
         case .anotherRun: Self.busy
         case .givenUp: nil
         case .program(let program, let result): Self.sentence(program, result)
+        case .job(let why): (why?.sentence ?? "The helper leaves this job alone.") + " Nothing was done."
         case .helper(let result): Self.sentence(result)
         }
     }
@@ -293,7 +314,7 @@ extension HelperActRefusal {
         case .tooMany: "These are too many programs at once, so nothing was done. Choose \(HelperActRun.mostPrograms) at most."
         case .unreadable: "macOS could not ask for a password, so nothing was done. Try again."
         case .tooEarly: "This was done a moment ago, so nothing was done now. Try again in half a minute."
-        case .done, .failed, .unknownCall, .mapRunning, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS, .stillThere:
+        case .done, .failed, .unknownCall, .mapRunning, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS, .stillThere, .jobRefused:
             "The helper refused this, so nothing was done. Try again."
         }
     }
@@ -311,6 +332,7 @@ extension HelperActDone {
             case .background(false): "\(program.label) was set to run at normal speed again."
             case .purge: "The caches were cleared."
             case .close: "The connection of \(program.label) was closed."
+            case .job: "\(program.label) was left alone."       // a job has no programs: HelperActJobDone has its words
             }
         case .gone where action.kind == .close: "Nothing was done: this connection of \(program.label) is not there any more, or it is not as it was."
         case .gone: "\(program.label) was left alone: it has ended or is another program now."

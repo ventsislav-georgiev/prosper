@@ -39,6 +39,8 @@ package enum HelperResult: Int32, Sendable, CaseIterable {
     case stillThere = 21
     /// The connection is no IPv4.
     case notThisWay = 22
+    /// #3679: nobody is asked about this job. The answer carries why, as a HelperJobRefusal.
+    case jobRefused = 23
 }
 
 /// How much one call may answer, and how soon it may be asked again.

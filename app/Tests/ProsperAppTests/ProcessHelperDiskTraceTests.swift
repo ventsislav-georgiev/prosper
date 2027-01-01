@@ -483,7 +483,8 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
         XCTAssertGreaterThan(control, 5)
         XCTAssertEqual(calls, ["ProcessHelperCore/HelperCall.swift", "ProcessHelperCore/HelperLog.swift", "ProcessHelperCore/DiskTraceAnswer.swift", "ProcessHelperService/ProcessHelperReads.swift",
                                "ProcessHelperService/ProcessHelperServer.swift", "ProsperApp/ProcessWindow/ProcessDiskHelper.swift"])
-        XCTAssertEqual(all.subtracting(calls), ["ProcessHelperService/DiskTraceRun.swift", "ProcessHelperService/PurgeRun.swift", "StatsCore/ThreadOwners.swift",
+        XCTAssertEqual(all.subtracting(calls), ["ProcessHelperService/DiskTraceRun.swift", "ProcessHelperService/HelperJobRun.swift", "ProcessHelperService/PurgeRun.swift",
+                                                    "StatsCore/ThreadOwners.swift",
                                                 "ProsperApp/ProcessWindow/ProcessDiskModel.swift", "ProsperApp/ProcessWindow/ProcessDiskTab.swift"])
     }
 }

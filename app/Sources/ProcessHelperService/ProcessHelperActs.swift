@@ -31,6 +31,7 @@ enum ProcessHelperActs {
         case .priority(let value): return byNumber(ref, kernel) { kernel.priority(PRIO_PROCESS, ref.pid, value) }
         case .background(let isOn): return byNumber(ref, kernel) { kernel.priority(PRIO_DARWIN_PROCESS, ref.pid, isOn ? PRIO_DARWIN_BG : 0) }
         case .close: return answer(EINVAL)          // HelperReset does it
+        case .job: return (.notAllowed, 0)      // no program is ever asked about for it: HelperJobRun does it
         }
     }
 
@@ -74,5 +75,6 @@ extension ProcessHelperActing {
         system: ProcessInfo.processInfo.operatingSystemVersion, eyes: { ProcessHelperEyes.live(person: $0) },
         act: { ProcessHelperActs.act($0, $1) },
         later: { time, work in DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(Int(clamping: time)), execute: work) },
-        close: { HelperReset.close($0, $1) })
+        close: { HelperReset.close($0, $1) },
+        jobs: .live)
 }

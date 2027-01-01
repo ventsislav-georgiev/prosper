@@ -2,7 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 
-// #3655: what HelperJobs is given on a real Mac. Only reading: launchd's list, the property lists, and who owns what. Nobody calls it yet.
+// #3655: what HelperJobs is given on a real Mac. Only reading: launchd's list, the property lists, and who owns what.
 
 extension HelperJobKey {
     package init(label: String) {
@@ -29,9 +29,13 @@ package enum HelperJobsLive {
     static func job(_ all: [String: Any]) -> HelperJobLoaded? {
         guard let label = all["Label"] as? String, !label.isEmpty else { return nil }
         let pid = (all["PID"] as? NSNumber)?.int32Value
-        return HelperJobLoaded(label: label, pid: pid.flatMap { $0 > 0 ? $0 : nil },
-                               program: all["Program"] as? String ?? (all["ProgramArguments"] as? [Any])?.first as? String, isOnDemand: all["OnDemand"] as? Bool)
+        var job = HelperJobLoaded(label: label, pid: pid.flatMap { $0 > 0 ? $0 : nil },
+                                  program: all["Program"] as? String ?? (all["ProgramArguments"] as? [Any])?.first as? String, isOnDemand: all["OnDemand"] as? Bool)
+        job.arguments = arguments(all)
+        return job
     }
+
+    private static func arguments(_ all: [String: Any]) -> [String] { (all["ProgramArguments"] as? [Any])?.compactMap { $0 as? String } ?? [] }
 
     /// Every property list in these folders. nil: one of them cannot be listed, or holds too many; then a second file of a label could
     /// stay unseen.
@@ -58,6 +62,7 @@ package enum HelperJobsLive {
         var file = HelperJobFile(path: path, label: label, program: all["Program"] as? String ?? (all["ProgramArguments"] as? [Any])?.first as? String,
                                  digest: Data(SHA256.hash(data: data)))
         file.throttle = all["ThrottleInterval"] as? Int
+        (file.arguments, file.isOff) = (arguments(all), all["Disabled"] as? Bool)
         if let keeps = all["KeepAlive"] as? Bool { file.keepAlive = keeps ? .always : .no } else if all["KeepAlive"] is [String: Any] { file.keepAlive = .sometimes }
         return file
     }

@@ -464,6 +464,7 @@ final class ProcessHelperNumbersTests: XCTestCase {
                                "ProcessHelperPages.swift", "ProcessDetailWindow.swift", "ProcessHelperSourceOfClient.swift",
                                "ProcessHelperSwitch.swift", "ProcessSmallWindowReader.swift", "SocketListBook.swift",
                                "ProcessOthersEnd.swift",        // #3670: hands the client on to the run
+                               "ProcessServicesRoot.swift",     // #3679: as HelperActing
                                "HelperActing.swift",     // #3667: an action goes over the client, and brings no facts
                                "ProcessConnectionClose.swift",   // #3678: the same
                                "ProcessDiskHelper.swift"])

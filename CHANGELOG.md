@@ -333,6 +333,9 @@ tag from the now-released section and put it on the new top draft.
   only when it sends something. (#3678)
 - System Information: the page Memory has a button "Clear Caches…" that clears the files macOS keeps in memory and
   then says how much less memory is used. It needs Prosper's helper and an administrator's password. (#3677)
+- The Process Inspector's tab Services can now start, restart, stop, enable and disable jobs of the whole Mac too.
+  macOS asks for an administrator's password each time. Jobs of macOS itself and of programs that protect this Mac are
+  left alone, and the tab says why. (#3679)
 
 ## v2.215.0
 

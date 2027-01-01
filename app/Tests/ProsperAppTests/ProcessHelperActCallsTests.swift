@@ -173,7 +173,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
         let form = HelperForm(1, 2, 3, .max), ref = ProcessRef(pid: 70, uniqueID: .max, pidVersion: -5)
         let calls: [(HelperActCall, UInt32, [UInt64])] = [
             (.begin(.priority(7)), 1, [3, 7]), (.add(8, ref), 2, [8, 70, .max, 4_294_967_291]), (.approve(8, form), 3, [8, 1, 2, 3, .max]),
-            (.perform(8), 4, [8]), (.withdraw(.max), 5, [.max])]
+            (.perform(8), 4, [8]), (.withdraw(.max), 5, [.max]), (.addJob(8, HelperJobKey(1, 2, 3, .max)), 6, [8, 1, 2, 3, .max])]
         for (call, number, values) in calls {
             XCTAssertEqual(HelperActCall(groups: 2, number: number, values: values), call)
             XCTAssertEqual([call.name.rawValue], [number])
@@ -184,7 +184,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
             XCTAssertTrue(HelperActCall(groups: 2, number: number, values: Array(values.dropLast())) == nil, "one too few")
         }
         XCTAssertEqual(Set(calls.map { $0.0.name }), Set(HelperActCall.Name.allCases), "control")
-        for number: UInt32 in [0, 6, .max] { XCTAssertTrue(HelperActCall(groups: 2, number: number, values: [1]) == nil) }
+        for number: UInt32 in [0, 7, .max] { XCTAssertTrue(HelperActCall(groups: 2, number: number, values: [1]) == nil) }
         for values: [UInt64] in [[0, 0], [5, 1], [1, 1], [3, 21], [4, 2], [1 << 32 + 1, 0]] { XCTAssertTrue(HelperActCall(groups: 2, number: 1, values: values) == nil, "\(values)") }
         for values: [UInt64] in [[8, 1 << 31, 7, 3], [8, .max, 7, 3], [8, 70, 7, 1 << 32]] { XCTAssertTrue(HelperActCall(groups: 2, number: 2, values: values) == nil, "\(values)") }
         XCTAssertEqual(HelperActCall.add(1, ProcessRef(pid: -4, uniqueID: 1, pidVersion: 1)).values.dropFirst().first, 0)
@@ -391,6 +391,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
                 case .approve: .approve(number, form())
                 case .perform: .perform(number)
                 case .withdraw: .withdraw(number)
+                case .addJob: .addJob(number, HelperJobKey(label: "com.example.a"))
                 }
                 XCTAssertEqual(send(call, server, id).0, .wrongUser, "\(name)")
                 XCTAssertEqual(mac.acted, [])

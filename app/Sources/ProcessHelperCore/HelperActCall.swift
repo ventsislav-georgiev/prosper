@@ -8,10 +8,12 @@ package enum HelperActCall: Sendable, Equatable {
     case approve(UInt64, HelperForm)
     case perform(UInt64)
     case withdraw(UInt64)
+    /// #3679: the one job of a request of the kind job, with no program beside it.
+    case addJob(UInt64, HelperJobKey)
 
-    package enum Name: UInt32, Sendable, CaseIterable { case begin = 1, add, approve, perform, withdraw }
+    package enum Name: UInt32, Sendable, CaseIterable { case begin = 1, add, approve, perform, withdraw, addJob }
 
-    /// The most values a call has: approve, the request and the form.
+    /// The most values a call has: approve, the request and the form; addJob, the request and the key.
     package static let mostValues = 5
 
     /// From the numbers a caller sent. nil: refused as `unknownCall`, as HelperCall refuses.
@@ -27,6 +29,9 @@ package enum HelperActCall: Sendable, Equatable {
         case .approve:
             guard values.count == 5 else { return nil }
             self = .approve(values[0], HelperForm(values[1], values[2], values[3], values[4]))
+        case .addJob:
+            guard values.count == 5 else { return nil }
+            self = .addJob(values[0], HelperJobKey(values[1], values[2], values[3], values[4]))
         case .perform, .withdraw:
             guard values.count == 1 else { return nil }
             self = name == .perform ? .perform(values[0]) : .withdraw(values[0])
@@ -40,6 +45,7 @@ package enum HelperActCall: Sendable, Equatable {
         case .approve: .approve
         case .perform: .perform
         case .withdraw: .withdraw
+        case .addJob: .addJob
         }
     }
 
@@ -50,6 +56,7 @@ package enum HelperActCall: Sendable, Equatable {
         case .add(let request, let ref): [request, UInt64(max(ref.pid, 0)), ref.uniqueID, UInt64(UInt32(bitPattern: ref.pidVersion))]
         case .approve(let request, let form): [request, form.first, form.second, form.third, form.fourth]
         case .perform(let request), .withdraw(let request): [request]
+        case .addJob(let request, let key): [request, key.first, key.second, key.third, key.fourth]
         }
     }
 }
@@ -72,6 +79,24 @@ package enum HelperActAnswer {
         guard let numbers = numbers(data, Int32(0)) else { return nil }
         let results = numbers.compactMap { HelperResult(rawValue: Int32(littleEndian: $0)) }
         return results.count == numbers.count ? results : nil
+    }
+
+    /// #3679: of a job: what was done, and what the list says then. 0: nothing to say.
+    package static func data(_ result: HelperResult, _ outcome: HelperJobOutcome?) -> Data {
+        frame([result.rawValue.littleEndian, (outcome?.rawValue ?? 0).littleEndian])
+    }
+    /// Beside `jobRefused`.
+    package static func data(_ why: HelperJobRefusal) -> Data { frame([why.number.littleEndian]) }
+    /// nil: it is no such answer.
+    package static func job(_ data: Data) -> (HelperResult, HelperJobOutcome?)? {
+        guard let numbers = numbers(data, Int32(0))?.map(Int32.init(littleEndian:)), numbers.count == 2, let first = numbers.first, let last = numbers.last,
+              let result = HelperResult(rawValue: first) else { return nil }
+        let outcome = HelperJobOutcome(rawValue: last)
+        return outcome == nil && last != 0 ? nil : (result, outcome)
+    }
+    package static func refusal(_ data: Data) -> HelperJobRefusal? {
+        guard let numbers = numbers(data, Int32(0)), numbers.count == 1 else { return nil }
+        return numbers.first.flatMap { HelperJobRefusal(number: Int32(littleEndian: $0)) }
     }
 
     private static func frame<Number: FixedWidthInteger>(_ numbers: [Number]) -> Data {

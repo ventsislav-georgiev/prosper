@@ -216,6 +216,77 @@ final class HelperJobsTests: XCTestCase {
         XCTAssertEqual(refusal(unreadable, .start), .fileUnreadable)
     }
 
+    /// #3679, sec-1's R1: a file that the job is started with is as good as its program.
+    func testTheFilesAJobIsStartedWith() throws {
+        let script = "/usr/local/example/run.sh", later = "/usr/local/example/later", folder = "/usr/local/example"
+        func make(_ act: HelperJobAct) -> Mac {
+            let mac = mac(pid: act == .load ? nil : act == .start ? 0 : 100)
+            mac.put(path: script)
+            mac.paths[later] = HelperPathFacts(.missing, owner: 0, mode: 0)
+            mac.files = mac.files?.map { var file = $0; file.arguments = [Self.tool, "-v", script, later, folder]; return file }
+            mac.loaded = mac.loaded?.map { var job = $0; job.arguments = [Self.tool, script]; return job }
+            return mac
+        }
+        for act in HelperJobAct.allCases {
+            let mac = make(act), ask = try find(mac, act).get(), isStarting = [.start, .restart, .load, .switchOn].contains(act)
+            XCTAssertNotNil(words(ask, mac), "control \(act)")
+            mac.paths[script]?.mark.inode = 7
+            XCTAssertEqual(words(ask, mac) == nil, isStarting, "another file: \(act)")
+            mac.paths[script]?.mark.inode = 0
+            mac.put(path: later)
+            XCTAssertEqual(words(ask, mac) == nil, isStarting, "one appeared: \(act)")
+            for (why, change): (HelperPathFault, (inout HelperPathFacts) -> Void) in [(.owner(inFolder: false), { $0.owner = 501 }), (.link(inFolder: false), { $0.kind = .link })] {
+                let open = make(act)
+                change(&open.paths[script]!)
+                XCTAssertEqual(refusal(open, act), isStarting ? .changeable(.argument, why) : nil, "\(act)")
+            }
+            let unseen = make(act)
+            unseen.paths[script] = nil
+            XCTAssertEqual(refusal(unseen, act), isStarting ? .changeable(.argument, .unclear) : nil, "\(act)")
+        }
+        let loaded = make(.start)
+        loaded.files = loaded.files?.map { var file = $0; file.arguments = []; return file }
+        loaded.paths[script]?.mode = 0o777
+        XCTAssertEqual(refusal(loaded, .start), .changeable(.argument, .mode(inFolder: false)), "what launchd has counts too")
+    }
+
+    /// /etc and /var are links that come with macOS; no other link is followed.
+    func testAnArgumentBehindTheLinksOfMacOS() throws {
+        func make(_ argument: String, _ real: String, link: uid_t = 0) -> Mac {
+            let mac = mac(pid: 100)
+            mac.put(path: real)
+            for top in ["/etc", "/var", "/tmp", "/opt"] { mac.paths[top] = HelperPathFacts(.link, owner: link, mode: 0o755) }
+            mac.loaded = mac.loaded?.map { var job = $0; job.arguments = [Self.tool, argument]; return job }
+            return mac
+        }
+        for (argument, real) in [("/etc/x.conf", "/private/etc/x.conf"), ("/var/log/x/x.log", "/private/var/log/x/x.log")] {
+            XCTAssertNil(refusal(make(argument, real), .restart), argument)
+            XCTAssertEqual(refusal(make(argument, real, link: 501), .restart), .changeable(.argument, .link(inFolder: true)), "somebody else's link")
+            let changes: [(HelperPathFault, (inout HelperPathFacts) -> Void)] = [
+                (.owner(inFolder: false), { $0.owner = 501 }), (.mode(inFolder: false), { $0.mode = 0o664 }), (.link(inFolder: false), { $0.kind = .link })]
+            for (why, change) in changes {
+                let open = make(argument, real)
+                change(&open.paths[real]!)
+                XCTAssertEqual(refusal(open, .restart), .changeable(.argument, why), argument)
+            }
+            let below = make(argument, real), folder = (real as NSString).deletingLastPathComponent
+            below.paths[folder]?.kind = .link
+            XCTAssertEqual(refusal(below, .restart), .changeable(.argument, .link(inFolder: true)), "a link further down")
+
+            let mac = make(argument, real), ask = try find(mac, .restart).get()
+            mac.paths[real]?.mark.size = 4_096
+            mac.paths[real]?.mark.seconds = 1_800_000_000
+            XCTAssertNotNil(words(ask, mac), "it grew")
+            mac.paths[real]?.mark.inode = 7
+            XCTAssertNil(words(ask, mac), "another file")
+        }
+        for argument in ["/tmp/x", "/opt/x", "//etc/x.conf", "/etcetera/x"] {
+            let mac = make(argument, "/private" + argument)
+            mac.paths["/etcetera"] = HelperPathFacts(.link, owner: 0, mode: 0o755)
+            XCTAssertNotNil(refusal(mac, .restart), argument)
+        }
+    }
+
     func testWhenAnActHasNothingToDo() {
         let want: [(HelperJobAct, notLoaded: HelperJobRefusal?, loaded: HelperJobRefusal?, runs: HelperJobRefusal?)] = [
             (.start, .notLoaded, nil, .runs), (.restart, .notLoaded, .runsNot, nil), (.stop, .notLoaded, .runsNot, nil), (.load, nil, .isLoaded, .isLoaded),
@@ -236,7 +307,7 @@ final class HelperJobsTests: XCTestCase {
 
     func testEachRefusalHasASentence() {
         let all: [HelperJobRefusal] = [.notTold, .noSuchJob, .twoJobs, .label, .system, .prosper, .program(.security), .programNotTold, .processNotTold, .fileUnreadable,
-                                       .changeable(.file, .owner(inFolder: true)), .changeable(.program, .mode(inFolder: false)), .noFile, .isLoaded, .notLoaded, .runs, .runsNot, .isOff]
+                                       .changeable(.file, .owner(inFolder: true)), .changeable(.program, .mode(inFolder: false)), .changeable(.argument, .mode(inFolder: false)), .noFile, .isLoaded, .notLoaded, .runs, .runsNot, .isOff]
         XCTAssertEqual(Set(all.map(\.sentence)).count, all.count)
         XCTAssertTrue(all.allSatisfy { $0.sentence.hasSuffix(".") })
         XCTAssertEqual(HelperJobRefusal.changeable(.program, .link(inFolder: true)).sentence,
@@ -469,8 +540,9 @@ final class HelperJobsTests: XCTestCase {
 
     func testOneEntryOfTheList() throws {
         let full = try XCTUnwrap(HelperJobsLive.job(["Label": "a", "PID": NSNumber(value: 5), "ProgramArguments": ["/b", "c"], "OnDemand": false]))
-        XCTAssertEqual(full, HelperJobLoaded(label: "a", pid: 5, program: "/b", isOnDemand: false))
-        XCTAssertEqual(HelperJobsLive.job(["Label": "a", "PID": NSNumber(value: 0), "Program": "/p", "ProgramArguments": ["b"]]), HelperJobLoaded(label: "a", program: "/p"))
+        func job(_ made: HelperJobLoaded, _ arguments: [String]) -> HelperJobLoaded { var made = made; made.arguments = arguments; return made }
+        XCTAssertEqual(full, job(HelperJobLoaded(label: "a", pid: 5, program: "/b", isOnDemand: false), ["/b", "c"]))
+        XCTAssertEqual(HelperJobsLive.job(["Label": "a", "PID": NSNumber(value: 0), "Program": "/p", "ProgramArguments": ["b"]]), job(HelperJobLoaded(label: "a", program: "/p"), ["b"]))
         XCTAssertTrue(HelperJobsLive.job(["PID": 5]) == nil)
     }
 

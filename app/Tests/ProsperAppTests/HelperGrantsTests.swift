@@ -94,14 +94,14 @@ final class HelperGrantsTests: XCTestCase {
     func testKindsAndTheirValues() {
         let good: [(UInt32, UInt64, HelperAction)] = [
             (1, 0, .end), (2, 0, .forceEnd), (3, 0, .priority(0)), (3, 1, .priority(1)), (3, 20, .priority(20)),
-            (4, 0, .background(false)), (4, 1, .background(true)), (5, 0, .purge), (6, 1, .close(1)), (6, .max, .close(.max)),
+            (4, 0, .background(false)), (4, 1, .background(true)), (5, 0, .purge), (6, 1, .close(1)), (6, .max, .close(.max)), (7, 1, .job(.start)), (7, 7, .job(.switchOff)),
         ]
         for (kind, value, action) in good {
             XCTAssertEqual(HelperAction(kind: kind, value: value), action)
             XCTAssertEqual([UInt64(action.kind.rawValue), action.value], [UInt64(kind), value])
         }
         XCTAssertEqual(Set(good.map { $0.2.kind }), Set(HelperAction.Kind.allCases), "control: every kind is here")
-        let bad: [(UInt32, UInt64)] = [(0, 0), (5, 1), (5, .max), (6, 0), (7, 0), (.max, 0), (1, 1), (2, 1), (2, .max), (3, 21), (3, .max), (4, 2), (4, .max)]
+        let bad: [(UInt32, UInt64)] = [(0, 0), (5, 1), (5, .max), (6, 0), (7, 0), (7, 8), (7, .max), (.max, 0), (1, 1), (2, 1), (2, .max), (3, 21), (3, .max), (4, 2), (4, .max)]
         for (kind, value) in bad {
             XCTAssertTrue(HelperAction(kind: kind, value: value) == nil, "\(kind) \(value)")
             let (result, number) = grants.begin(kind: kind, value: value, from: gate.caller(1).1!, now: 0, eyes: mac.eyes)
@@ -113,8 +113,8 @@ final class HelperGrantsTests: XCTestCase {
     /// The app of today knows none of them, and no number may mean another thing one day.
     func testTheNewAnswersHaveTheirNumbers() {
         XCTAssertEqual([HelperResult.tooMany, .needsApproval, .protectedByMacOS, .needsNewerMacOS, .failed].map(\.rawValue), [16, 17, 18, 19, 20])
-        XCTAssertEqual([HelperResult.stillThere, .notThisWay].map(\.rawValue), [21, 22])
-        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...22))
+        XCTAssertEqual([HelperResult.stillThere, .notThisWay, .jobRefused].map(\.rawValue), [21, 22, 23])
+        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...23))
     }
 
     // MARK: the whole way
@@ -411,8 +411,9 @@ final class HelperGrantsTests: XCTestCase {
     func testTheVerdictIsThatOfTheKind() throws {
         mac.put(101) { $0.bundleID = "com.bitwarden.desktop" }
         for kind in HelperAction.Kind.allCases {
+            // #3679: a job goes by its label, so no program at all is taken for it.
             mac.connections[1] = .found(Mac.connection(1, of: 101))
-            XCTAssertEqual(try add(try begin(kind, kind == .close ? 1 : 0), 101), kind == .end || kind == .close ? .done : .notAllowed, "\(kind)")
+            XCTAssertEqual(try add(try begin(kind, kind == .close || kind == .job ? 1 : 0), 101), kind == .end || kind == .close ? .done : .notAllowed, "\(kind)")
         }
     }
 
