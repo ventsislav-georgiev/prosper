@@ -358,7 +358,7 @@ final class ProcessLabWindow {
 
     /// #3490: by the Open panel or a drop. The lab was closed meanwhile: nothing opens.
     private func open(file: URL) {
-        if let model { fileBytes.open(file, locale: model.session.panel.locale) }
+        if let model { fileBytes.open(file, locale: model.session.locale) }
     }
 
     /// #3468

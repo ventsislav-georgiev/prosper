@@ -455,6 +455,24 @@ final class ProcessLabLargeWriteTests: XCTestCase {
         XCTAssertTrue(m.canWrite)
     }
 
+    /// #3601: also by a search that is not on screen.
+    func testNothingIsReadWhileAnotherTabSearches() async throws {
+        let s = await stage(), session = s.rig.session
+        try save(s, [Part(start: Self.heap, bytes: [[0xEE]])])
+        let m = await load(s, isVisible: false)
+        await eventually(s, "it waits") { m.isWaiting }
+        session.send(.value("5"))
+        session.send(.search)
+        await s.rig.answer(.success(.started))
+        session.show(tab: session.newTab())
+        m.isVisible = true
+        for _ in 0..<5 { await s.rig.settle() }
+        XCTAssertEqual(s.program.reads, 0)
+        await s.rig.say(.done(found: 0))
+        await compared(s, m)
+        XCTAssertEqual(s.program.reads, 1)
+    }
+
     func testAPauseComparesOnceMore() async throws {
         let s = await stage()
         try save(s, [Part(start: Self.heap, bytes: [[0xEE, 0xEE]])])

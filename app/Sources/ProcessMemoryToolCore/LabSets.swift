@@ -53,6 +53,8 @@ final class LabSets: @unchecked Sendable {
     static let smallDisk: UInt64 = 5_000_000_000, smallMemory = 128 << 20
 
     private let source: Source, settings: ScanSettings, small: (disk: UInt64, memory: Int)
+    /// For tests: a search asks for the others, under its lock.
+    private let onBeside: @Sendable () -> Void
     private let lock = NSLock()
     // All below under the lock.
     private var sets: [UInt32: One] = [:]
@@ -61,8 +63,8 @@ final class LabSets: @unchecked Sendable {
     /// Whose search runs, also between two runs of a repeated one. It may be dropped already: until its end nothing else starts.
     private var running: One?
 
-    init(_ source: Source, settings: ScanSettings, small: (disk: UInt64, memory: Int) = (smallDisk, smallMemory)) {
-        (self.source, self.settings, self.small) = (source, settings, small)
+    init(_ source: Source, settings: ScanSettings, small: (disk: UInt64, memory: Int) = (smallDisk, smallMemory), onBeside: @escaping @Sendable () -> Void = {}) {
+        (self.source, self.settings, self.small, self.onBeside) = (source, settings, small, onBeside)
     }
 
     private var all: [One] {
@@ -96,7 +98,11 @@ final class LabSets: @unchecked Sendable {
     func make(_ number: UInt32, isSmall: Bool) -> One? {
         var own = settings
         if isSmall { (own.limits.disk, own.limits.memory) = (min(own.limits.disk, small.disk), min(own.limits.memory, small.memory)) }
-        let one = One(number, isSmall: isSmall, source, own) { [weak self] in self?.beside(number, isSmall: isSmall) ?? ScanBeside() }
+        let one = One(number, isSmall: isSmall, source, own) { [weak self] in
+            guard let self else { return ScanBeside() }
+            onBeside()
+            return beside(number, isSmall: isSmall)
+        }
         return lock.withLock {
             let leaving = running.map { sets[$0.number] == nil } == true ? 1 : 0
             guard sets.count + leaving < LabWire.mostSets else { return nil }

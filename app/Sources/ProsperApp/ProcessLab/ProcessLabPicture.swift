@@ -73,7 +73,7 @@ final class ProcessLabPicture: ObservableObject {
          source: @escaping (ProcessLabSession) -> (any ProcessLabBytesMemory)? = { $0.byteSource.map(ProcessLabBytesSource.init) }) {
         let usual = ProcessLabPictureChoice()
         (self.session, self.own, self.libraries, self.clock, self.choices, sourceOf) = (session, own, libraries, clock, choices, source)
-        (locale, goTo, row, zoom, rowText) = (session.panel.locale, ProcessLabGoTo(own, stays: true), usual.row, usual.zoom, String(usual.row))
+        (locale, goTo, row, zoom, rowText) = (session.locale, ProcessLabGoTo(own, stays: true), usual.row, usual.zoom, String(usual.row))
         look.kind = usual.kind
         own.goToOfPicture = goTo
         goTo.$text.removeDuplicates().sink { [weak self] text in

@@ -310,7 +310,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         guard let model, model.whyNotChange == nil, let row = rows.first else { return }
         guard rows.count == 1 else {
             guard let window else { return }
-            return present(KeptValueWindow(count: rows.count, locale: model.session.panel.locale) { [weak model, list = model.session.listTurn] in model?.change(rows, of: list, to: $0) }, window)
+            return present(KeptValueWindow(count: rows.count, locale: model.session.locale) { [weak model, list = model.session.listTurn] in model?.change(rows, of: list, to: $0) }, window)
         }
         guard let hit = hits[row], let column = Column.allCases.firstIndex(of: .now) else { return }
         table.scrollRowToVisible(row)

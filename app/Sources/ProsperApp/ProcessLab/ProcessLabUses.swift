@@ -69,7 +69,7 @@ final class ProcessLabUses {
          run: @escaping Run = { DispatchQueue.global(qos: .utility).async(execute: $0) },
          open: @escaping ProcessLabLibrary.Open = { ProcessLabDiskFile($0) },
          names: @escaping (ProcessLabSession) -> ProgramNames? = { $0.names }) {
-        (self.session, self.locale, self.mostKept, self.run, self.open, namesOf) = (session, locale ?? session.panel.locale, mostKept, run, open, names)
+        (self.session, self.locale, self.mostKept, self.run, self.open, namesOf) = (session, locale ?? session.locale, mostKept, run, open, names)
         watch = session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }
     }
 

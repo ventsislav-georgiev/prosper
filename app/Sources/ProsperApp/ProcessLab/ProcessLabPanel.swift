@@ -122,7 +122,7 @@ struct ProcessLabPanelView: View {
                 if let help = session.panel.ownHelp { note(help) }
                 row(.sign)
                 row(.rounding)
-                if item(.rounding).look.isThere { note(ScanWords.example(session.panel.fields.rounding, locale: session.panel.locale)) }
+                if item(.rounding).look.isThere { note(ScanWords.example(session.panel.fields.rounding, locale: session.locale)) }
                 ticks([.repeats])
                 ProcessLabPauseTick(session: session)
                 line

@@ -147,7 +147,7 @@ extension ScanPanel {
 
     private func standingBefore(_ control: ScanControl) -> Standing {
         switch control {
-        case .search: missing.map(Standing.grey) ?? .on
+        case .search: (busy ?? missing).map(Standing.grey) ?? .on
         case .next, .base, .repeats: .grey("Do a first search before this.")
         case .undo: kept == nil ? .grey("There is nothing to go back to.") : .on
         case .step where fields.hasEnding: .grey("The last digits of the address say which places to look at.")
@@ -160,7 +160,7 @@ extension ScanPanel {
         switch control {
         case .next:
             if held?.found == 0 { return .grey("There are no results left to search in.") }
-            return missing.map(Standing.grey) ?? .on
+            return (busy ?? missing).map(Standing.grey) ?? .on
         case .base:
             if needsOld { return .on }
             if fields.rule == .formula { return .grey("A formula without the word before looks only at the values of now.") }

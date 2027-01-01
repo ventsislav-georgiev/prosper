@@ -320,6 +320,20 @@ final class ProcessLabSaveMemoryTests: XCTestCase {
         XCTAssertEqual(try SavedMemoryFile(s.url).head.parts.count, 1)
     }
 
+    /// #3601: also one that is not on screen.
+    func testNothingIsReadWhileAnotherTabSearches() async throws {
+        let s = await stage([Self.whole], Self.large), session = s.rig.session
+        session.send(.value("5"))
+        session.send(.search)
+        await s.rig.answer(.success(.started))
+        session.show(tab: session.newTab())
+        s.model.save()
+        await eventually(s, "it waits") { s.model.isWaiting }
+        XCTAssertEqual(s.program.reads.count, 0)
+        await s.rig.say(.done(found: 0))
+        await eventually(s, "it goes on by itself") { s.model.phase == .done }
+    }
+
     func testAPausedProgramIsSavedAsOneMoment() async {
         let s = await stage([Self.base...Self.base])
         await s.rig.say(.mayChange(.yes))

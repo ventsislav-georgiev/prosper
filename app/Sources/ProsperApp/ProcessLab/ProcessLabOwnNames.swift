@@ -53,7 +53,7 @@ final class ProcessLabOwnNames: ObservableObject {
     init(session: ProcessLabSession, limits: OwnNamesLimits = OwnNamesLimits(), now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
          run: @escaping Run = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) },
          names: @escaping (ProcessLabSession) -> ProgramNames? = { $0.names }) {
-        (self.session, locale, self.now, self.run, namesOf) = (session, session.panel.locale, now, run, names)
+        (self.session, locale, self.now, self.run, namesOf) = (session, session.locale, now, run, names)
         self.names = OwnNames(limits: limits)
         // Both are told a moment before they stand there.
         session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)

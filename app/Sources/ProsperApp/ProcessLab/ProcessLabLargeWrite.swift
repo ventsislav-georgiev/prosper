@@ -125,7 +125,7 @@ class ProcessLabLargeWrite: ObservableObject {
     private var isChecking = false
 
     init(_ session: ProcessLabSession, hand: ProcessLabHand?, libraries: @escaping () -> PlaceLibraries?, source: (ProcessLabSession) -> (any ProcessLabBytesMemory)?) {
-        (self.session, self.hand, self.libraries, choice, locale) = (session, hand, libraries, session.program, session.panel.locale)
+        (self.session, self.hand, self.libraries, choice, locale) = (session, hand, libraries, session.program, session.locale)
         // Held: after another program was opened it still leads to this one only, and that one is over.
         (self.source, isOpen, isPaused, mayChange) = (source(session), session.state == .open, session.pause.isPaused, session.changing == .yes)
         let name = OutsideText.shown(session.program?.name ?? "", max: 120)
@@ -540,7 +540,7 @@ class ProcessLabLargeWrite: ObservableObject {
     /// For tests.
     var isIdle: Bool { work == nil }
 
-    private var isSearching: Bool { if case .searching = session.panel.phase { true } else { false } }
+    private var isSearching: Bool { session.isSearching }
     private func look() {
         if mayChange != (session.changing == .yes) { mayChange = session.changing == .yes }
         if isPaused != session.pause.isPaused {

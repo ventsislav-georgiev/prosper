@@ -86,7 +86,7 @@ final class ProcessLabStructures: ObservableObject {
     private var onScreen = 0..<0
 
     init(session: ProcessLabSession, locale: Locale? = nil, clock: ProcessLabClock = .live) {
-        (self.session, self.locale, self.clock) = (session, locale ?? session.panel.locale, clock)
+        (self.session, self.locale, self.clock) = (session, locale ?? session.locale, clock)
         session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)
     }
 

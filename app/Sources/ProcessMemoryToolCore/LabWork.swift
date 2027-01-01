@@ -5,8 +5,8 @@ import ProcessMemoryCore
 /// queue of its own, one call after the other; `cancel` and `clear` come from any thread.
 final class LabWork: @unchecked Sendable {   // `list` in `answer` only
     private let reader: MachReader
-    /// #3600
-    private let sets: LabSets
+    /// #3600. Each search that runs holds it too, until it is over.
+    let sets: LabSets
     /// #3467
     let map: LabMap
     /// #3478
@@ -23,15 +23,17 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
     /// (LabNews.isEnd): #3458 `repeated` after each run of a repeated search, and `forgot` when there was no more room for earlier ones;
     /// #3478 each question of the search for paths.
     init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, pathLimits: PointerResultsWriter.Limits = .init(),
-         textSource: MemoryTextsJob.Source? = nil, textLimits: MemoryTextsLimits = .init(), onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
+         textSource: MemoryTextsJob.Source? = nil, textLimits: MemoryTextsLimits = .init(), onBeside: @escaping @Sendable () -> Void = {}, onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
         self.reader = reader
         sets = LabSets(LabSets.Source(pageSize: reader.pageSize, regions: { filter throws(ReadFault) in try reader.map(filter).regions.map(\.memory) },
-                                      read: { address, buffer throws(ReadFault) in try reader.read(address, into: buffer) }), settings: settings)
+                                      read: { address, buffer throws(ReadFault) in try reader.read(address, into: buffer) }), settings: settings, onBeside: onBeside)
         map = LabMap(mapSource ?? PointerMapJob.Source(reader), settings: settings)
         paths = LabPaths(settings, limits: pathLimits)
         texts = LabTexts(textSource ?? MemoryTextsJob.Source(reader), limits: textLimits)
         self.onScanEnd = onScanEnd
     }
+    /// A tool that goes takes the search along.
+    deinit { sets.clear() }
 
     /// What runs instead of a scan, which then does not begin.
     private var other: LabNo? { map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : texts.isRunning ? .textsRun : nil }
@@ -215,11 +217,12 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
         let number = one.number
         sets.begin(one)
         do throws(ScanRefusal) {
-            // Weak: a tool that goes takes the search along.
-            try scan { [weak sets, weak one, onScanEnd] end in
+            // #3601: holds the sets until the search is over. It asks for the others under its own lock, and were it the last that lets go of
+            // them there, its session would go on that thread and stop it, which waits for the same lock. Nothing keeps this after the end.
+            try scan { [sets, weak one, onScanEnd] end in
                 Self.tellForgotten(one, onScanEnd)
                 let news = Self.news(end, one?.session.result, set: number)   // a line of its own: who hears of the end holds no result by it
-                sets?.ended(number)
+                sets.ended(number)
                 onScanEnd(news)
             }
             return .started

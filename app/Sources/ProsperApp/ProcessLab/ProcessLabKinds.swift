@@ -121,7 +121,7 @@ extension ProcessLabModel {
     /// Why none of some results became a row.
     var whyNone: String {
         guard session.subject == .text || session.subject == .bytes else { return "None was kept: another type is at these places now." }
-        return "None was kept: a row of the list has \(KeptLength.limit.formatted(.number.locale(session.panel.locale))) bytes at most, and this is longer."
+        return "None was kept: a row of the list has \(KeptLength.limit.formatted(.number.locale(session.locale))) bytes at most, and this is longer."
     }
 
     /// One result as rows of the kept list; nil: the chosen type does not fit at its place.

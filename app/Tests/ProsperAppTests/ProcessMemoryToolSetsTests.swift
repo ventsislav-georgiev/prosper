@@ -17,11 +17,13 @@ final class ProcessMemoryToolSetsTests: XCTestCase {
 
     /// 8 pages. A read can be held, and so can the pause of a repeated search.
     private final class Rig {
-        let settings: ScanSettings, work: LabWork
+        let settings: ScanSettings
+        private let held = Shared<LabWork?>(nil)
+        var work: LabWork { held.value! }
         let hold = Shared<ReadStop?>(nil), pauses = Shared<[@Sendable () -> Void]>([])
         private let heard = Shared<[LabNews?]>([]), came = DispatchSemaphore(value: 0)
 
-        init(_ folder: URL, disk: UInt64 = .max, keepsPauses: Bool = false, freeSpace: @escaping @Sendable () -> UInt64 = { 1 << 50 }) throws {
+        init(_ folder: URL, disk: UInt64 = .max, keepsPauses: Bool = false, onBeside: @escaping @Sendable () -> Void = {}, freeSpace: @escaping @Sendable () -> UInt64 = { 1 << 50 }) throws {
             var calls = MachCalls()
             let one = TargetIdentity(pid: 4711, version: 1), entry = MapEntry(start: ProcessMemoryToolSetsTests.start, size: 8 * ProcessMemoryToolSetsTests.page)
             calls.identity = { _ in one }
@@ -39,7 +41,7 @@ final class ProcessMemoryToolSetsTests: XCTestCase {
             (settings.repeatPause, settings.repeatRate) = (0.01, 1e12)
             if keepsPauses { settings.later = { [pauses] _, go in pauses.change { $0.append(go) } } }
             self.settings = settings
-            work = LabWork(try MachReader(port: 0, expecting: one, calls: calls), settings: settings) { [heard, came] news in
+            held.value = LabWork(try MachReader(port: 0, expecting: one, calls: calls), settings: settings, onBeside: onBeside) { [heard, came] news in
                 heard.change { $0.append(news) }
                 came.signal()
             }
@@ -54,6 +56,8 @@ final class ProcessMemoryToolSetsTests: XCTestCase {
             return heard.change { $0.isEmpty ? nil : $0.removeFirst() }
         }
         var isQuiet: Bool { heard.value.isEmpty }
+        /// As the server does at the end of the tool, on another thread. It may wait for the search.
+        func letGo() { DispatchQueue.global().async { [held] in held.value = nil } }
         /// A search to its end. What it says before that comes in `before`.
         @discardableResult
         func scan(_ call: LabCall, line: UInt = #line) throws -> (end: LabNews?, before: [LabNews]) {
@@ -83,6 +87,14 @@ final class ProcessMemoryToolSetsTests: XCTestCase {
 
     private func isDone(_ news: LabNews?, _ set: UInt32, line: UInt = #line) {
         guard case .scanDone(_, set)? = news else { return XCTFail("no end of set \(set)", line: line) }
+    }
+    private func wait(line: UInt = #line, _ isSo: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: 60)
+        while !isSo(), Date() < end { usleep(1000) }
+        XCTAssertTrue(isSo(), "not in a minute", line: line)
+    }
+    private func isCancelled(_ news: LabNews?, _ set: UInt32, line: UInt = #line) {
+        guard case .scanStopped(.cancelled, _, set)? = news else { return XCTFail("\(String(describing: news))", line: line) }
     }
     private static let gone = LabReply.refused(.setGone), busy = LabReply.refused(.alreadyScanning)
 
@@ -143,6 +155,59 @@ final class ProcessMemoryToolSetsTests: XCTestCase {
         rig.pauses.change { all in defer { all = [] }; return all }.forEach { $0() }
         isDone(rig.next(), 2)
         isDone(try rig.scan(.scanNext(Self.same, set: 1)).end, 1)
+    }
+
+    /// #3601 (sec-1, N1): the search asks for the others under its own lock. The last one that lets go of them there would wait for itself.
+    func testASearchEndsWhenTheToolLetsGoWhileItAsksForTheOthers() throws {
+        let inside = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0), isFirst = Shared(true)
+        let rig = try Rig(tempDir(), onBeside: {
+            guard isFirst.change({ one in defer { one = false }; return one }) else { return }
+            inside.signal()
+            _ = goOn.wait(timeout: .now() + 60)
+        })
+        XCTAssertEqual(try rig.work.answer(Self.first(1)), .started)
+        XCTAssertEqual(inside.wait(timeout: .now() + 60), .success)
+        weak var work: LabWork?, sets: LabSets?
+        autoreleasepool { (work, sets) = (rig.work, rig.work.sets) }
+        rig.letGo()
+        wait { work == nil }
+        XCTAssertTrue(sets != nil)
+        goOn.signal()
+        isCancelled(rig.next(), 1)
+        wait { sets == nil }
+        XCTAssertEqual(rig.files, 0)
+    }
+
+    /// Also between two runs of a repeated one. And nothing keeps the sets after the end.
+    func testASearchHoldsTheSetsUntilItIsOverAndNoLonger() throws {
+        let rig = try Rig(tempDir())
+        weak var sets: LabSets?
+        let stop = try rig.begin(Self.first(1))
+        autoreleasepool { sets = rig.work.sets }
+        weak var work: LabWork?
+        autoreleasepool { work = rig.work }
+        rig.letGo()
+        wait { work == nil }
+        XCTAssertTrue(sets != nil, "the search is not over")
+        stop.letGo()
+        isCancelled(rig.next(), 1)
+        wait { sets == nil }
+
+        let other = try Rig(tempDir(), keepsPauses: true)
+        isDone(try other.scan(Self.first(1)).end, 1)
+        XCTAssertEqual(try other.work.answer(.scanNext(Self.same, repeats: true)), .started)
+        guard case .repeated? = other.next() else { return XCTFail("no run") }
+        wait { !other.pauses.value.isEmpty }
+        autoreleasepool { sets = other.work.sets }
+        other.letGo()
+        wait {
+            // Each pause is cut into parts, and after each it looks whether it was stopped.
+            other.pauses.change { all in defer { all = [] }; return all }.forEach { $0() }
+            return !other.isQuiet
+        }
+        guard let end = other.next(), end.isEnd else { return XCTFail("no end") }
+        wait { sets == nil }
+        XCTAssertEqual(other.files, 0)
     }
 
     func testACancelWithANumberEndsOnlyTheSearchOfThatSet() throws {

@@ -139,7 +139,7 @@ Limits, which nothing here sees:
 
 Version 16 of the wire. The tool holds up to 20 sets of results (`LabSets`), each with pages, a range and searches of its own. Prosper gives each a
 number, from 1 on, going up, none twice in the life of a tool; 0 is no set. `scanStart`, `scanNext`, `scanUndo`, `results` and `forget` name theirs,
-and so do the five news of a search. Today Prosper uses one set only, so nobody sees a difference.
+and so do the five news of a search.
 
 - **The first search makes the set.** A number above all before makes one. One that is not there any more is refused, `setGone`, so a late call wakes
   none. A number is used once it was sent: after a first search that was refused and made no set, Prosper takes the next one.
@@ -150,6 +150,14 @@ and so do the five news of a search. Today Prosper uses one set only, so nobody 
   own older steps only; with none left it ends and says which limit. 100 searches are kept for a set and 160 for all, since each may hold a file open
   and macOS gives a program 256. Each set keeps its last two in any case. Sets that were made with `isSmall` share 5 GB on the disk and 128 MB of memory.
 - **Locks:** a search asks for the others under its own lock. So `LabSets` copies its list under its lock, lets go, and only then calls a session.
+- **Prosper's side (#3601):** the window's session has one `ProcessLabTab` for each search, with its panel, its rows and the number of its set, and
+  one of them is `shown`. The app makes one tab only so far, so nobody sees a difference. News go to the tab whose set they name; those of a set that
+  was sent and is gone are ignored, and a number never sent ends the tool. Each tab counts its searches from 1, so a search is always named with
+  its tab. While one searches the others say why they cannot (`ScanPanel.busy`), and `isSearching` asks about all of them. One question for rows is
+  open at a time, for the tab on screen; its answer goes to the tab that asked. A tab that goes sends `dropSet`, never `forget`, and any refusal
+  of that ends the tool.
+- **The end of the tool:** a search holds `LabSets` until it is over. Let go of by a search that asks for the others under its own lock, the sets
+  would stop that search on the same thread, which waits for the same lock.
 
 ## Comparing with an earlier search, and repeating (#3458)
 

@@ -85,7 +85,7 @@ final class ProcessLabModel: ObservableObject {
          saved: ProcessLabSavedHands = ProcessLabSavedHands(), own: ProcessLabOwnNames? = nil,
          keys: ProcessLabKeyHands = .none, types: ProcessLabOwnTypes? = nil) {
         (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
-        self.kept = kept ?? KeptTableModel(locale: session.panel.locale)
+        self.kept = kept ?? KeptTableModel(locale: session.locale)
         hand = ProcessLabHand(session, self.kept)
         hotkeys = ProcessLabHotkeys(session, self.kept, hand, keys)
         self.saved = ProcessLabSaved(self.kept, saved)
@@ -108,13 +108,20 @@ final class ProcessLabModel: ObservableObject {
         icons.onCome = { [weak self] in self?.objectWillChange.send() }
         session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)
         picker.$rows.sink { [weak self] in self?.session.programs($0.compactMap(\.choice)) }.store(in: &watches)
-        session.$listTurn.dropFirst().sink { [weak self] _ in if self?.note != nil { self?.note = nil } }.store(in: &watches)
-        session.$panel.map(\.focusTurn).removeDuplicates().dropFirst().sink { [weak self] _ in
+        Self.lists(session).sink { [weak self] _ in if self?.note != nil { self?.note = nil } }.store(in: &watches)
+        Self.ends(session).sink { [weak self] _ in
             DispatchQueue.main.async { self?.giveKeys() }        // the panel is drawn first
         }.store(in: &watches)
         beginOwnNames()
         self.saved.own = self.own       // #3454
         self.own.onEdit = { [weak saved = self.saved] in saved?.changed() }
+    }
+
+    /// #3601: another list on screen, by a search or by another tab.
+    static func lists(_ session: ProcessLabSession) -> some Publisher<Int, Never> { session.$shown.map(\.$listTurn).switchToLatest().dropFirst() }
+    /// The end of a search in the tab on screen. That of another one takes the keys from nobody.
+    static func ends(_ session: ProcessLabSession) -> some Publisher<Int, Never> {
+        session.$shown.map { $0.$panel.map(\.focusTurn).removeDuplicates().dropFirst() }.switchToLatest()
     }
 
     // MARK: the program
@@ -272,7 +279,7 @@ final class ProcessLabModel: ObservableObject {
     private func readOwnTypes() { setOwnTypes(types.kept.types.all) }
     func setOwnTypes(_ types: [OwnType]) { if types != session.panel.ownTypes { session.send(.ownTypes(types)) } }
 
-    private func count(_ number: Int) -> String { number.formatted(.number.locale(session.panel.locale)) }
+    private func count(_ number: Int) -> String { number.formatted(.number.locale(session.locale)) }
 
     @discardableResult
     func copy(_ places: IndexSet) -> Task<Void, Never>? {

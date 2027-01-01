@@ -56,7 +56,7 @@ final class ProcessLabMemoryTexts: ObservableObject, ProcessLabRowsSource {
     private var words: ProcessLabMemoryTextsWords { ProcessLabMemoryTextsWords(locale: locale) }
 
     init(_ lab: ProcessLabModel, clock: ProcessLabClock = .live) {
-        (self.lab, self.clock, locale) = (lab, clock, lab.session.panel.locale)
+        (self.lab, self.clock, locale) = (lab, clock, lab.session.locale)
         session.onTexts = { [weak self] in self?.hear($0) }
         // Told a moment before it stands there.
         watch = session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }
@@ -409,7 +409,7 @@ struct ProcessLabMemoryTextsWords {
 extension ProcessLabModel {
     /// #3530: into the kept list, each as a text of its length and reading; what became of it, in words.
     func keepTexts(_ rows: [MemoryText], of all: Int) -> String {
-        let words = ProcessLabMemoryTextsWords(locale: session.panel.locale)
+        let words = ProcessLabMemoryTextsWords(locale: session.locale)
         let new = rows.compactMap { row in
             KeptLength(min(Int(row.length), KeptLength.limit)).map {
                 KeptContent(data: KeptData(place: libraries?.place(of: row.address) ?? .address(row.address), kind: .text(row.form, $0, isEnded: false)))

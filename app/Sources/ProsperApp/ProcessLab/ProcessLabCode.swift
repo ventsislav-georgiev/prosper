@@ -104,7 +104,7 @@ final class ProcessLabCode: ObservableObject {
          source: @escaping (ProcessLabSession) -> (any ProcessLabBytesMemory)? = { $0.byteSource.map(ProcessLabBytesSource.init) },
          names: @escaping (ProcessLabSession) -> ProgramNames? = { $0.names }) {
         (self.session, self.own, self.clock, self.widths, self.keepWidths, self.run) = (session, own, clock, widths, keepWidths, run)
-        (sourceOf, namesOf, locale, goTo) = (source, names, session.panel.locale, ProcessLabGoTo(own, stays: true))
+        (sourceOf, namesOf, locale, goTo) = (source, names, session.locale, ProcessLabGoTo(own, stays: true))
         own.goToOfCode = goTo
         goTo.$text.removeDuplicates().sink { [weak self] text in
             self?.asks(text)

@@ -648,6 +648,26 @@ final class ProcessLabHotkeysTests: XCTestCase {
         XCTAssertEqual(s.rig.session.panel.phase, .before)
     }
 
+    /// #3601: the tool does one search at a time.
+    func testAKeySaysWhichSearchIsInTheWay() async {
+        let s = Rig(), lab = s.rig.lab, session = lab.session
+        await s.open()
+        session.show(tab: session.newTab())
+        await lab.search(9)
+        session.show(tab: session.newTab())
+        let hidden = session.tabs[1]
+        s.add(.search, .next, Rig.k)
+        await lab.search(4, set: 2)
+        session.show(tab: hidden)
+        session.send(.next)
+        session.show(tab: session.tabs[2])
+        let asked = lab.tool.asked.count
+        s.down()
+        XCTAssertEqual(lab.tool.asked.count, asked)
+        XCTAssertEqual(session.words, "Search 2 is searching. Wait until it ends, or cancel it there.")
+        XCTAssertEqual(s.world.sounds, [ProcessLabHotkeys.sounds.refused])
+    }
+
     /// #3451
     func testAKeyPausesOnlyWithTheYesAndLetsGoOnWithoutIt() async {
         let s = Rig(), lab = s.rig.lab

@@ -1008,7 +1008,7 @@ final class ProcessLabSessionTests: XCTestCase {
 
     func testTheSourcesHaveNoWayOutForIt() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
-        for file in ["ProsperApp/ProcessLab/ProcessLabSession.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
+        for file in ["ProsperApp/ProcessLab/ProcessLabSession.swift", "ProsperApp/ProcessLab/ProcessLabTab.swift", "ProcessMemoryCore/MemoryTool.swift", "ProcessMemoryToolAppSide/MemoryToolClient.swift",
                      "ProcessMemoryToolAppSide/MemoryToolClient+Session.swift", "ProcessMemoryToolAppSide/MemoryToolStart.swift",
                      "ProsperApp/ProcessLab/ProcessLabTool.swift", "ProsperApp/ProcessLab/ProcessLabModel.swift", "ProsperApp/ProcessLab/ProcessLabPanel.swift",
                      "ProsperApp/ProcessLab/ProcessLabView.swift", "ProsperApp/ProcessLab/ProcessLabHand.swift", "ProsperApp/ProcessLab/KeptUndoSteps.swift",

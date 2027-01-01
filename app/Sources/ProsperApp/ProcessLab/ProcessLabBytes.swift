@@ -79,7 +79,7 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
          now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
          source: @escaping (ProcessLabSession) -> (any ProcessLabBytesMemory)? = { $0.byteSource.map(ProcessLabBytesSource.init) },
          own: ProcessLabOwnNames? = nil, hand: ProcessLabHand? = nil) {
-        (self.session, self.libraries, self.locale, self.clock, self.now, sourceOf, self.hand) = (session, libraries, locale ?? session.panel.locale, clock, now, source, hand)
+        (self.session, self.libraries, self.locale, self.clock, self.now, sourceOf, self.hand) = (session, libraries, locale ?? session.locale, clock, now, source, hand)
         self.own = own ?? ProcessLabOwnNames(session: session)
         goTo = ProcessLabGoTo(self.own, stays: true)
         find = ProcessLabBytesFind(locale: self.locale, now: now)

@@ -102,7 +102,7 @@ final class ProcessLabFiles: ObservableObject {
     init(session: ProcessLabSession, locale: Locale? = nil, clock: ProcessLabClock = .live, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
          run: @escaping Run = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) },
          names: @escaping (ProcessLabSession) -> ProgramNames? = { $0.names }) {
-        (self.session, self.locale, self.clock, self.now, self.run, namesOf) = (session, locale ?? session.panel.locale, clock, now, run, names)
+        (self.session, self.locale, self.clock, self.now, self.run, namesOf) = (session, locale ?? session.locale, clock, now, run, names)
         list = PlainList(name: "loaded files", columns: Self.columns)
         texts = ProcessLabTextList(ProcessLabUses(session: session, locale: locale, run: run, names: names))
         head = ProcessLabHeadList(locale: self.locale, run: run)

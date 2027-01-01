@@ -7,6 +7,8 @@ import XCTest
 /// #3396: a made-up tool. It answers when the test says so. Used on the main thread only.
 final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
     typealias Answer = Result<MemoryAnswer, MemoryNo>
+    /// #3601: of each cancel, whose search. nil: whatever runs.
+    private(set) var cancels: [Int?] = []
     private(set) var said: [String] = [], asked: [MemoryAsk] = []
     private(set) var open: [(ask: MemoryAsk, answer: @Sendable (Answer) -> Void)] = []
     private(set) var mostOpen = 0
@@ -17,7 +19,10 @@ final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
 
     func start() { said.append("start") }
     func stop() { said.append("stop") }
-    func cancel(set: Int?) { said.append("cancel") }
+    func cancel(set: Int?) {
+        said.append("cancel")
+        cancels.append(set)
+    }
     /// #3447: what the program has. Asked for whenever a search can begin, so it is answered at once and kept apart.
     var memory = [MemoryRegion(start: 0x1000, size: 0x3000), MemoryRegion(start: 0x8000, size: 0x1000)]
     /// #3570: what of it is changed.
@@ -115,11 +120,11 @@ final class LabSessionRig {
         await say(.opened)
     }
     /// A first search with this many hits.
-    func search(_ found: Int, value: String = "5") async {
+    func search(_ found: Int, value: String = "5", set: Int = 1) async {
         session.send(.value(value))
         session.send(.search)
         await answer(.success(.started))
-        await say(.done(found: found))
+        await say(.done(found: found, set: set))
     }
 
     /// #3469: a made-up line of the list of macOS.

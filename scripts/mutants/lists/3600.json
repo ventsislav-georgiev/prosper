@@ -30,7 +30,7 @@
      "old": "let most = min(Self.most, max(0, Self.mostOfAll - beside.kept))", "new": "let most = Self.most",
      "expect": "killed", "filter": "ProcessMemoryToolSetsTests/testTwentySetsWithManySearchesKeepTheirFilesFarBelowTheLimit", "note": "the tool runs out of open files"},
     {"name": "m10_a_used_number_is_sent_again", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "                if !session.set.isThere { session.set.number += 1 }", "new": "                if false { session.set.number += 1 }",
+     "old": "                if !tab.hasSet { tab.set = nil }", "new": "                if false { tab.set = nil }",
      "expect": "killed", "filter": "ProcessLabSessionTests/testAFirstSearchThatWasRefusedGivesItsNumberUp", "note": "sec-1, C2: after one refusal each search is refused"}
   ]
 }

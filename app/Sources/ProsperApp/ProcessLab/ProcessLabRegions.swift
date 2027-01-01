@@ -70,7 +70,7 @@ final class ProcessLabRegions: ObservableObject {
 
     init(session: ProcessLabSession, clock: ProcessLabClock = .live, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
          run: @escaping ProcessLabFiles.Run = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }, map: @escaping Map) {
-        (self.session, locale, self.clock, self.now, self.run, self.map) = (session, session.panel.locale, clock, now, run, map)
+        (self.session, locale, self.clock, self.now, self.run, self.map) = (session, session.locale, clock, now, run, map)
         // Told a moment before it stands there.
         session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)
     }

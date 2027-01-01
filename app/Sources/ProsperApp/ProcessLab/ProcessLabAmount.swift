@@ -24,7 +24,7 @@ final class ProcessLabAmount: ObservableObject {
     init(_ session: ProcessLabSession) {
         self.session = session
         // Told a moment before it stands there.
-        watch = session.$panel.map { _ in }.merge(with: session.$state.map { _ in }).sink { [weak self] in
+        watch = session.$shown.map(\.$panel).switchToLatest().map { _ in }.merge(with: session.$state.map { _ in }).sink { [weak self] in
             DispatchQueue.main.async { [weak self] in self?.look() }
         }
     }

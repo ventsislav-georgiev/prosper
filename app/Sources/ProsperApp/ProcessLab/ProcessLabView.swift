@@ -176,7 +176,7 @@ struct ProcessLabView: View {
 
     private var count: String {
         guard session.count > 0 else { return "Results" }
-        let number = session.count.formatted(.number.locale(session.panel.locale))
+        let number = session.count.formatted(.number.locale(session.locale))
         return (session.count == 1 ? "1 result" : "\(number) results") + (session.isOld ? ", as last seen" : "")
     }
     private var instead: String? {

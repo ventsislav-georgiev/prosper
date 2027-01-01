@@ -79,7 +79,7 @@ final class ProcessLabSaveMemory: ObservableObject {
     /// - Parameter ranges: what was chosen; the sheet fills in the addresses of a single one.
     init(_ ranges: [ClosedRange<UInt64>], session: ProcessLabSession, told: ProcessLabSaveMemoryTold, libraries: @escaping () -> PlaceLibraries?,
          source: (ProcessLabSession) -> (any ProcessLabBytesMemory)? = { $0.byteSource.map(ProcessLabBytesSource.init) }) {
-        (self.session, self.told, self.libraries, choice, locale) = (session, told, libraries, session.program, session.panel.locale)
+        (self.session, self.told, self.libraries, choice, locale) = (session, told, libraries, session.program, session.locale)
         // The way to this program, held: after another one was opened it still leads to this one only, and that one is over.
         let memory = source(session)
         (self.source, run, chosen, isOpen, isPaused) = (memory, memory.map(SaveMemoryRun.init), ranges, session.state == .open, session.pause.isPaused)
@@ -104,7 +104,7 @@ final class ProcessLabSaveMemory: ObservableObject {
         }
     }
 
-    private var isSearching: Bool { if case .searching = session.panel.phase { true } else { false } }
+    private var isSearching: Bool { session.isSearching }
     private func look() {
         if isPaused != session.pause.isPaused { isPaused = session.pause.isPaused }
         if !isSearching { run?.goOn() }

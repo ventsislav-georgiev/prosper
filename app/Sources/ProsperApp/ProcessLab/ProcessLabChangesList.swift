@@ -103,7 +103,7 @@ final class ProcessLabChangesList: ObservableObject {
     /// `place`: an address as the lab shows it. `name`: the own name of it, cleaned.
     init(_ session: ProcessLabSession, _ hand: ProcessLabHand, clock: ProcessLabClock = .live, place: @escaping (UInt64) -> String, name: @escaping (UInt64) -> String?) {
         (self.session, self.hand, self.clock, self.place, self.name) = (session, hand, clock, place, name)
-        (locale, program) = (session.panel.locale, session.changes.program)
+        (locale, program) = (session.locale, session.changes.program)
         // #3535: `hear` comes before anything else can look at the rows, and has the acts again then.
         session.changes.willAdd = { [weak self] in if let self, isVisible, sifting == nil, sought.isEmpty { acts = [] } }
         session.changes.$turn.dropFirst().sink { [weak self] _ in self?.hear() }.store(in: &watches)

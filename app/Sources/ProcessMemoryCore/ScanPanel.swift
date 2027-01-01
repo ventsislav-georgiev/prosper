@@ -146,6 +146,8 @@ public struct ScanPanel: Equatable, Sendable {
     public internal(set) var repeats = false
     /// Said by the window: the program stands still, now or during a search.
     public var still: ScanStill?
+    /// #3601: said by the window: why no search can begin now, in words for a person; nil: one can. What is typed is not held up.
+    public var busy: String?
     /// Said by the window before a search ends: the time.
     public var moment: Date?
     private(set) var kept: Kept?
@@ -354,7 +356,7 @@ public struct ScanPanel: Equatable, Sendable {
     }
 
     private mutating func enter() -> ScanOrder? {
-        guard phase == .before || phase == .between else { return nil }
+        guard phase == .before || phase == .between, busy == nil else { return nil }
         if look(phase == .between ? .next : .search).isOn { return begin(isFirst: phase == .before) }
         isPressed = true
         return nil
