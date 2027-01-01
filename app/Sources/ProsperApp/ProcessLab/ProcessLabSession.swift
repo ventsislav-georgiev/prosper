@@ -217,8 +217,13 @@ final class ProcessLabSession: ObservableObject {
 
     // MARK: the program
 
-    /// Ends the tool before it, with all it found, and starts a new one, which asks the person.
+    /// Ends the tool before it, with all it found, and starts a new one, which asks the person. #3571: a large write is put back first.
     func open(_ choice: ProcessLabChoice) {
+        guard !writes.isEmpty else { return openNow(choice) }
+        words = Self.putsBackFirst
+        afterWrites { [weak self] in self?.openNow(choice) }
+    }
+    private func openNow(_ choice: ProcessLabChoice) {
         close()
         program = choice
         state = .opening
@@ -234,9 +239,43 @@ final class ProcessLabSession: ObservableObject {
     /// Only while it is opened: the question goes away.
     func cancelOpening() { if state == .opening { tool?.cancel() } }
 
-    /// The program is closed here, or the window is.
+    // MARK: #3571: a large write, all or nothing
+
+    /// Seconds without an answer of the tool. Then it is closed all the same.
+    static let patience = 10.0
+    static let putsBackFirst = "Prosper puts back what it was writing, and then opens the other program."
+    /// What ends each that runs: it puts back what it has written.
+    private var writes: [ObjectIdentifier: @MainActor () -> Void] = [:]
+    /// What is done after them. The last one asked for counts.
+    private var ending: (then: @MainActor () -> Void, timer: AnyObject)?
+    /// No other large write begins.
+    var isEnding: Bool { ending != nil }
+
+    func writeBegins(_ write: AnyObject, cancel: @escaping @MainActor () -> Void) { writes[ObjectIdentifier(write)] = cancel }
+    func writeEnded(_ write: AnyObject) {
+        // One that the program was taken from does not count any more.
+        guard writes.removeValue(forKey: ObjectIdentifier(write)) != nil, writes.isEmpty else { return }
+        endNow()
+    }
+    /// As `close`, after what runs was put back. This lives until then, also without the window.
+    func closeAfterWrites() { afterWrites { [self] in close() } }
+
+    private func afterWrites(_ then: @escaping @MainActor () -> Void) {
+        guard !writes.isEmpty else { return then() }
+        ending = (then, alarm())
+        for cancel in writes.values { cancel() }
+    }
+    private func alarm() -> AnyObject { clock.once(Self.patience) { [weak self] in self?.endNow() } }
+    private func endNow() {
+        let now = ending
+        ending = nil
+        now?.then()
+    }
+
+    /// The program is closed here, or the window is. At once: a large write that runs is not put back (#3571: `closeAfterWrites`).
     func close() {
         dropTool()
+        (writes, ending) = ([:], nil)
         (state, program, words) = (.none, nil, nil)
         (isOld, mayOpenAgain) = (false, false)
         offer()
@@ -386,7 +425,9 @@ final class ProcessLabSession: ObservableObject {
     /// #3535: `known` hears once what was loaded when it was written: before the answer, or when the first look is done.
     func change(_ list: [ProcessLabWrite], _ act: ProcessLabAct, known: @escaping @MainActor (@escaping ProcessLabGround.Map) -> Void = { _ in }) async -> Result<[MemoryChanged], MemoryNo>? {
         guard changing == .yes else { return .failure(.onlyReading) }
-        switch await reply(.change(list.map(\.change))) {
+        let answer = await reply(.change(list.map(\.change)))
+        if let ending { self.ending = (ending.then, alarm()) }
+        switch answer {
         case .success(.changed(let all))? where all.count == list.count:
             let time = now(), mine = changes.program
             if firstLook != nil {

@@ -48,7 +48,8 @@ final class ProcessLabWindow {
     var makeLoading: (URL, ProcessLabModel) -> ProcessLabWriteSheet = { .loading(.live($0, $1)) }
     var makeFilling: (ClosedRange<UInt64>, ProcessLabModel) -> ProcessLabWriteSheet = { .filling(.live($0, $1)) }
     var askSavedMemory: (NSWindow?, @escaping (URL?) -> Void) -> Void = { ProcessLabLoadMemory.askWhich($0, $1) }
-    private var isAskingSavedMemory = false
+    /// Which question is open. #3571: the answer to an older one does nothing.
+    private var savedMemoryQuestion: Int?, lastSavedMemoryQuestion = 0
     /// #3490: the windows of files, one for each.
     let fileBytes = ProcessLabFileBytesWindows()
     var askFile: (NSWindow?, @escaping (URL?) -> Void) -> Void = { ProcessLabSavedPanels.askWhich($0, false, $1) }
@@ -126,7 +127,7 @@ final class ProcessLabWindow {
             self?.saving?.sheet.leave()
             self?.writing?.sheet.leave()
             self?.scripts?.scripts.close()      // #3546: what was typed is saved first
-            self?.model?.close()
+            self?.model?.close(isQuitting: true)
         }
         present(window)
         look()
@@ -145,6 +146,7 @@ final class ProcessLabWindow {
             quitting.removeObserver(observer)
         }
         observers = []
+        savedMemoryQuestion = nil
         files?.close()
         names?.close()
         regions?.close()
@@ -175,7 +177,7 @@ final class ProcessLabWindow {
             if window.title != title { window.title = title }
             window.isDocumentEdited = saved.isEdited
         }
-        (window as? ProcessLabNSWindow)?.mayClose = { [weak self, weak saved] in self?.mayCloseScripts() != false && saved?.mayClose() ?? true }
+        (window as? ProcessLabNSWindow)?.mayClose = { [weak self, weak saved] in self?.mayCloseWriting() != false && self?.mayCloseScripts() != false && saved?.mayClose() ?? true }
     }
 
     private func showFiles() {
@@ -290,12 +292,14 @@ final class ProcessLabWindow {
 
     /// #3532: asks for the file first.
     private func loadMemory(isOfBytes: Bool) {
-        guard let model, !isAskingSavedMemory, ProcessLabLargeWrite.whyNot(model.session) == nil, let over = isOfBytes ? bytes?.window : regions?.window else { return }
+        guard let model, savedMemoryQuestion == nil, ProcessLabLargeWrite.whyNot(model.session) == nil, let over = isOfBytes ? bytes?.window : regions?.window else { return }
         if let sheet = saving?.sheet ?? writing?.sheet { return present(sheet.sheetParent ?? over) }
-        isAskingSavedMemory = true
+        lastSavedMemoryQuestion += 1
+        let mine = lastSavedMemoryQuestion
+        savedMemoryQuestion = mine
         askSavedMemory(over) { [weak self] url in
-            guard let self else { return }
-            isAskingSavedMemory = false
+            guard let self, savedMemoryQuestion == mine else { return }
+            savedMemoryQuestion = nil
             if let url, let model = self.model { begin(makeLoading(url, model), isOfBytes) }
         }
     }
@@ -378,6 +382,12 @@ final class ProcessLabWindow {
         new.onClose = { [weak self] in self?.scripts = nil }
         scripts = new
         new.show()
+    }
+    /// #3571: while it writes or puts back, the sheet comes to the front: its Cancel is the way out, and it says how that went.
+    private func mayCloseWriting() -> Bool {
+        guard let writing, writing.sheet.model.isAtWork else { return true }
+        if let over = writing.sheet.sheetParent ?? (writing.isOfBytes ? bytes?.window : regions?.window) { present(over) }
+        return false
     }
     /// A script that could not be saved: its window comes to the front and says so, once.
     private func mayCloseScripts() -> Bool {

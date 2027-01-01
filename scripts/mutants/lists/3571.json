@@ -1,0 +1,51 @@
+{
+    "entry": 3571,
+    "filter": "ProcessLabLargeWriteTests",
+    "mutants": [
+        {
+            "name": "m1_an_empty_mark_is_none",
+            "file": "app/Sources/ProcessMemoryCore/SavedMemory.swift",
+            "old": "Bool { size >= 0 || error != ENOATTR }",
+            "new": "Bool { size > 0 || size < 0 && error != ENOATTR }",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testAFileThatWasDownloadedIsSaidAndStaysTicked",
+            "note": "sec-1, W1"
+        },
+        {
+            "name": "m2_the_lab_closes_while_it_writes",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
+            "old": "guard let writing, writing.sheet.model.isAtWork else { return true }",
+            "new": "guard let writing, writing.sheet.model.isAtWork, writing.sheet.isRestorable else { return true }",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testTheLabSaysNoToClosingWhileItWritesAndPutsBack",
+            "note": "QA, f1"
+        },
+        {
+            "name": "m3_the_session_goes_before_the_bytes_are_back",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+            "old": "        guard !writes.isEmpty else { return then() }\n",
+            "new": "        guard writes.count > 1 else { return then() }\n",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testEachWayTheLabEndsPutsBackFirstButForQuitting",
+            "note": "QA, f1"
+        },
+        {
+            "name": "m4_an_unreadable_range_still_counts",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+            "old": "                            if isTooMuch != wasTooMuch { isTooMuch = wasTooMuch }\n",
+            "new": "                            _ = wasTooMuch\n",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testARangeThatProvesUnreadableDoesNotCountAsTooMuch",
+            "note": "QA, n1"
+        },
+        {
+            "name": "m5_a_late_answer_opens_the_sheet",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
+            "old": "guard let self, savedMemoryQuestion == mine else { return }",
+            "new": "guard let self, savedMemoryQuestion != nil, mine > 0 else { return }",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testAnOldQuestionForAFileIsOverWithItsWindow",
+            "note": "QA, n2"
+        }
+    ]
+}

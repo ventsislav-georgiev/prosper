@@ -68,11 +68,12 @@ struct ProcessLabWriteLine: View {
 
 struct ProcessLabLoadMemoryView: View {
     @ObservedObject var model: ProcessLabLoadMemory
-    nonisolated static func size(scale: CGFloat) -> NSSize { NSSize(width: 600 * scale, height: 440 * scale) }
+    nonisolated static func size(scale: CGFloat) -> NSSize { NSSize(width: 600 * scale, height: 480 * scale) }
 
     var body: some View {
         ProcessLabWriteFrame(model: model, title: "Load Saved Memory into \u{201C}\(model.program)\u{201D}", press: "Load", sum: model.sum, isWrong: !model.isOpen || model.wrong != nil || model.fault != nil || model.isTooMuch) {
             if !model.about.isEmpty { ProcessLabWriteLine(text: model.about) }
+            if model.isDownloaded { ProcessLabWrong(text: ProcessLabLoadMemory.downloaded) }
             if let warning = model.warning { ProcessLabWrong(text: warning) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: sz(10)) { ForEach(model.rows) { row($0) } }.frame(maxWidth: .infinity, alignment: .leading)

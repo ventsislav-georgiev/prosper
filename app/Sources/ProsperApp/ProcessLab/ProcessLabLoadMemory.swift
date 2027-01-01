@@ -30,6 +30,7 @@ final class ProcessLabLoadMemory: ProcessLabLargeWrite {
 
     nonisolated static let title = "Load Saved Memory\u{2026}", hint = "Writes the bytes of a saved file into the program, after it was shown what differs"
     nonisolated static let changed = "This file was changed or replaced since you chose it. Choose it again."
+    nonisolated static let downloaded = "This file was downloaded. Load it only if you trust who made it: its bytes can make the program do anything."
 
     @Published private(set) var rows: [Row] = []
     @Published private(set) var match: Match?
@@ -37,6 +38,8 @@ final class ProcessLabLoadMemory: ProcessLabLargeWrite {
     @Published private(set) var refused: String?
     /// What the file says of itself.
     @Published private(set) var about = ""
+    /// #3571
+    @Published private(set) var isDownloaded = false
     private var openedVersion = ""
     private var file: SavedMemoryFile?, opening: Task<Void, Never>?
     var version: @Sendable (_ path: String) -> String? = { _ in nil }
@@ -89,7 +92,9 @@ final class ProcessLabLoadMemory: ProcessLabLargeWrite {
             // For another program the person chooses each one.
             return Row(id: id, count: part.count, was: was, to: start.map(ProcessLabFiles.hex) ?? "", why: why, start: start, isTicked: match == .same)
         }
-        (file, self.match) = (opened.file, match)
+        (file, self.match, isDownloaded) = (opened.file, match, opened.file.isDownloaded)
+        // The sheet stands there already, without it.
+        if isDownloaded { announce([about, Self.downloaded, warning].compactMap { $0 }.joined(separator: " ")) }
         refresh()
     }
 

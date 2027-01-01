@@ -18,7 +18,7 @@
      "old": "        (rows, waiting) = ([:], [])\n        paused = nil\n", "new": "        (rows, waiting) = ([:], [])\n",
      "expect": "killed", "filter": "ProcessMemoryToolPauseTests/testEachEndLetsTheProgramGoOn", "note": "closing the lab would leave the program paused for as long as the tool still runs"},
     {"name": "m6_another_program_is_opened_and_the_first_stays", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "    func open(_ choice: ProcessLabChoice) {\n        close()\n", "new": "    func open(_ choice: ProcessLabChoice) {\n",
+     "old": "    private func openNow(_ choice: ProcessLabChoice) {\n        close()\n", "new": "    private func openNow(_ choice: ProcessLabChoice) {\n",
      "expect": "killed", "filter": "ProcessLabPauseTests/testNothingOfItStaysAfterTheEnd", "note": "the tool of the first program would not be told to end"},
     {"name": "m7_the_brake_list_is_not_asked", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
      "old": "guard let target, !LabBrakes.hold(target.path) else", "new": "guard target != nil else",

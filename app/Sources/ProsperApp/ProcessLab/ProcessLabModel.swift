@@ -159,14 +159,14 @@ final class ProcessLabModel: ObservableObject {
         }
     }
 
-    /// The window is closed, or Prosper quits.
-    func close() {
+    /// The window is closed, or Prosper quits: then what the person changed stays as it is, and nothing waits.
+    func close(isQuitting: Bool = false) {
         saved.leave()
         if let sheet { close(sheet) }
         own.close()
         uses.close()
         isVisible = false
-        hotkeys.close { [session] in session.close() }
+        hotkeys.close { [session] in if isQuitting { session.close() } else { session.closeAfterWrites() } }
         picker.stop()
         reading?.cancel()
         kept.setTarget(nil)

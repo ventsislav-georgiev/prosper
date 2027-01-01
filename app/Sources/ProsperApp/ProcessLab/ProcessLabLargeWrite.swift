@@ -155,7 +155,7 @@ class ProcessLabLargeWrite: ObservableObject {
     /// Of all that is to be written.
     var differs: UInt64 { targets.reduce(0) { $0 + ($1.isWanted ? usable($1.id)?.differs ?? 0 : 0) } }
     private func usable(_ id: Int) -> Found? { found[id].flatMap { $0.wrong == nil ? $0 : nil } }
-    var canWrite: Bool { phase == .form && isOpen && mayChange && session.changing == .yes && isCompared && !isTooMuch && fault == nil && wrong == nil && differs > 0 }
+    var canWrite: Bool { phase == .form && isOpen && mayChange && session.changing == .yes && isCompared && !session.isEnding && !isTooMuch && fault == nil && wrong == nil && differs > 0 }
 
     /// Why this stretch cannot be written, as far as the list of the regions knows it. `crosses`: it may go on in the region behind its own.
     static func refusal(_ stretch: ClosedRange<UInt64>, _ regions: ByteRegions, crosses: Bool) -> String? {
@@ -190,6 +190,7 @@ class ProcessLabLargeWrite: ObservableObject {
         for target in targets {
             if !target.isWanted, !isCompared { isCompared = true }
             var now = Found()
+            let wasTooMuch = isTooMuch
             search: for stretch in target.stretches {
                 var at = stretch.lowerBound
                 while true {
@@ -211,6 +212,8 @@ class ProcessLabLargeWrite: ObservableObject {
                     case .success(let step)?:
                         if let bad = step.unreadable {
                             now = Found(wrong: "The bytes at \(ProcessLabFiles.hex(bad)) cannot be read now, so they are not written.")
+                            // #3571: what cannot be written does not count.
+                            if isTooMuch != wasTooMuch { isTooMuch = wasTooMuch }
                             break search
                         }
                         now.differs += step.differs
@@ -223,6 +226,8 @@ class ProcessLabLargeWrite: ObservableObject {
             }
             objectWillChange.send()
             found[target.id] = now
+            // None of them is written, so none is kept.
+            if isTooMuch { for id in found.keys { found[id]?.changes = [] } }
         }
         isCompared = true
     }
@@ -232,10 +237,9 @@ class ProcessLabLargeWrite: ObservableObject {
         now.cost += new.reduce(0) { $0 + max($1.new.count, ProcessLabChanges.least) }
         now.changes += new
         guard found.values.reduce(now.cost, { $0 + $1.cost }) > ProcessLabChanges.mostOfAct else { return }
-        // None of them is written, so none is kept.
+        // The others keep theirs: this one may still prove unreadable.
         isTooMuch = true
         now.changes = []
-        for id in found.keys { found[id]?.changes = [] }
     }
 
     /// One question. nil: the program is gone.
@@ -299,6 +303,7 @@ class ProcessLabLargeWrite: ObservableObject {
         comparing?.cancel()
         goOn()
         (all, done, phase, isStopping) = (differs, 0, .working, false)
+        session.writeBegins(self) { [weak self] in self?.cancel() }
         // It holds this until the end, also when the sheet is gone: what it began it ends.
         work = Task { await self.carryOut(changes, from, held, check) }
     }
@@ -345,6 +350,8 @@ class ProcessLabLargeWrite: ObservableObject {
             }
             if stop != nil { break }
         }
+        // #3571: also when it was ended while the last of them was written.
+        if stop == nil, isStopping { stop = "Cancelled." }
         guard let stop else {
             let doubt = unsure == 0 ? nil : "\(bytes(unsure)) of them \(unsure == 1 ? "is" : "are") not confirmed: something else lay there when Prosper looked again."
             return finish(["\(from.title). \(bytes(done)) \(done == 1 ? "was" : "were") different and \(done == 1 ? "was" : "were") written.", doubt, held].compactMap { $0 }.joined(separator: " "))
@@ -434,6 +441,7 @@ class ProcessLabLargeWrite: ObservableObject {
             watches = []
             if isOpen { session.say(words) }
         } else { announce(words) }
+        session.writeEnded(self)
     }
 
     // MARK: each way it ends
@@ -461,7 +469,7 @@ class ProcessLabLargeWrite: ObservableObject {
         looking?.cancel()
         comparing?.cancel()
         goOn()
-        if phase != .working, phase != .puttingBack { (watches, regions, found, isCompared) = ([], nil, [:], false) }
+        if !isAtWork { (watches, regions, found, isCompared) = ([], nil, [:], false) }
     }
 
     /// Escape: ends the work first, then closes.
@@ -480,6 +488,8 @@ class ProcessLabLargeWrite: ObservableObject {
         case .working, .puttingBack: break
         }
     }
+    /// #3571: bytes of it may lie in the program that are not all of it.
+    var isAtWork: Bool { phase == .working || phase == .puttingBack }
     /// For tests.
     var isIdle: Bool { work == nil }
 

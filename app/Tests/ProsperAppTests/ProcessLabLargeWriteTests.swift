@@ -356,9 +356,9 @@ final class ProcessLabLargeWriteTests: XCTestCase {
                 case .stopped: await s.rig.say(.mayChange(.takenBack))
                 case .ends: await s.rig.say(.over(MemoryOver(.ended, "The program has ended.")))
                 case .closed: s.rig.session.close()
-                case .other: await s.rig.open(LabSessionRig.program(8, name: "Other")); await s.rig.say(.mayChange(.yes))
+                case .other: s.rig.session.open(LabSessionRig.program(8, name: "Other"))
                 }
-                guard [.ends, .closed, .other].contains(way) else { return false }
+                guard [.ends, .closed].contains(way) else { return false }
                 // As the tool answers all that is open when it ends.
                 await s.rig.answer(.failure(.over), tool)
                 return true
@@ -375,7 +375,13 @@ final class ProcessLabLargeWriteTests: XCTestCase {
                 XCTAssertTrue(m.result.contains("could not be put back. They stand in \(ProcessLabLargeWrite.list)."), m.result)
                 XCTAssertFalse(now == before)
                 XCTAssertEqual(acts(s), [.loaded])
-            case .ends, .closed, .other:
+            case .other:
+                XCTAssertTrue(now == before, "all of it is back, then the other one is opened")
+                XCTAssertEqual(m.result, "Cancelled. The 524,288 bytes written by then were put back.")
+                XCTAssertEqual(s.rig.session.program?.name, "Other")
+                XCTAssertEqual(s.rig.session.state, .opening)
+                XCTAssertEqual(s.program.written.count, 4, "nothing goes into another program")
+            case .ends, .closed:
                 XCTAssertEqual(m.result, "The program is no longer open. 262,144 bytes had been written by then. Prosper does not know whether the next 262,144 bytes were written too. Nothing was put back.", "\(way)")
                 XCTAssertEqual(s.program.written.count, 1, "\(way): nothing goes into another program")
                 XCTAssertTrue(s.rig.session.changes.acts.isEmpty, "\(way)")
@@ -647,9 +653,11 @@ final class ProcessLabLargeWriteTests: XCTestCase {
             ThemeRuntime.scale = scale
             let wide = String(repeating: "W", count: 300), s = await stage(name: wide)
             try save(s, [Part(start: Self.heap, bytes: [[1], nil], region: wide)], program: wide, version: wide, bundle: "com.example.other")
+            mark(s.url, "0081;65000000;Example;")
             let m = await load(s)
             m.tick(0, true)
             await compared(s, m)
+            XCTAssertTrue(m.isDownloaded)
             func needed<V: View>(_ view: V, _ size: NSSize) -> NSSize { NSHostingController(rootView: view).sizeThatFits(in: NSSize(width: size.width, height: 10)) }
             let size = ProcessLabLoadMemoryView.size(scale: scale), one = needed(ProcessLabLoadMemoryView(model: m), size)
             XCTAssertLessThanOrEqual(one.width, size.width, "\(scale)")
@@ -664,6 +672,173 @@ final class ProcessLabLargeWriteTests: XCTestCase {
             XCTAssertLessThanOrEqual(other.width, room.width, "\(scale)")
             XCTAssertLessThanOrEqual(other.height, room.height, "\(scale)")
         }
+    }
+
+    // MARK: #3571
+
+    private func mark(_ url: URL, _ value: String) { XCTAssertEqual(setxattr(url.path, "com.apple.quarantine", value, value.utf8.count, 0, 0), 0) }
+
+    func testAFileThatWasDownloadedIsSaidAndStaysTicked() async throws {
+        for (value, bundle) in [(nil, "com.example.shop"), ("0081;65000000;Example;", "com.example.shop"), ("", "com.example.shop"), ("0081;65000000;Example;", "com.example.other")] as [(String?, String)] {
+            let s = await stage(label: "\(value?.count ?? -1)\(bundle)")
+            try save(s, [Part(start: Self.heap, bytes: [[0xEE]])], bundle: bundle)
+            if let value { mark(s.url, value) }
+            let m = await load(s), row = try XCTUnwrap(m.rows.first), isSame = bundle == "com.example.shop"
+            XCTAssertEqual(m.isDownloaded, value != nil, value ?? "none")
+            XCTAssertEqual(m.isOn(row), isSame)
+            XCTAssertEqual(m.canWrite, isSame, "no second question")
+            XCTAssertEqual(s.hands.said, value == nil ? [] : [[m.about, ProcessLabLoadMemory.downloaded, m.warning].compactMap { $0 }.joined(separator: " ")], "VoiceOver hears it")
+        }
+        XCTAssertTrue(SavedMemoryFile.isMarked(0, 0))
+        for error in [EPERM, ENOTSUP, EIO] { XCTAssertTrue(SavedMemoryFile.isMarked(-1, error), "one that cannot be read is one") }
+        XCTAssertFalse(SavedMemoryFile.isMarked(-1, ENOATTR))
+    }
+
+    func testARangeThatProvesUnreadableDoesNotCountAsTooMuch() async throws {
+        let large = ProcessLabChanges.mostOfAct + 0x20000, far = Self.heap + 0x1000_0000, one = [UInt8](repeating: 0xEE, count: 16)
+        let s = await stage(Program([(Self.heap, Self.numbers(0x1000), 3), (far, [UInt8](repeating: 0, count: large), 3)]))
+        s.program.cannotRead(far + UInt64(large) - 0x1000)
+        try save(s, [Part(start: Self.heap, bytes: [one]), Part(start: far, bytes: [[UInt8](repeating: 1, count: large)])])
+        let m = await load(s)
+        XCTAssertEqual(m.trouble(try row(m, 1))?.hasSuffix("cannot be read now, so they are not written."), true)
+        XCTAssertFalse(m.isTooMuch)
+        XCTAssertTrue(m.isOn(try row(m, 0)))
+        await run(s, m)
+        XCTAssertEqual(s.program.bytes(Self.heap, 16), one, "the other one is loaded")
+    }
+
+    func testACancelWhileTheLastBytesAreWrittenPutsBackToo() async throws {
+        let s = await stage()
+        try save(s, [Part(start: Self.heap, bytes: [[0xEE, 0xEE]])])
+        let m = await load(s)
+        s.hands.before = { if $0 == 1 { m.cancel() }; return false }
+        await run(s, m)
+        XCTAssertEqual(m.result, "Cancelled. The 2 bytes written by then were put back.")
+        XCTAssertTrue(s.program.bytes(Self.heap, 0x8000) == Self.numbers(0x8000), "as before")
+    }
+
+    /// The sheet over the window of the regions, and all that it needs to write.
+    private func longWindow(_ label: String = #function) async throws -> (Stage, ProcessLabWindow, ProcessLabLargeWrite) {
+        let s = await stage(Self.large(), label: label), (lab, model) = window(s, Shared(0), Shared<[String]>([]))
+        try save(s, [Part(start: Self.heap, bytes: [Self.numbers(Self.long).map { $0 ^ 0x80 }])])
+        model.showRegions()
+        lab.regions?.model.loadMemory?()
+        let m = try XCTUnwrap(lab.writing?.sheet.model)
+        await compared(s, m)
+        return (s, lab, m)
+    }
+
+    func testTheLabSaysNoToClosingWhileItWritesAndPutsBack() async throws {
+        let (s, lab, m) = try await longWindow(), window = try XCTUnwrap(lab.window as? ProcessLabNSWindow), below = try XCTUnwrap(lab.regions?.window)
+        let shown = Shared<[NSWindow]>([]), answers = Shared<[Bool]>([])
+        lab.present = { shown.value.append($0) }
+        XCTAssertTrue(window.windowShouldClose(window), "nothing is written yet")
+        s.hands.before = { number in
+            if number == 2 || number == 3 { answers.value.append(window.windowShouldClose(window)) }
+            if number == 2 { m.cancel() }
+            return false
+        }
+        await run(s, m)
+        XCTAssertEqual(answers.value, [false, false], "while it writes, and while it puts back")
+        XCTAssertEqual(shown.value.count, 2)
+        XCTAssertTrue(shown.value.allSatisfy { $0 === below }, "the sheet comes forward")
+        XCTAssertEqual(m.result, "Cancelled. The 524,288 bytes written by then were put back.")
+        XCTAssertTrue(s.program.bytes(Self.heap, Self.long) == Self.numbers(Self.long), "as before")
+        XCTAssertTrue(window.windowShouldClose(window))
+    }
+
+    func testEachWayTheLabEndsPutsBackFirstButForQuitting() async throws {
+        enum Way: CaseIterable { case closed, switchedOff, otherProgram, quits }
+        for way in Way.allCases {
+            let (s, lab, m) = try await longWindow("\(way)"), gate = ProcessLabGate(), before = Self.numbers(Self.long), session = s.rig.session
+            gate.make = { lab }
+            gate.isOn = true
+            gate.show()
+            s.hands.before = { number in
+                guard number == 2 else { return false }
+                let tool = s.rig.tool
+                switch way {
+                case .closed: lab.close()
+                case .switchedOff: gate.isOn = false
+                case .otherProgram: session.open(LabSessionRig.program(8, name: "Other"))
+                case .quits: lab.quitting.post(name: NSApplication.willTerminateNotification, object: nil)
+                }
+                guard way == .quits else {
+                    XCTAssertEqual(session.state, .open, "\(way): it is still to be put back")
+                    return false
+                }
+                XCTAssertEqual(session.state, .none, "nothing waits")
+                await s.rig.answer(.failure(.over), tool)
+                return true
+            }
+            await run(s, m)
+            let now = try XCTUnwrap(s.program.bytes(Self.heap, Self.long))
+            switch way {
+            case .closed, .switchedOff:
+                XCTAssertTrue(now == before, "\(way): as before")
+                XCTAssertEqual(session.state, .none, "\(way): and then it is closed")
+                XCTAssertTrue(lab.window == nil, "\(way)")
+            case .otherProgram:
+                XCTAssertTrue(now == before, "\(way): as before")
+                XCTAssertEqual(session.program?.name, "Other")
+                XCTAssertTrue(lab.writing?.sheet.model === m, "the sheet says how it went")
+            case .quits:
+                XCTAssertTrue(now == before.prefix(262_144).map { $0 ^ 0x80 } + before.dropFirst(262_144), "what was changed stays")
+            }
+            XCTAssertTrue(s.rig.alarms.allSatisfy { $0.seconds != ProcessLabSession.patience }, "\(way): nothing waits any more")
+        }
+    }
+
+    func testAToolThatDoesNotAnswerHoldsNothingUp() async throws {
+        let (s, m) = try await longLoad(), session = s.rig.session, other = await fill(s, Self.heap...Self.heap), first = Shared<LabSessionRig.Beat?>(nil)
+        other.with = "77"
+        await compared(s, other)
+        s.hands.before = { number in
+            @MainActor func alarm() -> LabSessionRig.Beat? { s.rig.alarms.last { $0.seconds == ProcessLabSession.patience } }
+            if number == 2 {
+                XCTAssertTrue(other.canWrite)
+                session.open(LabSessionRig.program(8, name: "Other"))
+                XCTAssertFalse(other.canWrite, "no other one begins")
+                XCTAssertEqual(session.status, ProcessLabSession.putsBackFirst)
+                first.value = alarm()
+                XCTAssertTrue(first.value != nil)
+            }
+            guard number == 3 else { return false }
+            let tool = s.rig.tool, next = alarm()
+            XCTAssertFalse(next === first.value, "each answer begins it anew")
+            next?.body()
+            XCTAssertEqual(session.program?.name, "Other")
+            await s.rig.answer(.failure(.over), tool)
+            return true
+        }
+        await run(s, m)
+        XCTAssertTrue(m.result.hasPrefix("The program is no longer open."), m.result)
+        XCTAssertEqual(session.state, .opening, "the late end of the write does nothing to it")
+        XCTAssertEqual(s.rig.tools.count, 2)
+    }
+
+    func testAnOldQuestionForAFileIsOverWithItsWindow() async throws {
+        let s = await stage(), made = Shared<[String]>([]), (lab, model) = window(s, Shared(0), made), session = s.rig.session
+        try save(s, [Part(start: Self.heap, bytes: [[1]])])
+        let answers = Shared<[(URL?) -> Void]>([])
+        lab.askSavedMemory = { _, answer in answers.value.append(answer) }
+        model.showRegions()
+        lab.regions?.model.loadMemory?()
+        lab.regions?.model.loadMemory?()
+        XCTAssertEqual(answers.value.count, 1, "one at a time")
+        lab.close()
+        let next = ProcessLabModel(session: session, picker: LabRig([]).picker, libraries: { _, _ in Self.libraries })
+        lab.makeModel = { next }
+        lab.show()
+        await s.rig.open()
+        await s.rig.say(.mayChange(.yes))
+        next.showRegions()
+        lab.regions?.model.loadMemory?()
+        XCTAssertEqual(answers.value.count, 2, "it asks again")
+        answers.value.first?(s.url)
+        XCTAssertEqual(made.value, [], "the late answer does nothing")
+        answers.value.last?(s.url)
+        XCTAssertEqual(made.value, ["load"])
     }
 
 }

@@ -262,6 +262,8 @@ public enum SavedMemoryWords {
 /// A saved file whose head was checked against its length. Its bytes are read when they are asked for.
 public final class SavedMemoryFile: Sendable, PointerMapPrivate {
     public let head: SavedMemoryHead
+    /// #3571: it came from elsewhere, by the mark that macOS puts on what is downloaded.
+    public let isDownloaded: Bool
     private let descriptor: Int32, from: UInt64, path: String, stamp: Stamp
     private struct Stamp: Equatable, PointerMapPrivate {
         let device: dev_t, node: UInt64, size: Int64, seconds: Int, nanoseconds: Int
@@ -288,6 +290,9 @@ public final class SavedMemoryFile: Sendable, PointerMapPrivate {
             head = try SavedMemoryHead(reading: try Self.read(file, at: first, length), rest: size - first - UInt64(length))
             from = first + UInt64(length)
             (path, stamp) = (url.path, Stamp(info))
+            // Of the file that is open, not of whatever has its name by now.
+            let mark = fgetxattr(file, "com.apple.quarantine", nil, 0, 0, 0)
+            isDownloaded = Self.isMarked(mark, errno)
         } catch {
             close(file)
             throw error
@@ -295,6 +300,9 @@ public final class SavedMemoryFile: Sendable, PointerMapPrivate {
         descriptor = file
     }
     deinit { close(descriptor) }
+
+    /// #3571: what fgetxattr said. An empty mark is one, and so is one that cannot be read.
+    static func isMarked(_ size: Int, _ error: Int32) -> Bool { size >= 0 || error != ENOATTR }
 
     /// Bytes of one part, from so many after its start; no more than it has.
     public func bytes(part: Int, from offset: UInt64, count: Int) throws(SavedMemoryFault) -> [UInt8] {
