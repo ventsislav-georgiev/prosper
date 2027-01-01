@@ -1054,7 +1054,7 @@ alone. `v` is looked at before `do`: a higher one gets `version`. Unknown keys a
 | `open` | `id`, `target: {name, start, sites, signin, parts, strict}` | the state. The target as the phone holds it; all six keys. Sent again: the same reply, no second page |
 | `wait` | `id`, `seen?` (the last `n`) | the state, with `question` while one is open: at once when `n` is not `seen` or the request is over, else at the next change, at the latest after 20 s |
 | `answer` | `id`, `q`, `key`, `clientDataJSON`, `authenticatorData`, `signature`, `userHandle?` | the state. `userHandle` absent or empty: none |
-| `refuse` | `id`, `quiet?`: `15m` or `day`; or `q` and `why`: `no_passkey` or `not_a_site` | the state. `quiet`: no new request for this target that long |
+| `refuse` | `id`, `quiet?`: `15m` or `day`; or `q` and `why`: `no_passkey` or `not_a_site` | the state. `quiet`: no new request from this Mac that long, whatever its target (without the key `15m`), and those that wait are refused too |
 | `end` | `login` or `all: true`, exactly one | `{ended, left}`: how many ended, and how many could not be closed and stand in the list still |
 | `switch` | `on: false` | `{on: false}`. `true` gets `bad_request` with `why` `only_off`: only the Mac turns it on |
 | `confirmed` | `key`: the 43 characters of the hash of the Mac's key, or `""` | `{confirmed}`: `offered`, `on` or `none`, see below. The one word of a device that was not let in |
