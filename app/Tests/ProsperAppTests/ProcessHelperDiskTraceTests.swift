@@ -25,6 +25,8 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
         /// The last one stays.
         func set(owners: [DiskTraceOwner]) { with { self.owners = owners } }
         func say(_ text: String) { with { pieces.append(Data(text.utf8)) } }
+        /// The thread of the run has read all of it, so it counts its seconds from before the next `pass`.
+        var isHeard: Bool { with { pieces.isEmpty } }
         /// The tool ends by itself, after what it has said.
         func leave() { with { isGone = true } }
         /// Which signals it ends by.
@@ -354,6 +356,7 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
             let mac = Mac(), server = server(mac), id = server.connect(user: 501) ?? 0
             XCTAssertEqual(ask(server, .diskTrace, id).result, .done, name)
             mac.say("a\n")
+            wait("\(name): its thread") { mac.isHeard }
             end(mac, server, id)
             wait("\(name): its end") { mac.log.last?.hasPrefix("disk trace end \(why) ") == true }
             XCTAssertEqual(mac.signals, [SIGINT], name)
