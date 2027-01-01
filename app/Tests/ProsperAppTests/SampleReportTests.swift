@@ -3,7 +3,7 @@ import XCTest
 @testable import StatsCore
 
 /// #3162: reports in Tests/Fixtures/sample-reports. waits, swift and apple-sleep were written by `sample` of macOS 27.2.1 for
-/// programs made for it, and shortened to a few images; made-up is made up.
+/// programs made for it, and shortened to a few images; waits-27.3 by that of macOS 27.3.1; made-up is made up.
 private enum Reports {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     static func data(_ name: String) throws -> Data {
@@ -56,6 +56,22 @@ final class SampleReportTests: XCTestCase {
         XCTAssertEqual(busy.offsets, [20, 36])
         XCTAssertEqual(busy.addresses, [0x102230da8, 0x102230db8])
         XCTAssertTrue(busy.hasMorePlaces)
+    }
+
+    /// #3378: the same program, looked at by `sample` of macOS 27.3.1.
+    func testAnotherVersionOfMacOSReadsTheSame() throws {
+        let old = try Reports.read("waits"), new = try Reports.read("waits-27.3")
+        XCTAssertEqual([new.name, new.date, new.system, new.version, new.codeType, new.footprint], ["waits", "2027-01-01 08:30:13.739 +0000", "macOS 27.3.1 (26C91)", "7", "ARM64", "2016K"])
+        XCTAssertEqual(new.pid, 14281)
+        XCTAssertEqual(new.samples, 728)
+        XCTAssertFalse(new.isCut)
+        XCTAssertEqual(new.images.map(\.name), old.images.map(\.name))
+        XCTAssertEqual(new.images.map(\.isOfMacOS), old.images.map(\.isOfMacOS))
+        XCTAssertEqual(new.threads.map { $0.queue?.name }, old.threads.map { $0.queue?.name })
+        func own(_ report: SampleReport) -> [[String?]] { report.threads.map { $0.calls.filter { $0.library == "waits" }.map { "\($0.function) \($0.file ?? "?"):\($0.line ?? 0)" } } }
+        XCTAssertEqual(own(new), own(old))
+        XCTAssertEqual(StuckExplanation(new).threads.map(\.reason), StuckExplanation(old).threads.map(\.reason))
+        XCTAssertEqual(StuckExplanation(new).sentence, StuckExplanation(old).sentence)
     }
 
     func testSwiftNamesAndTheNamesOfThreadAndQueue() throws {

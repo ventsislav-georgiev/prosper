@@ -1,0 +1,180 @@
+Analysis of sampling waits (pid 14281) every 1 millisecond
+Process:         waits [14281]
+Path:            /Users/USER/*/waits
+Load Address:    0x104104000
+Identifier:      waits
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  launchd [1]
+Target Type:     live task
+
+Date/Time:       2027-01-01 08:30:13.739 +0000
+Launch Time:     2027-01-01 08:30:11.584 +0000
+OS Version:      macOS 27.3.1 (26C91)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         2016K
+Physical footprint (peak):  2016K
+Idle exit:                  untracked
+----
+
+Call graph:
+    728 Thread_31987020   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 728 start  (in dyld) + 6652  [0x19c7bcf90]
+    +   728 main  (in waits) + 460  [0x1041047d4]  waits.c:39
+    +     728 CFRunLoopRun  (in CoreFoundation) + 64  [0x1a0b20368]
+    +       728 _CFRunLoopRunSpecificWithOptions  (in CoreFoundation) + 536  [0x1a0b82d20]
+    +         728 __CFRunLoopRun  (in CoreFoundation) + 1172  [0x1a0aa8240]
+    +           728 __CFRunLoopServiceMachPort  (in CoreFoundation) + 160  [0x1a0aa99f8]
+    +             728 mach_msg  (in libsystem_kernel.dylib) + 24  [0x19c84cfac]
+    +               728 mach_msg_overwrite  (in libsystem_kernel.dylib) + 480  [0x19c855a28]
+    +                 728 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x19c85f964]
+    +                   728 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x19c84cc20]
+    728 Thread_31987098
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 holds_the_lock  (in waits) + 52  [0x104104844]  waits.c:18
+    +       728 sleep  (in libsystem_c.dylib) + 52  [0x19c8c1e88]
+    +         728 nanosleep  (in libsystem_c.dylib) + 220  [0x19c8b8054]
+    +           728 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x19c850308]
+    728 Thread_31987099
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_for_mutex  (in waits) + 40  [0x104104870]  waits.c:19
+    +       728 _pthread_mutex_firstfit_lock_slow  (in libsystem_pthread.dylib) + 216  [0x19c88c99c]
+    +         728 _pthread_mutex_firstfit_lock_wait  (in libsystem_pthread.dylib) + 84  [0x19c88ef60]
+    +           728 __psynch_mutexwait  (in libsystem_kernel.dylib) + 8  [0x19c84f9dc]
+    728 Thread_31987100
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_for_unfair_lock  (in waits) + 40  [0x1041048a8]  waits.c:20
+    +       728 _os_unfair_lock_lock_slow  (in libsystem_platform.dylib) + 172  [0x1a18ecaa0]
+    +         728 __ulock_wait2  (in libsystem_kernel.dylib) + 8  [0x19c85ad9c]
+    728 Thread_31987101
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_for_condition  (in waits) + 52  [0x1041048ec]  waits.c:21
+    +       728 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x19c8921b4]
+    +         728 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19c85050c]
+    728 Thread_31987102
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_for_semaphore  (in waits) + 32  [0x104104910]  waits.c:22
+    +       728 _dispatch_semaphore_wait_slow  (in libdispatch.dylib) + 132  [0x1a18a7b28]
+    +         728 _dispatch_sema4_wait  (in libdispatch.dylib) + 28  [0x1a18a749c]
+    +           728 semaphore_wait_trap  (in libsystem_kernel.dylib) + 8  [0x19c84cb9c]
+    728 Thread_31987103
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_for_network_read  (in waits) + 132  [0x1041049a4]  waits.c:24
+    +       728 __recvfrom  (in libsystem_kernel.dylib) + 8  [0x19c8513c8]
+    728 Thread_31987123
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_for_pipe  (in waits) + 36  [0x104104a30]  waits.c:25
+    +       728 read  (in libsystem_kernel.dylib) + 8  [0x19c84d910]
+    728 Thread_31987124
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_in_poll  (in waits) + 56  [0x104104a78]  waits.c:26
+    +       728 poll  (in libsystem_kernel.dylib) + 8  [0x19c855760]
+    728 Thread_31987125
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_in_select  (in waits) + 204  [0x104104b54]  waits.c:27
+    +       728 __select  (in libsystem_kernel.dylib) + 8  [0x19c857ef0]
+    728 Thread_31987126
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_in_kevent  (in waits) + 136  [0x104104bec]  waits.c:28
+    +       728 kevent  (in libsystem_kernel.dylib) + 8  [0x19c852fcc]
+    728 Thread_31987127
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 waits_for_child  (in waits) + 36  [0x104104c20]  waits.c:29
+    +       728 __wait4  (in libsystem_kernel.dylib) + 8  [0x19c8544d0]
+    728 Thread_31987128
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 reads_the_disk  (in waits) + 160  [0x104104cd0]  waits.c:30
+    +       728 sleep  (in libsystem_c.dylib) + 52  [0x19c8c1e88]
+    +         728 nanosleep  (in libsystem_c.dylib) + 220  [0x19c8b8054]
+    +           728 __semwait_signal  (in libsystem_kernel.dylib) + 8,16  [0x19c850308,0x19c850310]
+    728 Thread_31987129
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     604 syncs_the_disk  (in waits) + 152  [0x104104d70]  waits.c:31
+    +     ! 604 usleep  (in libsystem_c.dylib) + 68  [0x19c8b7f6c]
+    +     !   604 nanosleep  (in libsystem_c.dylib) + 220  [0x19c8b8054]
+    +     !     604 __semwait_signal  (in libsystem_kernel.dylib) + 8,16  [0x19c850308,0x19c850310]
+    +     123 syncs_the_disk  (in waits) + 144  [0x104104d68]  waits.c:31
+    +     ! 123 fcntl  (in libsystem_kernel.dylib) + 88  [0x19c84d758]
+    +     !   123 __fcntl  (in libsystem_kernel.dylib) + 8  [0x19c84d8b8]
+    +     1 syncs_the_disk  (in waits) + 132  [0x104104d5c]  waits.c:31
+    +       1 write  (in libsystem_kernel.dylib) + 8  [0x19c850838]
+    728 Thread_31987130
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 sleeps  (in waits) + 28  [0x104104d90]  waits.c:32
+    +       728 sleep  (in libsystem_c.dylib) + 52  [0x19c8c1e88]
+    +         728 nanosleep  (in libsystem_c.dylib) + 220  [0x19c8b8054]
+    +           728 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x19c850308]
+    728 Thread_31987131
+    + 728 thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+    +   728 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+    +     728 is_busy  (in waits) + 20,36,...  [0x104104da8,0x104104db8,...]  waits.c:33
+    728 Thread_31987132   DispatchQueue_13: com.apple.root.default-qos  (concurrent)
+      728 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19c88ccc4]
+        728 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x19c88df44]
+          728 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x1a18b8248]
+            728 _dispatch_root_queue_drain  (in libdispatch.dylib) + 360  [0x1a18b7aac]
+              728 _dispatch_queue_override_invoke  (in libdispatch.dylib) + 848  [0x1a18a9e4c]
+                728 _dispatch_queue_override_invoke.cold.3  (in libdispatch.dylib) + 32  [0x1a18dc6c0]
+                  728 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x1a18bf5a0]
+                    728 _dispatch_call_block_and_release  (in libdispatch.dylib) + 32  [0x1a18a5a34]
+                      728 __main_block_invoke  (in waits) + 32  [0x104104de8]  waits.c:38
+                        728 sleep  (in libsystem_c.dylib) + 52  [0x19c8c1e88]
+                          728 nanosleep  (in libsystem_c.dylib) + 220  [0x19c8b8054]
+                            728 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x19c850308]
+
+Total number in stack (recursive counted multiple, when >=5):
+        15       _pthread_start  (in libsystem_pthread.dylib) + 136  [0x19c891ce4]
+        15       thread_start  (in libsystem_pthread.dylib) + 8  [0x19c88ccd0]
+        5       __semwait_signal  (in libsystem_kernel.dylib) + 0  [0x19c850300]
+        5       nanosleep  (in libsystem_c.dylib) + 220  [0x19c8b8054]
+
+Sort by top of stack, same collapsed (when >= 5):
+        __semwait_signal  (in libsystem_kernel.dylib)        3516
+        __psynch_cvwait  (in libsystem_kernel.dylib)        728
+        __psynch_mutexwait  (in libsystem_kernel.dylib)        728
+        __recvfrom  (in libsystem_kernel.dylib)        728
+        __select  (in libsystem_kernel.dylib)        728
+        __ulock_wait2  (in libsystem_kernel.dylib)        728
+        __wait4  (in libsystem_kernel.dylib)        728
+        is_busy  (in waits)        728
+        kevent  (in libsystem_kernel.dylib)        728
+        mach_msg2_trap  (in libsystem_kernel.dylib)        728
+        poll  (in libsystem_kernel.dylib)        728
+        read  (in libsystem_kernel.dylib)        728
+        semaphore_wait_trap  (in libsystem_kernel.dylib)        728
+        __fcntl  (in libsystem_kernel.dylib)        123
+
+Binary Images:
+       0x104104000 -        0x1041050cf +waits (0) <CD820343-55E3-4AEC-930B-7BA1C61EADB0> /Users/*/waits
+       0x19c708000 -        0x19c75778b  libobjc.A.dylib (973.2) <DF2ADA7A-8595-382F-B7BE-39E7D1D85195> /usr/lib/libobjc.A.dylib
+       0x19c758000 -        0x19c76223f  libsharedcache.dylib (0) <20D17396-56B3-33D8-ACCF-B54A3589369A> /usr/lib/libsharedcache.dylib
+       0x19c763000 -        0x19c78ad23  libdyld.dylib (27200.1) <790B80C3-C31C-310F-8C86-8BA51F5A1455> /usr/lib/system/libdyld.dylib
+       0x19c78b000 -        0x19c84b447  dyld (1.0.0 - 27200.1) <A78F36BC-F394-3F6A-B97E-83107986D2AC> /usr/lib/dyld
+       0x19c84c000 -        0x19c88ab03  libsystem_kernel.dylib (13432.61.2) <F70DBC7E-C99B-3321-BE30-BEC88573C2C2> /usr/lib/system/libsystem_kernel.dylib
+       0x19c88b000 -        0x19c8978ab  libsystem_pthread.dylib (553.40.2) <F7DF6363-84DC-3921-BB96-180AC3B85C41> /usr/lib/system/libsystem_pthread.dylib
+       0x19c898000 -        0x19c8a9b8b  libsystem_notify.dylib (368.40.2) <34721FDE-63BE-357C-BFC5-BA4DFEFE55FD> /usr/lib/system/libsystem_notify.dylib
+       0x19c8aa000 -        0x19c92cd03  libsystem_c.dylib (1786.60.2) <1073F573-2C72-3B53-9CE3-D1EAAB29CE72> /usr/lib/system/libsystem_c.dylib
+       0x19c92d000 -        0x19cec727f  libswiftCore.dylib (6.4.4 - 6.4.4.3.15) <E25C6512-6B3A-3AB6-8835-34B67089285A> /usr/lib/swift/libswiftCore.dylib
+       0x19cec8000 -        0x19e19c66f  com.apple.Foundation (6.9 - 5027.2.9) <CD7A81A7-7EC3-3CB2-9D83-493B59025DF2> /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+       0x19e19d000 -        0x19e1f2c0f  libsystem_malloc.dylib (886.60.6) <37623B3E-A3F4-33C0-94CD-523965B9906A> /usr/lib/system/libsystem_malloc.dylib
+       0x1a0a28000 -        0x1a0ebb6df  com.apple.CoreFoundation (6.9 - 5027.2.9) <8CBA294C-A357-3EB5-B6CB-2B0A66450E13> /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+       0x1a0ebc000 -        0x1a0f110d7  libxpc.dylib (3298.60.20) <F6BA6C80-82D5-3EFA-A75F-F886412D0551> /usr/lib/system/libxpc.dylib
+       0x1a18a4000 -        0x1a18ea27f  libdispatch.dylib (1605.60.5) <E84B684D-E48B-3099-AED0-D10885D849D1> /usr/lib/system/libdispatch.dylib
+       0x1a18eb000 -        0x1a18f4553  libsystem_platform.dylib (402.60.2) <145F116B-0C43-33EC-84B4-78D556D88B14> /usr/lib/system/libsystem_platform.dylib
