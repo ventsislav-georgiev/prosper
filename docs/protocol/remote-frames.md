@@ -1197,6 +1197,7 @@ A PNG of 1,568 × 980 dots at scale 1.25, number 7, scrolled by -2 points, page 
 - **The picture** is the visible part of the page, at most 1,568 dots on the longer side: a JPEG while the page changes, and one PNG with a number of its own once it stood
   still for half a second. A PNG over 4 MiB is not sent. A password field shows dots; a secret that the page shows as text is in the picture.
 - **Keep it in memory alone,** on the device too: no file, no log, no thumbnail.
+- **The iPhone the person let in** is a device in Tailscale, not our app: any app on that iPhone that speaks this protocol counts as it.
 - **How often:** the Mac looks at the page 4 times a second while a request waits. Without a request it does not look.
 - **The check,** in this order: the browser pane is on (`off`), the device and the port (`not_you`), pictures are on (`off`), it is the iPhone the person let in
   (`not_you`); only then the request is read (`bad_request`, `version`), and then the block (`no_block`) and its page (`no_page`: also while a sign-in runs in it and while the
