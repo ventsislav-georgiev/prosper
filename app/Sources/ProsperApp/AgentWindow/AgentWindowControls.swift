@@ -1038,15 +1038,18 @@ struct AgentRowMenu: View {
             } else if let r = row.record {
                 AgentMenuEntries(entries: snap.entries, act: { m.act($0, r) }, open: {}, side: {})
             } else if let r = row.remote {   // #3282
-                AgentMenuEntries(entries: snap.entries, act: { m.ask($0, far: r) }, open: { m.openFar(r) }, side: { m.openToTheSide(row.id) },
+                let key = AgentSidebar.key(r)   // #3294: through fromRowMenu, as above
+                let ask: (AgentWindowVerb) -> Void = { v in m.fromRowMenu(key, uncovers: AgentWindowModel.asksInWindow(v)) { m.ask(v, far: r) } }
+                AgentMenuEntries(entries: snap.entries, act: ask, open: { m.fromRowMenu(key) { m.openFar(r) } },
+                                 side: { m.fromRowMenu(key, uncovers: true) { m.openToTheSide(row.id) } },
                                  copy: { AgentWindowControls.copyCwd(r.cwd ?? "") })
                 if !snap.switches.isEmpty {   // #3345
                     Divider()
-                    AgentSwitchMenus(menus: snap.switches, act: { m.ask($0, far: r) })
+                    AgentSwitchMenus(menus: snap.switches, act: ask)
                 }
                 if !snap.move.isEmpty {   // #3290
                     Divider()
-                    AgentSidebarMenuEntries(entries: snap.move) { m.runMove($0, far: r) }
+                    AgentSidebarMenuEntries(entries: snap.move) { v in m.fromRowMenu(key, uncovers: v == .newGroup) { m.runMove(v, far: r) } }
                 }
             }
         }

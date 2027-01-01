@@ -8,7 +8,19 @@ import ProsperEngineKernel
 // AgentMapView draws it; AgentWindowModel.openMap opens it over the Agent Sessions window (#2905). The numbers come from the
 // pool as plain values (AgentMapPool).
 
-/// One session of this Mac as the map takes it.
+/// #3294: the other Mac a session is on, as its row in the sidebar names it.
+struct AgentMapMac: Equatable, Sendable {
+    /// As dch writes it; drawn and said only through OutsideText (`words`, the badge).
+    let host: String
+    /// The badge's name.
+    let name: String
+    /// The row's word while that Mac does not answer; nil: it does.
+    var stale: String?
+
+    var words: String { AgentSidebarRowView.hostWords(host) }
+}
+
+/// One session as the map takes it.
 struct AgentMapRow: Equatable, Sendable {
     var key: AgentSessionKey
     /// The agent's own session id; "" when dch gave none.
@@ -18,21 +30,27 @@ struct AgentMapRow: Equatable, Sendable {
     /// The session group's id; "" is the main list.
     var group = ""
     var title: String
-    var state: AgentState
+    /// nil: another Mac that did not say, or does not answer.
+    var state: AgentState?
     var fresh = true
     var questions = 0
     /// Known to go through the Account Pool; false also when nobody knows.
     var isPooled = false
     /// #3227: what dch says it used; nil: dch does not say. Its counts are weighed in ProsperAgentPool and never read here.
     var usage: DchListRow.Usage? = nil
+    /// #3294: nil: this Mac.
+    var mac: AgentMapMac? = nil
 
     /// What its use is kept under: the agent's session id, else (Codex: dch gives none) its place in the list, with a NUL,
-    /// which no session id has.
+    /// which no session id has. #3294: of another Mac always that place, whose dir is "@" and the host: never one here.
     var useID: String { sessionID.isEmpty ? key.dir + "\u{0}" + key.name : sessionID }
 
     /// The sidebar's list in the map's order: the main list, then its groups in their order, by name inside each; a block
     /// right after its agent. "Needs you" is no group here: a session would change its place with its state.
-    static func list(_ sessions: [AgentSession], groups: [SessionGroup], blocks: Bool = false,
+    /// #3294: `remote`, the sidebar's rows of other Macs, each where it stands there: by name among the sessions here, then the
+    /// groups only other Macs have, then those whose Mac does not say the group. `names`: AgentSidebar.hostNames.
+    static func list(_ sessions: [AgentSession], groups: [SessionGroup], blocks: Bool = false, remote: [AgentSidebar.Remote] = [],
+                     remoteHosts: [AgentRemoteList.Host] = [], groupTabs: Bool = true, names: [String: String] = [:],
                      isPooled: (AgentSession) -> Bool = { _ in false }) -> [AgentMapRow] {
         let here = sessions.filter { $0.key.remoteHost == nil }
         let (rest, children): ([AgentSession], [AgentSessionKey: [AgentSession]]) = blocks ? AgentSidebar.nested(here) : (here, [:])
@@ -44,14 +62,47 @@ struct AgentMapRow: Equatable, Sendable {
                             fresh: s.fresh, questions: max(0, s.questions ?? 0), isPooled: isPooled(s), usage: s.usage)
             }
         }
-        return rows(split.primary, "") + split.groups.flatMap { rows($0.sessions, $0.group.id) }
+        guard !remote.isEmpty else { return rows(split.primary, "") + split.groups.flatMap { rows($0.sessions, $0.group.id) } }
+        let (farRest, farChildren) = blocks ? AgentSidebar.nested(remote) : (remote, [:])
+        let places = AgentSidebar.placed(farRest, groups: groups, hosts: remoteHosts, groupTabs: groupTabs, needsFirst: false)
+        func farRows(_ r: AgentSidebar.Remote, _ group: String) -> [AgentMapRow] {
+            let agent = AgentSidebar.row(r, names: names)
+            let under = (farChildren[AgentSidebar.key(r)] ?? []).map { AgentSidebar.child(AgentSidebar.row($0, names: names), ofFar: agent.title) }
+                .sorted { AgentSidebar.inOrder($0, $1, by: .name) }
+            return ([agent] + under).compactMap { far($0, group) }
+        }
+        // AgentSidebar.inOrder's order by name.
+        func mixed(_ here: [AgentSession], _ there: [AgentSidebar.Remote], _ group: String) -> [AgentMapRow] {
+            var all: [(title: String, key: AgentSessionKey, rows: [AgentMapRow])] = here.map { ($0.title, $0.key, rows([$0], group)) }
+            all += there.map { ($0.title, AgentSidebar.key($0), farRows($0, group)) }
+            all.sort { a, b in
+                let c = a.title.localizedStandardCompare(b.title)
+                return c == .orderedSame ? (a.key.name, a.key.dir) < (b.key.name, b.key.dir) : c == .orderedAscending
+            }
+            return all.flatMap { $0.rows }
+        }
+        var out = mixed(split.primary, places.sessions, "")
+        for (i, g) in split.groups.enumerated() { out += mixed(g.sessions, places.here[i] ?? [], g.group.id) }
+        for g in places.groups { out += mixed([], g.rows, AgentSidebar.farGroupFold(g.name)) }
+        return out + mixed([], places.other, noGroupSaid)
     }
 
-    private static func harness(_ s: AgentSession) -> String {
-        switch AgentSidebar.AgentKind.of(s) {
+    /// #3294: the group of a session whose Mac does not say one; `AgentSidebar.isFarGroup` too.
+    static let noGroupSaid = AgentSidebar.farGroupFold("")
+
+    private static func far(_ row: AgentSidebar.Row, _ group: String) -> AgentMapRow? {
+        guard let r = row.remote else { return nil }
+        return AgentMapRow(key: AgentSidebar.key(r), harness: row.agentKind.map(harness) ?? "", group: group,
+                           title: OutsideText.shown(row.title, max: 120), state: row.state, fresh: !r.stale, questions: row.questions,
+                           usage: r.stale ? nil : r.usage,   // what it used was of then, as its counts
+                           mac: AgentMapMac(host: r.host, name: row.hostName ?? AgentSidebar.shortHost(r.host), stale: r.stale ? row.detail : nil))
+    }
+
+    private static func harness(_ s: AgentSession) -> String { AgentSidebar.AgentKind.of(s).map(harness) ?? "" }
+    private static func harness(_ kind: AgentSidebar.AgentKind) -> String {
+        switch kind {
         case .claude: "claude"
         case .codex: "codex"
-        case nil: ""
         }
     }
 }
@@ -79,14 +130,15 @@ struct AgentMapSlots: Equatable {
 
     /// The list as it is now. All move once when a session changed its group, the groups changed their order, or a quarter
     /// of the slots are empty; else a held slot stays, and a new session takes the first free one (one that a session left,
-    /// or the next at the end).
+    /// or the next at the end). #3294: groups that only other Macs have move nobody: their word comes late and again.
     mutating func take(_ rows: [AgentMapRow]) {
         var held = Set<AgentSessionKey>()
         let rows = rows.filter { held.insert($0.key).inserted }   // a key given twice counts once
         var order: [String] = []
         for r in rows where !order.contains(r.group) { order.append(r.group) }
-        let moved = rows.contains { r in group[r.key].map { $0 != r.group } ?? false }
-            || groups.filter(order.contains) != order.filter(groups.contains)
+        func isFar(_ g: String?) -> Bool { g.map(AgentSidebar.isFarGroup) ?? false }
+        let moved = rows.contains { r in !isFar(r.group) && !isFar(group[r.key]) && group[r.key].map { $0 != r.group } ?? false }
+            || groups.filter { !isFar($0) && order.contains($0) } != order.filter { !isFar($0) && groups.contains($0) }
         for i in keys.indices { if let k = keys[i], !held.contains(k) { keys[i] = nil } }
         seen = seen.filter { held.contains($0.key) }
         for r in rows where seen[r.key] == nil {
@@ -245,7 +297,7 @@ enum AgentMapWords {
     /// #3225: under a tile's name and use when the pool counted it. Not of dch's count: that one goes on over /clear.
     static let byConversation = "Counts the current conversation and starts again after /clear."
     static func help(_ t: AgentMapTile) -> String {
-        [t.title, use(t.use), t.byConversation ? byConversation : nil].compactMap { $0 }.joined(separator: "\n")
+        [t.title, t.mac?.stale, use(t.use), t.byConversation ? byConversation : nil, t.mac?.words].compactMap { $0 }.joined(separator: "\n")
     }
     /// #3225: what a press on a level does; the pointer's help and VoiceOver's.
     static let opensLimits = "Opens the plan limits of each account."
@@ -255,9 +307,12 @@ enum AgentMapWords {
 
     /// What VoiceOver reads for one tile: "api, Needs input, 2 questions, 38 percent of the use seen today".
     static func spoken(_ t: AgentMapTile) -> String {
-        [t.title, t.state.label, questions(t.questions), lower(use(t.use, spoken: true)), t.fresh ? nil : lower(notFresh)]
+        [t.title, state(t), questions(t.questions), lower(use(t.use, spoken: true)), t.fresh ? nil : lower(notFresh), t.mac?.words]
             .compactMap { $0 }.joined(separator: ", ")
     }
+
+    /// #3294: nil: its Mac did not say, and the sidebar says nothing either.
+    static func state(_ t: AgentMapTile) -> String? { t.state?.label ?? t.mac?.stale }
 
     private static func lower(_ s: String) -> String { s.prefix(1).lowercased() + s.dropFirst() }
 
@@ -296,7 +351,7 @@ struct AgentMapTile: Equatable, Identifiable {
     let key: AgentSessionKey
     let slot: Int
     let title: String
-    let state: AgentState
+    let state: AgentState?
     let fresh: Bool
     let questions: Int
     let use: AgentMapUse
@@ -304,6 +359,8 @@ struct AgentMapTile: Equatable, Identifiable {
     let area: Double?
     /// #3225: the use is known and is that of its conversation alone.
     var byConversation = false
+    /// #3294: nil: this Mac.
+    var mac: AgentMapMac? = nil
     var id: AgentSessionKey { key }
 }
 
@@ -584,7 +641,8 @@ final class AgentMapModel: ObservableObject {
 
     private var useByKey: [AgentSessionKey: AgentMapUse] { Dictionary(rows.map { ($0.key, use(of: $0)) }, uniquingKeysWith: { a, _ in a }) }
 
-    private func use(of row: AgentMapRow) -> AgentMapUse { use[row.useID] ?? .notKnown }
+    /// #3294: of a Mac that does not answer: not known, at once.
+    private func use(of row: AgentMapRow) -> AgentMapUse { row.mac?.stale == nil ? use[row.useID] ?? .notKnown : .notKnown }
 
     private func publish(_ change: (inout Shown) -> Void = { _ in }) {
         var new = shown
@@ -596,7 +654,7 @@ final class AgentMapModel: ObservableObject {
             let u = use(of: r)
             return AgentMapTile(key: key, slot: slot, title: r.title, state: r.state, fresh: r.fresh, questions: r.questions, use: u,
                                 area: u == .notKnown ? nil : drops.area(key),
-                                byConversation: u != .notKnown && byConversation.contains(r.useID))
+                                byConversation: u != .notKnown && byConversation.contains(r.useID), mac: r.mac)
         }
         new.slots = slots.keys.count
         new.columns = slots.columns

@@ -59,8 +59,9 @@ struct AgentRemoteList: Equatable, Sendable {
 
     /// The rows are the same but for `activity`, which moves each minute and is drawn as an age only, and for the time the
     /// host last read its pull requests, which nothing draws (#3190). #3285: and for `stateReason`, a tooltip of the open island.
+    /// #3294: and for `usage`, which moves with each answer and only the open agents map draws.
     static func sameButTimes(_ a: [Remote], _ b: [Remote]) -> Bool {
-        func flat(_ r: Remote) -> Remote { var r = r; r.activity = nil; r.meta?.checked = nil; r.stateReason = nil; return r }
+        func flat(_ r: Remote) -> Remote { var r = r; r.activity = nil; r.meta?.checked = nil; r.stateReason = nil; r.usage = nil; return r }
         return a.count == b.count && zip(a, b).allSatisfy { flat($0) == flat($1) }
     }
 
@@ -129,7 +130,7 @@ struct AgentRemoteList: Equatable, Sendable {
                       effort: (o["effort"] as? String).flatMap { AgentModelEffort.levels.contains($0) ? $0 : nil },
                       block: DchListRow.Block(json: o["block"]), group: group(o["group"], of: name), manual: group(o["group_manual"], of: name),
                       claudeForeground: stale ? nil : DchSubagent.jsonBool(o["claude_foreground"]),
-                      stateReason: stale ? nil : DchListRow.line(o["state_reason"]))
+                      stateReason: stale ? nil : DchListRow.line(o["state_reason"]), usage: DchListRow.Usage(json: o["usage"]))
     }
 
     /// #3295: a host name, an IPv4 or an IPv6 address and nothing else; nil for any other value.

@@ -79,6 +79,8 @@ enum AgentSidebar {
         var claudeForeground: Bool? = nil
         /// #3285: why it is in its state, one clean line (DchListRow.line).
         var stateReason: String? = nil
+        /// #3294: what its host says it used, for the agents map alone (as AgentSession.usage).
+        var usage: DchListRow.Usage? = nil
         /// #3189: its host's word on its group; a host that says nothing is not one that says "none".
         enum InGroup: Equatable, Sendable { case notSaid, ungrouped, named(String) }
         /// #3189: a local row's steps: the alias, else the harness title, else the name.
@@ -1786,18 +1788,24 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         keptCleanup = nil
     }
 
-    /// The sidebar's own last sessions and groups, as openStats takes them.
+    /// The sidebar's own last sessions and groups, as openStats takes them, and #3294 the other Macs' it is built from.
     private func mapRows() -> [AgentMapRow] {
-        AgentMapRow.list(built?.sessions ?? store?.sessions ?? [], groups: built?.inputs.groups ?? store?.sessionGroups ?? [],
-                         blocks: store?.agentBlocks ?? false)
+        let far = remoteSessions
+        return AgentMapRow.list(built?.sessions ?? store?.sessions ?? [], groups: built?.inputs.groups ?? store?.sessionGroups ?? [],
+                                blocks: store?.agentBlocks ?? false, remote: far, remoteHosts: far.isEmpty ? [] : remoteHosts,
+                                groupTabs: store?.groupTabs ?? true,
+                                names: far.isEmpty ? [:] : AgentSidebar.hostNames(Set(far.map(\.host)).union(remoteHistory.map(\.host))))
     }
+
+    /// A tile's session is still there; #3294: one of another Mac while that Mac is listed with it.
+    private func isListed(_ key: AgentSessionKey) -> Bool { store?.sessions.contains { $0.key == key } == true || farNow(key) != nil }
 
     /// #2905: a tile's click or Return: that session as a sidebar click selects it, with the keys. The map closes first, so
     /// that nothing covers the terminal that gets them. A session that ended meanwhile: nothing, and the map stays.
     func pickOnMap(_ key: AgentSessionKey) {
-        guard map != nil, store?.sessions.contains(where: { $0.key == key }) == true else { return }
+        guard map != nil, isListed(key) else { return }
         closeMap(keysBack: typingName)   // a name being typed keeps its field, as focusSelection leaves it too
-        select(.live(key))
+        select(Self.liveRow(key))
         focusSelection()
     }
 
@@ -1821,7 +1829,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// row is brought into view; any other runs and the map stays. A session that ended meanwhile: nothing, and the map stays.
     func fromRowMenu(_ key: AgentSessionKey, uncovers: Bool = false, _ run: () -> Void) {
         guard map != nil else { return run() }
-        guard store?.sessions.contains(where: { $0.key == key }) == true else { return }
+        guard isListed(key) else { return }
         guard uncovers else {
             let before = selection, hadKeys = statsKeys != nil
             run()
@@ -1830,8 +1838,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         }
         closeMap()
         run()
-        let id = AgentSidebar.RowID.live(key)
-        if newGroup?.session?.key == key, !sidebarShown { toggleSidebar() }   // its field is in the sidebar; as pickAnother
+        let id = Self.liveRow(key)
+        if newGroup.flatMap({ $0.session?.key ?? $0.far.map(AgentSidebar.key) }) == key, !sidebarShown { toggleSidebar() }   // its field is in the sidebar; as pickAnother
         guard sidebarShown else { return }
         if let s = sections.first(where: { $0.rows.contains { $0.id == id } }), isCollapsed(s.id) { setCollapsed(s.id, false) }
         rowToShow = id

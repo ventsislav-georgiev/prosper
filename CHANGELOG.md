@@ -274,6 +274,8 @@ tag from the now-released section and put it on the new top draft.
   is refused instead of acting on the session of the same name here. (#3607)
 - A transcript, X-ray answer, History or message from your phone that nests far too deep can no longer end Prosper:
   such a transcript line is shown as "Unreadable entry" and the rest is read as usual. (#3606)
+- The Agents map also shows the sessions of your other Macs, each with the small Mac badge it has in the sidebar, its
+  own menu, and grey while its Mac does not answer. (#3294)
 
 ## v2.215.0
 

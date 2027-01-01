@@ -9,17 +9,19 @@ import SwiftUI
 /// The map's marks and colours, all from the theme and the sidebar's state colours.
 enum AgentMapLook {
     /// SF Symbols. Done and Idle differ here (elsewhere they share a dot), as on the map no colour stands alone.
-    static func symbol(_ s: AgentState) -> String {
+    /// #3294: nil: another Mac that does not answer, the hollow dot of its row.
+    static func symbol(_ s: AgentState?) -> String {
         switch s {
         case .blocked: "exclamationmark"
         case .working: "asterisk"
         case .done: "checkmark"
         case .idle: "moon.fill"
+        case nil: "circle"
         }
     }
 
     /// The state's colour on a tile: at least 3:1 on the card. Increase Contrast: the full text colour.
-    static func ink(_ s: AgentState) -> Color {
+    static func ink(_ s: AgentState?) -> Color {
         ThemeRuntime.increaseContrast ? Neon.textPrimary : agentGlyphColor(s, sidebar: Neon.card)
     }
 
@@ -38,6 +40,11 @@ enum AgentMapLook {
     }
     /// The dashed ring of a session without a number, as a part of the room across. The same on every tile.
     static let ring: CGFloat = 0.45
+
+    /// #3294: another Mac's badge stands in the tile's corner, this far in, and has the room beside the drop; never less than
+    /// its symbol needs, as a drop is round and leaves the corner free.
+    static var badgeInset: CGFloat { sz(5) }
+    static func badgeRoom(_ slot: CGSize) -> CGFloat { max(sz(22), (slot.width - parts(slot).drop) / 2 - badgeInset - sz(3)) }
 }
 
 struct AgentMapView: View {
@@ -174,6 +181,7 @@ struct AgentMapTileButton: View, Equatable {
             .frame(width: slot.width, height: slot.height)
             .background(RoundedRectangle(cornerRadius: sz(12)).fill(Neon.card))
             .overlay(RoundedRectangle(cornerRadius: sz(12)).strokeBorder(selected ? Neon.textPrimary : Neon.stroke, lineWidth: selected ? 2 : 1))
+            .overlay(alignment: .topLeading) { if let mac = tile.mac { badge(mac) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -182,15 +190,30 @@ struct AgentMapTileButton: View, Equatable {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    /// #3294: the sidebar's own badge: with the Mac's name where that fits, else its symbol alone. The button says the Mac.
+    private func badge(_ mac: AgentMapMac) -> some View {
+        ViewThatFits(in: .horizontal) {
+            AgentSidebarRowView.hostBadge(mac.name, host: mac.host, selected: false)
+            AgentSidebarRowView.hostBadge(nil, host: mac.host, selected: false)
+        }
+        .frame(maxWidth: AgentMapLook.badgeRoom(slot), alignment: .leading)
+        .padding(AgentMapLook.badgeInset)
+        .accessibilityHidden(true)
+    }
+
     private func words(_ ink: Color, large: Bool) -> some View {
         VStack(spacing: sz(1)) {
-            Text(verbatim: tile.title).font(Neon.font(large ? 13 : 10.5, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+            Text(verbatim: tile.title).font(Neon.font(large ? 13 : 10.5, weight: .semibold))
+                .foregroundStyle(tile.mac?.stale == nil ? Neon.textPrimary : Neon.textSecondary)
                 .truncationMode(.tail)
-            HStack(spacing: sz(3)) {
-                // Hidden: SwiftUI reads a check mark image as "selected", and the button would say so of every Done tile.
-                Image(systemName: AgentMapLook.symbol(tile.state)).font(Neon.font(large ? 10 : 8, weight: .bold)).foregroundStyle(ink)
-                    .accessibilityHidden(true)
-                Text(tile.state.label).font(Neon.font(large ? 11 : 9.5, weight: .medium)).foregroundStyle(Neon.textPrimary)
+            if let state = AgentMapWords.state(tile) {
+                HStack(spacing: sz(3)) {
+                    // Hidden: SwiftUI reads a check mark image as "selected", and the button would say so of every Done tile.
+                    Image(systemName: AgentMapLook.symbol(tile.state)).font(Neon.font(large ? 10 : 8, weight: .bold)).foregroundStyle(ink)
+                        .accessibilityHidden(true)
+                    Text(state).font(Neon.font(large ? 11 : 9.5, weight: .medium))
+                        .foregroundStyle(tile.state == nil ? Neon.textSecondary : Neon.textPrimary)
+                }
             }
             Text(tile.fresh ? AgentMapWords.use(tile.use, short: slot.width < sz(190)) : AgentMapWords.notFresh)
                 .font(Neon.font(large ? 10.5 : 9)).foregroundStyle(Neon.textSecondary)
@@ -255,7 +278,7 @@ struct AgentMapTileMenu: View {
     var body: some View {
         // On the next turn: a body changes nothing that is drawn.
         let _ = DispatchQueue.main.async { [weak sessions] in sessions?.map?.menuOpens(key) }
-        AgentRowMenu(id: .live(key), model: sessions)
+        AgentRowMenu(id: AgentWindowModel.liveRow(key), model: sessions)   // #3294: of another Mac too
     }
 }
 

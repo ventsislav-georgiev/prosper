@@ -1,0 +1,27 @@
+{
+  "entry": 3294,
+  "filter": "AgentMapFarTests",
+  "mutants": [
+    {"name": "m1_the_map_leaves_the_other_macs_out", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "blocks: store?.agentBlocks ?? false, remote: far, remoteHosts:", "new": "blocks: store?.agentBlocks ?? false, remote: [], remoteHosts:",
+     "expect": "killed", "filter": "AgentMapFarTests/testTheMapHasEverySessionTheSidebarShowsInItsPlace", "note": "the sidebar has them"},
+    {"name": "m2_a_late_word_of_a_group_moves_all", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "func isFar(_ g: String?) -> Bool { g.map(AgentSidebar.isFarGroup) ?? false }", "new": "func isFar(_ g: String?) -> Bool { false }",
+     "expect": "killed", "filter": "AgentMapFarTests/testTheSameNameOnBothMacsIsTwoTilesAndALateListMovesNobody", "note": "the groups of a Mac come after its sessions"},
+    {"name": "m3_old_use_of_a_silent_mac_stays", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "usage: r.stale ? nil : r.usage,", "new": "usage: r.usage,",
+     "expect": "killed", "filter": "AgentMapFarTests/testAMacThatDoesNotAnswerAndComesBack", "note": "what it used was of then"},
+    {"name": "m4_a_far_tile_cannot_be_picked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "store?.sessions.contains { $0.key == key } == true || farNow(key) != nil }", "new": "store?.sessions.contains { $0.key == key } == true }",
+     "expect": "killed", "filter": "AgentMapFarTests/testAPickIsAClickOnItsRow", "note": "a click would do nothing"},
+    {"name": "m5_an_entry_asks_under_the_map", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+     "old": "m.fromRowMenu(key, uncovers: AgentWindowModel.asksInWindow(v)) { m.ask(v, far: r) }", "new": "m.ask(v, far: r)",
+     "expect": "killed", "filter": "AgentMapFarTests/testAnEntryThatOnlyActsLeavesTheMapAndOneThatAsksClosesIt", "note": "the map lies over the question"},
+    {"name": "m6_a_new_count_builds_the_sidebar", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteList.swift",
+     "old": "r.stateReason = nil; r.usage = nil; return r }", "new": "r.stateReason = nil; return r }",
+     "expect": "killed", "filter": "AgentMapFarTests/testANewCountAloneAsksForNoBuildOfTheSidebar", "note": "it moves with each answer"},
+    {"name": "m7_the_mac_is_not_said", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "t.fresh ? nil : lower(notFresh), t.mac?.words]", "new": "t.fresh ? nil : lower(notFresh)]",
+     "expect": "killed", "filter": "AgentMapFarTests/testVoiceOverReadsTheMacOnceAndOnItsTileAlone", "note": "two tiles of one name would read the same"}
+  ]
+}

@@ -3736,8 +3736,8 @@ extension AgentSidebarRowView {
     static func hostLook(selected: Bool) -> BadgeLook { badges(model: "", effort: nil, selected: selected).first?.look ?? neutralLook }
 
     /// #3172: "On mac-studio.local"; a host with nothing to show (invisible characters only) is "On another Mac".
-    static func hostWords(_ host: String) -> String {
-        let whole = hostLabel(host)
+    nonisolated static func hostWords(_ host: String) -> String {
+        let whole = AgentSidebar.hostLabel(host)
         return "On \(whole.isEmpty ? "another Mac" : whole)"
     }
     var hostWords: String? { (row.remote?.host ?? row.host).map(Self.hostWords) }

@@ -181,7 +181,7 @@ final class AgentMapTests: XCTestCase {
         XCTAssertEqual(rows.map(\.isPooled), [false, false, false, false, true, false])
         XCTAssertEqual(rows.map(\.questions), [2, 0, 0, 0, 0, 0])
         XCTAssertEqual(rows.map(\.fresh), [false, true, true, true, true, true])
-        XCTAssertEqual(rows.first { $0.title == "web" }?.state.label, "Idle", "an unknown word reads as Idle, as in the sidebar")
+        XCTAssertEqual(rows.first { $0.title == "web" }?.state?.label, "Idle", "an unknown word reads as Idle, as in the sidebar")
         XCTAssertEqual(AgentMapRow.list(list, groups: groups).map(\.title), ["api", "docs", "page", "sh", "web", "web-qa"], "blocks off: a row like others")
     }
 

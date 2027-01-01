@@ -12,7 +12,7 @@
      "old": "var covered: Bool { stats != nil || map != nil || cleanup != nil }", "new": "var covered: Bool { stats != nil || cleanup != nil }",
      "expect": "killed", "filter": "AgentMapOpenTests/testATerminalUnderTheMapGetsNoKeyAndIsNotInTheAccessibilityTree", "note": "keys would reach the terminal under the map"},
     {"name": "m4_an_ended_session_is_picked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "guard map != nil, store?.sessions.contains(where: { $0.key == key }) == true else { return }", "new": "guard map != nil else { return }",
+     "old": "guard map != nil, isListed(key) else { return }", "new": "guard map != nil else { return }",
      "expect": "killed", "filter": "AgentMapOpenTests/testAPickOfAnEndedSessionSelectsNothingAndTheMapStays", "note": "the map would close on nothing"},
     {"name": "m5_hidden_is_not_told", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
      "old": "        map?.setShown(v)", "new": "        map?.setShown(true)",
