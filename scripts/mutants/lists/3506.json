@@ -1,0 +1,16 @@
+{
+  "entry": 3506,
+  "filter": "AgentFarGroupTabsTests",
+  "note": "#3506: with the switch of the other Macs off, an open window keeps the group tabs until the last one who wants the list is gone.",
+  "mutants": [
+    {"name": "m1_dropped_while_the_window_wants_the_list", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+     "old": "if wants.isEmpty, !groupsStay { dropGroups() }", "new": "if !groupsStay { dropGroups() }",
+     "expect": "killed", "filter": "AgentFarGroupTabsTests/testAnOpenWindowKeepsTheTabsUntilItCloses", "note": "the tabs go and come back with the next list"},
+    {"name": "m2_never_dropped_after_the_window_went", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+     "old": "        if wants.isEmpty, !groupsStay { dropGroups() }\n", "new": "",
+     "expect": "killed", "filter": "AgentFarGroupTabsTests/testAnOpenWindowKeepsTheTabsUntilItCloses", "note": "group tabs of Macs that are switched off"},
+    {"name": "m3_dropped_with_the_switch_on", "file": "app/Sources/ProsperApp/AgentWindow/AgentRemoteSessions.swift",
+     "old": "if wants.isEmpty, !groupsStay { dropGroups() }", "new": "if wants.isEmpty { dropGroups() }",
+     "expect": "killed", "filter": "AgentFarGroupTabsTests/testTheSwitchOnAgainBeforeTheWindowClosesChangesNothing", "note": "a dark screen takes the tabs away"}
+  ]
+}

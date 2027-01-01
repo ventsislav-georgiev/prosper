@@ -131,6 +131,7 @@ extension AgentIslandController: AgentRemoteSessionsReader {
     /// The island wants the list while it is on, its switch is on, the screen is lit and unlocked, and another Mac was ever
     /// listed here. Said on each change of one of the four; any of them gone, it stops at once.
     func followFar() {
+        remotes.groupsStay = EngineSettings.current.agentIslandOtherMacs   // #3506: before the `unwant` below, which ends them
         farOn = store != nil && EngineSettings.current.agentIslandOtherMacs
         if store != nil, !EngineSettings.current.agentIslandOtherMacListed, !remotes.remoteHosts.isEmpty || !remotes.remoteSessions.isEmpty {
             Preferences.agentIslandOtherMacListed = true
@@ -201,12 +202,6 @@ extension AgentIslandController: AgentRemoteSessionsReader {
         store.sessionGroups = shownGroups
         refreshCards()
         layout()
-    }
-
-    /// #3491: "Sessions of other Macs" was turned off: the tabs that they alone turned on go at once.
-    func dropFarGroups() {
-        remotes.dropGroups()
-        farGroupsChanged()
     }
 
     func remoteSessionsChanged(_ change: AgentRemoteList.Change) {

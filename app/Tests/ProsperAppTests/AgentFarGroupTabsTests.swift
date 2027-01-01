@@ -1,3 +1,4 @@
+import Combine
 import ProsperControl
 import SwiftUI
 import XCTest
@@ -251,9 +252,10 @@ final class AgentFarGroupTabsTests: XCTestCase {
         x.m.close()             // the island alone wants the list
         try say(x, Self.grouped)
         XCTAssertTrue(x.st.groupTabs)
-        let stopped = try XCTUnwrap(x.r.f.follows.last)
+        let stopped = try XCTUnwrap(x.r.f.follows.last), changes = tabChanges(x)
         AgentIslandPane.otherMacsToggled(false, x.r.c)
         XCTAssertFalse(x.st.groupTabs || x.r.l.hasGroups)
+        XCTAssertEqual(changes.count, 1)
         XCTAssertEqual(x.st.sessionGroups, [])
         XCTAssertEqual(island(x), ["Sessions: api api-qa"])
         stopped.send(Self.grouped)
@@ -265,6 +267,90 @@ final class AgentFarGroupTabsTests: XCTestCase {
         try say(x, Self.grouped)
         XCTAssertTrue(x.st.groupTabs)
         XCTAssertEqual(island(x), Self.shownInIsland)
+    }
+
+    private final class Changes {
+        var count = 0
+        var watch: AnyCancellable?
+    }
+    /// Counts each time the tabs are set anew from now on, also to what they were.
+    private func tabChanges(_ x: Mac) -> Changes {
+        let n = Changes()
+        n.watch = x.st.$sessionGroups.dropFirst().sink { [weak n] _ in n?.count += 1 }
+        return n
+    }
+
+    /// #3506: an open window lists the other Macs' sessions whatever the switch says, and its tabs belong to them.
+    func testAnOpenWindowKeepsTheTabsUntilItCloses() throws {
+        for closes in [true, false] {   // or is hidden only
+            let x = try mac()
+            try say(x, Self.grouped)
+            let child = try XCTUnwrap(x.r.f.follows.last), changes = tabChanges(x)
+            AgentIslandPane.otherMacsToggled(false, x.r.c)
+            XCTAssertEqual(window(x), Self.shownInWindow)
+            child.send(Self.grouped)
+            child.send(Far.line([Self.row("web-qa", "SIDEKICKS"), Self.row("web", "Night"), Self.row("docs", nil), Self.row("more", nil)]))
+            child.send(Self.grouped)
+            XCTAssertEqual(window(x), Self.shownInWindow, "and after the next lists")
+            XCTAssertTrue(x.st.groupTabs)
+            XCTAssertEqual(changes.count, 0, "nothing went and came back")
+            XCTAssertEqual(child.stops, 0)
+
+            if closes { x.m.close() } else { x.m.setVisible(false) }
+            XCTAssertEqual(child.stops, 1)
+            XCTAssertFalse(x.st.groupTabs || x.r.l.hasGroups)
+            XCTAssertEqual(x.st.sessionGroups, [])
+            XCTAssertEqual(changes.count, 1, "once")
+            XCTAssertEqual(island(x), ["Sessions: api api-qa"])
+            child.send(Self.grouped)
+            XCTAssertFalse(x.st.groupTabs || x.r.l.hasGroups, "a list of before")
+            x.r.c.followFar()   // the screen went dark, say
+            XCTAssertEqual(changes.count, 1)
+            XCTAssertTrue(stored == nil)
+            XCTAssertEqual(config(), "")
+            if !closes {
+                x.m.setVisible(true)
+                XCTAssertEqual(window(x), Self.plainInWindow, "shown again: as at the first time, with the first list")
+                try say(x, Self.grouped)
+                XCTAssertEqual(window(x), Self.shownInWindow)
+            }
+            AgentIslandPane.otherMacsToggled(true, x.r.c)
+        }
+    }
+
+    func testTheSwitchOnAgainBeforeTheWindowClosesChangesNothing() throws {
+        let x = try mac()
+        try say(x, Self.grouped)
+        let changes = tabChanges(x)
+        AgentIslandPane.otherMacsToggled(false, x.r.c)
+        AgentIslandPane.otherMacsToggled(true, x.r.c)
+        try say(x, Self.grouped)
+        XCTAssertEqual(window(x), Self.shownInWindow)
+        XCTAssertEqual(x.r.f.follows.count, 1, "one child all along")
+        x.m.close()
+        XCTAssertEqual(island(x), Self.shownInIsland)
+        x.r.l.unwant(.island)   // a dark screen: nobody wants the list, and the switch is on
+        XCTAssertTrue(x.st.groupTabs && x.r.l.hasGroups, "what was kept stays")
+        XCTAssertEqual(changes.count, 0)
+    }
+
+    /// A command that waits for a session of another Mac (sessions.wait) wants the list as a window does.
+    func testAFollowerKeepsTheTabsUntilItEnds() throws {
+        let x = try mac()
+        try say(x, Self.grouped)
+        let changes = tabChanges(x), first = x.r.l.follow {}, second = x.r.l.follow {}
+        x.m.close()
+        AgentIslandPane.otherMacsToggled(false, x.r.c)
+        try say(x, Self.grouped)
+        first()
+        try say(x, Self.grouped)
+        XCTAssertTrue(x.st.groupTabs)
+        XCTAssertEqual(changes.count, 0)
+        second()
+        XCTAssertFalse(x.st.groupTabs || x.r.l.hasGroups)
+        XCTAssertEqual(changes.count, 1, "once")
+        try say(x, Self.grouped)
+        XCTAssertFalse(x.st.groupTabs, "a list of before")
     }
 
     /// An older dch is asked by calls: one that was under way at the switch has nothing to say afterwards.
@@ -290,8 +376,8 @@ final class AgentFarGroupTabsTests: XCTestCase {
         l.remoteRun = { _, _ in calls.run(first, second) }
         l.want(.island)
         await eventually("the call") { calls.begun == 1 }
+        l.groupsStay = false
         l.unwant(.island)
-        l.dropGroups()
         clock += 60
         l.want(.island)
         await eventually("the next call") { calls.begun == 2 }

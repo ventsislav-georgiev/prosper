@@ -80,11 +80,11 @@ struct AgentIslandPane: View {
         c.rowDetailsChanged()   // #1455
     }
 
-    /// #3300: the switch's hook, and ctl's: it takes effect at once.
+    /// #3300: the switch's hook, and ctl's: it takes effect at once. #3506: the group tabs that other Macs alone turned on go
+    /// with it, or with the last Agents window that lists their sessions.
     static func otherMacsToggled(_ on: Bool, _ c: AgentIslandController = .shared) {
         Preferences.agentIslandOtherMacs = on
         c.followFar()
-        if !on { c.dropFarGroups() }
     }
 
     /// #751: the Always allow toggle's hook (#754 INFO-R3: a function so a test drives it).

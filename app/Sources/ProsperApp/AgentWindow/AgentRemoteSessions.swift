@@ -64,10 +64,11 @@ final class AgentRemoteSessions {
         poll()
     }
 
-    /// The last one gone stops the child.
+    /// The last one gone stops the child, and ends the groups unless they stay.
     func unwant(_ who: Who) {
         wants.remove(who)
         if wants.isEmpty { stopFollow() }
+        if wants.isEmpty, !groupsStay { dropGroups() }
     }
 
     /// #3287: `tell` runs after each change of the list or of who says it, from now until what this returns is called; the list
@@ -161,6 +162,9 @@ final class AgentRemoteSessions {
     /// #3364: whose groups turn on the tabs of a Mac that never set them. `forget` leaves it: a window opened again would
     /// lose the groups until its first list. `dropGroups` ends it.
     private var grouped = AgentRemoteGrouped()
+    /// #3506: the groups outlast the last one who wants the list. The island says it (`followFar`): false while "Sessions of
+    /// other Macs" is off. While somebody wants the list they stay either way: the next list would bring them back.
+    var groupsStay = true
     /// A listed session of another Mac is in a group, or was while that Mac is listed.
     var hasGroups: Bool { !grouped.hosts.isEmpty }
     private var remoteInFlight = false
@@ -214,11 +218,13 @@ final class AgentRemoteSessions {
         hostsRefusedBy = nil
     }
 
-    /// #3491: the person wants no sessions of other Macs in the island: no Mac has turned the tabs on, as at the first start. A
-    /// call that nobody waits for any more must not bring them back.
-    func dropGroups() {
+    /// #3491: nobody shows the sessions of other Macs any more: no Mac has turned the tabs on, as at the first start. A call
+    /// that nobody waits for now must not bring them back.
+    private func dropGroups() {
+        let had = hasGroups
         grouped = AgentRemoteGrouped()
-        if wants.isEmpty { dropCall() }
+        dropCall()
+        if had { tell(.content) }
     }
 
     private func dropCall() {
