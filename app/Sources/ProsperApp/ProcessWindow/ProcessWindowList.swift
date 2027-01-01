@@ -36,7 +36,8 @@ final class ProcessWindowList: ObservableObject {
 
     private var windows: [String: MacWindow] = [:]
     private var loop: Task<Void, Never>?
-    private var isReading = false, isStopped = false
+    private(set) var isReading = false
+    private var isStopped = false
 
     init(reader: MacWindowReader = MacWindowReader(), book: ProcessWindowBook? = nil, layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in }, icons: ProcessIcons = ProcessIcons(),
          pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: ProcessWindowList.every) }) {
@@ -84,12 +85,14 @@ final class ProcessWindowList: ObservableObject {
     func readNow(isAsked: Bool = true) async {
         guard !isReading, !isStopped else { return }
         isReading = true
-        let reading = await book.windows(isAsked: isAsked), screens = book.reader.screens(), past = list.past()
+        // #3668: covered while it waited for another reading, it reads nothing.
+        let wasSeen = isSeen, isWanted: @MainActor () -> Bool = { [weak self] in !wasSeen || self?.isSeen == true }
+        let reading = await book.windows(isAsked: isAsked, isWanted: isWanted), screens = book.reader.screens(), past = list.past()
         let made = await ProcessDetailWork.kernel {
             reading.windows.map { past.made(Self.rows($0, reading, screens), at: 0, longest: .infinity, off: []) }
         }
         isReading = false
-        guard !isStopped else { return }
+        guard !isStopped, reading.windows != nil || isWanted() else { return }      // macOS was perhaps not asked
         guard let made, let all = reading.windows else {
             // What was read before stays, and the line says that it is old.
             let old = list.rows.isEmpty ? Self.failed : "\(Self.failed) This one is older."

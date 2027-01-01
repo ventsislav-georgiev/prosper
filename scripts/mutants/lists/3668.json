@@ -1,0 +1,12 @@
+{
+  "entry": 3668,
+  "filter": "ProcessWindowTitleTests|ProcessWindowTitleWindowTests",
+  "mutants": [
+    {"name": "m1_what_was_wanted_when_it_was_asked_counts", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "        asked[ObjectIdentifier(owner)] = wants\n", "new": "        let now = wants()\n        asked[ObjectIdentifier(owner)] = { now }\n",
+     "expect": "killed", "filter": "ProcessWindowTitleWindowTests/testAReadingThatWaitsIsNotBegunForAWindowThatNobodySees", "note": "titles are read for a window that was covered meanwhile"},
+    {"name": "m2_a_covered_list_keeps_its_turn", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowList.swift",
+     "old": "!wasSeen || self?.isSeen == true", "new": "!wasSeen || self != nil",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testAListThatIsCoveredWhileItWaitsReadsNoWindows", "note": "the list of windows reads titles while it is covered"}
+  ]
+}

@@ -62,6 +62,10 @@ private final class MadeUpMac: @unchecked Sendable {
     }
 }
 
+private extension ProcessWindowBook {
+    func read(titles: Bool) async { await read { titles } }
+}
+
 /// #3369: the column "Window Title", and "Not Responding" of an app.
 @MainActor
 final class ProcessWindowTitleTests: XCTestCase {
@@ -230,9 +234,9 @@ final class ProcessWindowTitleTests: XCTestCase {
 
         mac.hangs = [3]
         at(2, "Letters")
-        for _ in 0..<50 { book.ask(titles: true) }
+        for _ in 0..<50 { book.ask(self) { true } }
         await eventually("it hangs") { mac.reads == 3 }
-        for _ in 0..<50 { book.ask(titles: true) }
+        for _ in 0..<50 { book.ask(self) { true } }
         XCTAssertEqual(book.asking, 2, "the one that reads, and one that waits")
         XCTAssertEqual(title(), .title("Orders", more: 0), "it still has time")
         heard = 0
@@ -260,10 +264,50 @@ final class ProcessWindowTitleTests: XCTestCase {
         XCTAssertEqual(heard, 0)
         // Two ask before the next one begins: it reads what either of them wants.
         at(2, "Offers")
-        book.ask(titles: false)
-        book.ask(titles: true)
-        await eventually("one reading for both") { book.asking == 0 }
+        let others = [NSObject(), NSObject()]
+        book.ask(self) { true }
+        book.ask(others[0]) { false }
+        book.ask(others[1]) { nil }
+        await eventually("one reading for all") { book.asking == 0 }
         XCTAssertEqual(title(), .title("Offers", more: 0))
+    }
+
+    /// #3668: the list of windows waits for the reading of another one and is covered meanwhile.
+    func testAListThatIsCoveredWhileItWaitsReadsNoWindows() async {
+        let mac = MadeUpMac(), book = mac.book()
+        defer { (mac.held, mac.hangs) = (false, []) }
+        mac.windows = [MadeUpMac.window(1, 7, "Orders")].compactMap { $0 }
+        let list = ProcessWindowList(book: book, pause: { try await Task.sleep(for: .seconds(3_600)) })
+        defer { list.stop() }
+        mac.held = true
+        let first = Task { await book.read(titles: true) }
+        await eventually("held") { mac.reads == 1 }
+        list.isSeen = true
+        await eventually("the list waits") { list.isReading }
+        mac.time = mac.time.advanced(by: .seconds(2))
+        list.isSeen = false
+        mac.held = false
+        await eventually("its turn is over") { !list.isReading }
+        await first.value
+        XCTAssertEqual(mac.reads, 1, "covered, it reads no titles")
+        list.isSeen = true
+        await eventually("seen again") { mac.reads == 2 && !list.isReading }
+        list.isSeen = false
+
+        // The one it waits for is given up: this list asked macOS nothing, and says nothing of it.
+        let said = list.status
+        mac.hangs = [3]
+        mac.time = mac.time.advanced(by: .seconds(2))
+        let second = Task { await book.read(titles: true) }
+        await eventually("it hangs") { mac.reads == 3 }
+        list.isSeen = true
+        await eventually("the list waits again") { list.isReading }
+        list.isSeen = false
+        mac.isOver = true
+        await eventually("given up") { !list.isReading }
+        await second.value
+        XCTAssertEqual(list.status, said)
+        XCTAssertEqual(mac.reads, 3)
     }
 
     func testASystemThatHangsForGoodGathersNoThreads() async {
@@ -392,7 +436,7 @@ final class ProcessWindowTitleTests: XCTestCase {
 final class ProcessWindowTitleWindowTests: XCTestCase {
     @MainActor private final class Rig {
         let mac = MadeUpMac(), feed: ProcessFeed, main: ProcessInspectorWindow, detail = DetailFake()
-        var isCovered = false
+        var isCovered = false, isDetailCovered = false
         var book: ProcessWindowBook { main.windowBook }
         init(_ columns: [ProcessColumn], _ rows: [ProcessRow]) {
             feed = ProcessFeed(rows)
@@ -408,7 +452,7 @@ final class ProcessWindowTitleWindowTests: XCTestCase {
             main.windowList.makeModel = { [unowned self] in ProcessWindowList(book: main.windowBook, pause: { try await Task.sleep(for: .seconds(3_600)) }) }
             let details = main.details
             details.present = { _ in }
-            (details.rememberFrame, details.keepFrame, details.isCovered) = ({ _, _ in }, { _ in }, { _ in false })
+            (details.rememberFrame, details.keepFrame, details.isCovered) = ({ _, _ in }, { _ in }, { [unowned self] _ in isDetailCovered })
             let signals = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { pid in rows.first { $0.id.pid == pid }?.id.startedMicroseconds })
             details.makeModel = { [detail] row, reading in
                 detail.look = .there(row, parent: nil)
@@ -480,11 +524,12 @@ final class ProcessWindowTitleWindowTests: XCTestCase {
         // Covered, the programs are read now and then, and the windows never.
         await eventually("it waits") { r.feed.running == 0 && r.mac.looks == looks + 1 }
         r.cover(true)
-        let reads = r.feed.reads
+        let reads = r.feed.reads, waits = r.feed.waits.count
         r.mac.time = r.mac.time.advanced(by: .seconds(60))
         r.feed.go()
-        await eventually("a reading of the programs") { r.feed.reads > reads }
-        for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(2)) }
+        await eventually("a reading of the programs, and its turn at the windows is over") {
+            r.feed.reads > reads && r.feed.waits.count > waits && r.feed.running == 0 && r.book.asking == 0
+        }
         XCTAssertEqual([r.mac.reads, r.mac.looks], [3, looks + 1])
         r.cover(false)
         await eventually("seen again") { r.mac.reads == 4 }
@@ -494,7 +539,7 @@ final class ProcessWindowTitleWindowTests: XCTestCase {
         model.frame.turnTab(back: false)
         XCTAssertTrue(model.frame.otherList != nil)
         await r.next()
-        for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(2)) }
+        await eventually("its turn is over") { r.book.asking == 0 }
         XCTAssertEqual([r.mac.reads, r.mac.looks], [4, before])
         model.frame.turnTab(back: true)
 
@@ -505,6 +550,59 @@ final class ProcessWindowTitleWindowTests: XCTestCase {
         await r.next()
         XCTAssertEqual(r.mac.reads, 4)
         XCTAssertEqual(r.mac.onMain, 0)
+    }
+
+    /// #3668: a reading of the windows was asked for and waits for the one before it. Until it begins, the person covers the
+    /// window, opens another tab, or takes the column away.
+    func testAReadingThatWaitsIsNotBegunForAWindowThatNobodySees() async throws {
+        let changes: [(name: String, looks: Int, make: (Rig, ProcessInspectorModel) -> Void)] = [
+            ("covered", 0, { r, _ in r.cover(true) }),
+            ("another tab", 0, { _, model in model.frame.turnTab(back: false) }),
+            ("without the column", 1, { _, model in model.setShown(.windowTitle, false) }),
+        ]
+        for change in changes {
+            let (r, model) = try await rig([.name, .windowTitle])
+            await eventually("the titles") { r.mac.reads == 1 && r.book.asking == 0 }
+            r.mac.held = true
+            await r.next()
+            await eventually("one is held") { r.mac.reads == 2 }
+            await r.next()
+            XCTAssertEqual(r.book.asking, 2, "the one that reads, and one that waits")
+            let looks = r.mac.looks
+            change.make(r, model)
+            r.mac.held = false
+            await eventually("both are over") { r.book.asking == 0 }
+            XCTAssertEqual([r.mac.reads, r.mac.looks], [2, looks + change.looks], change.name)
+            if r.isCovered {
+                r.cover(false)
+                await eventually("seen again") { r.mac.reads == 3 }
+            }
+            r.main.window?.close()
+        }
+    }
+
+    /// #3668: and the window of one program, which asks only who takes no events.
+    func testAGeneralPageThatIsCoveredWhileItWaitsAsksNothing() async throws {
+        let (r, _) = try await rig([.name, .windowTitle])
+        await eventually("the titles") { r.mac.reads == 1 && r.book.asking == 0 }
+        r.mac.held = true
+        await r.next()
+        await eventually("one is held") { r.mac.reads == 2 }
+        XCTAssertTrue(r.main.details.open(rows[0]) == nil)
+        await eventually("the page waits") { r.book.asking == 2 }
+        r.mac.time = r.mac.time.advanced(by: .seconds(2))
+        let looks = r.mac.looks, window = try XCTUnwrap(r.main.details.window(rows[0].id))
+        func cover(_ isCovered: Bool) {
+            r.isDetailCovered = isCovered
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        cover(true)
+        r.mac.held = false
+        await eventually("both are over") { r.book.asking == 0 }
+        XCTAssertEqual([r.mac.reads, r.mac.looks], [2, looks])
+        cover(false)
+        await eventually("seen again") { r.mac.looks == looks + 1 }
+        window.close()
     }
 
     func testTheListOfWindowsAndTheColumnShareOneReading() async throws {

@@ -91,6 +91,8 @@ struct ProcessWindowNews: Sendable {
 @MainActor
 final class ProcessWindowBook {
     typealias Pause = @Sendable (Duration) async throws -> Void
+    /// #3668: what one who asks still wants when the reading begins: with the titles, without, or nil: nothing, nobody sees it now.
+    typealias Wants = @MainActor () -> Bool?
     nonisolated static let every = Duration.seconds(2), limit = Duration.seconds(5), longest = Duration.seconds(60)
     private(set) var reader: MacWindowReader
     private var hangs: ProcessHangReader
@@ -106,8 +108,8 @@ final class ProcessWindowBook {
     /// next one may start.
     private(set) var unanswered = 0
     private var givenUp = 0, again: ContinuousClock.Instant?
-    /// Someone who does not wait has asked, and that reading has not begun: with the titles or without.
-    private var asked: Bool?
+    /// Those who do not wait and have asked, and that reading has not begun.
+    private var asked: [ObjectIdentifier: Wants] = [:]
     /// The tasks made by `ask`, for the test that they do not add up.
     private(set) var asking = 0
     /// Of the last answer: a reading that is given up says nothing about the permission.
@@ -150,17 +152,25 @@ final class ProcessWindowBook {
     }
 
     /// Reads what is wanted and is not of the last two seconds. `isAsked`: by hand, so the windows are read in any case.
-    func read(titles: Bool, isAsked: Bool = false) async {
+    /// #3668: what is wanted is asked only when it begins: a window that was covered while it waited reads nothing.
+    func read(isAsked: Bool = false, _ wants: @escaping Wants) async {
         while let going { await going.value }           // what it brings can be enough
-        guard !followers.isEmpty else { return }        // closed while it waited
-        let time = now()
-        guard unanswered < 2, isAsked || again.map({ time >= $0 }) ?? true else { return }      // #3491
-        func isOld(_ at: ContinuousClock.Instant?) -> Bool { at.map { $0.duration(to: time) >= least } ?? true }
-        let readsWindows = titles && (isAsked || isOld(last?.at)), readsHangs = tellsHangs && isOld(hungAt)
-        guard readsWindows || readsHangs else { return }
-        let task = Task { await take(windows: readsWindows, hangs: readsHangs, time) }
+        let task = Task {
+            if let (windows, hangs, time) = due(isAsked, wants) { await take(windows: windows, hangs: hangs, time) }
+            going = nil
+        }
         going = task
         await task.value
+    }
+
+    /// nil: there is nothing to read now.
+    private func due(_ isAsked: Bool, _ wants: Wants) -> (windows: Bool, hangs: Bool, time: ContinuousClock.Instant)? {
+        guard !followers.isEmpty, let titles = wants() else { return nil }        // closed or covered while it waited
+        let time = now()
+        guard unanswered < 2, isAsked || again.map({ time >= $0 }) ?? true else { return nil }      // #3491
+        func isOld(_ at: ContinuousClock.Instant?) -> Bool { at.map { $0.duration(to: time) >= least } ?? true }
+        let readsWindows = titles && (isAsked || isOld(last?.at)), readsHangs = tellsHangs && isOld(hungAt)
+        return readsWindows || readsHangs ? (readsWindows, readsHangs, time) : nil
     }
 
     private func take(windows readsWindows: Bool, hangs readsHangs: Bool, _ time: ContinuousClock.Instant) async {
@@ -169,7 +179,6 @@ final class ProcessWindowBook {
             let reading = readsWindows ? read() : nil
             return Answer(reading: reading, titles: reading?.titles() ?? [:], stuck: readsHangs ? hangs.hung(apps) : [])
         }
-        going = nil
         guard !followers.isEmpty else { return }        // the last one went meanwhile
         guard let answer else { return giveUp() }
         (givenUp, again) = (0, nil)
@@ -212,8 +221,8 @@ final class ProcessWindowBook {
     }
 
     /// For the list of windows: every window, with the apps that take no events.
-    func windows(isAsked: Bool) async -> MacWindowReading {
-        await read(titles: true, isAsked: isAsked)
+    func windows(isAsked: Bool, isWanted: @escaping @MainActor () -> Bool = { true }) async -> MacWindowReading {
+        await read(isAsked: isAsked) { isWanted() ? true : nil }
         var reading = last?.reading ?? MacWindowReading()
         reading.hung = Set(hung.map(\.pid))
         return reading
@@ -222,20 +231,27 @@ final class ProcessWindowBook {
     /// After each reading of the main list, which never waits for this. Not for a list that nobody sees.
     func serve(_ model: ProcessInspectorModel) {
         follow(model, wantsTitles: model.wantsTitles) { [weak model] in model?.windowsChanged() }
-        guard !model.isCovered, model.frame.otherList == nil else { return }
-        ask(titles: model.wantsTitles)
+        ask(model) { [weak model] in
+            guard let model else { return nil }
+            guard !model.isCovered, model.frame.otherList == nil else { return nil }
+            return model.wantsTitles
+        }
     }
 
     /// For who does not wait. #3491: while one that was asked for has not begun, another one is the same.
-    func ask(titles: Bool) {
-        if let asked { return self.asked = asked || titles }
-        asked = titles
+    func ask(_ owner: AnyObject, _ wants: @escaping Wants) {
+        let isWaiting = !asked.isEmpty
+        asked[ObjectIdentifier(owner)] = wants
+        guard !isWaiting else { return }
         asking += 1
         Task {
             while let before = going { await before.value }
-            let titles = asked ?? titles
-            asked = nil
-            await read(titles: titles)
+            let all = Array(asked.values)
+            asked = [:]
+            await read {
+                let wanted = all.compactMap { $0() }
+                return wanted.isEmpty ? nil : wanted.contains(true)
+            }
             asking -= 1
         }
     }

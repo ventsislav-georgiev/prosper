@@ -15,7 +15,7 @@
      "old": "at.map { $0.duration(to: time) >= least } ?? true", "new": "true",
      "expect": "killed", "filter": "ProcessWindowTitleTests/testOneReadingServesAllAndNoneIsKeptForNobody"},
     {"name": "m5_a_covered_list_reads_the_windows", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
-     "old": "guard !model.isCovered, model.frame.otherList == nil else { return }", "new": "",
+     "old": "guard !model.isCovered, model.frame.otherList == nil else { return nil }", "new": "",
      "expect": "killed", "filter": "ProcessWindowTitleWindowTests/testTheTitlesAreReadOnlyWhileTheColumnIsThere"},
     {"name": "m6_the_legend_promises_what_macos_does_not_tell", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
      "old": "ProcessRowKind.allCases.filter { $0 != .notResponding || windowBook?.tellsHangs == true }", "new": "ProcessRowKind.allCases",

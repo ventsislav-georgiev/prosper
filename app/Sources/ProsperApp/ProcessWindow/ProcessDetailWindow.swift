@@ -334,6 +334,8 @@ final class ProcessDetailModel: ObservableObject {
 
     /// #3369: has it looked up which apps take no events; set by the windows of single programs.
     var askHangs: () -> Void = {}
+    /// #3668: the page that says it can be seen. Also for the one reading that is asked for while paused.
+    var seesHangs: Bool { isLive && !isCovered && page == .general }
     func take(isNotResponding: Bool) {
         guard showsSession, state.isNotResponding != isNotResponding else { return }
         state.isNotResponding = isNotResponding
@@ -1032,7 +1034,7 @@ final class ProcessDetailWindows {
     }
     /// #3369: for the main window too.
     let windowBook: ProcessWindowBook
-    private func askHangs() { windowBook.ask(titles: false) }
+    private func askHangs() { windowBook.ask(self) { [weak self] in self?.entries.values.contains { $0.model.seesHangs } == true ? false : nil } }
     private func takeHangs() { for (id, entry) in entries { entry.model.take(isNotResponding: windowBook.hung.contains(id)) } }
     private var entries: [ProcessIdentity: Entry] = [:]
     private weak var newest: NSWindow?
