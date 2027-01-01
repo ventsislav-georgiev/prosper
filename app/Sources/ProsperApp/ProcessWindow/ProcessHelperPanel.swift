@@ -43,12 +43,12 @@ extension ProcessHelperSwitch.State {
     }
     var canTurnOff: Bool {
         switch self {
-        case .on, .old, .asking, .needsApproval(wasOn: false): true
+        case .on, .old, .asking, .checking, .turningOn, .needsApproval(wasOn: false): true
         default: false
         }
     }
     /// A press of the menu entry does nothing now.
-    var isBusy: Bool { self == .turningOn || self == .turningOff || self == .checking }
+    var isBusy: Bool { self == .turningOff }
 
     /// For the log.
     var name: String {
@@ -110,7 +110,7 @@ extension ProcessHelperSwitch.State {
         switch self {
         case .on(nil): "On: a small program of Prosper reads as root. Press to turn it off"
         case .asking: "macOS is asking for an administrator. Press to give up"
-        case .checking: "Asking macOS and the helper"
+        case .checking: "Asking macOS and the helper. Press to turn it off"
         case .off(nil), .absent: "CPU, memory, files, connections and more also for programs of other users and of macOS"
         default: sentence ?? ""
         }

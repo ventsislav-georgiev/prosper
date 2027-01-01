@@ -1,0 +1,33 @@
+{
+  "entry": 3637,
+  "filter": "ProcessHelperSwitchModelTests",
+  "mutants": [
+    {"name": "m1_one_try_only", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "        case .start: LidSleepHelper.pauses\n", "new": "        case .start: []\n",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testAnUpdateThatMacOSRefusesThreeTimes", "note": "made-up macOS"},
+    {"name": "m2_the_signature_is_looked_at_for_the_first_try_only", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "        guard outside.isOurs() else { return .notOurs }\n", "new": "        guard number > 1 || outside.isOurs() else { return .notOurs }\n",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testItIsNotOursAnyMoreAtTheSecondTry", "note": "made-up macOS: nothing is registered"},
+    {"name": "m3_a_try_after_off", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "            await pause.value\n            guard mine == wish else { return .stopped }\n", "new": "            await pause.value\n",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testOffBetweenTwoTries", "note": "made-up macOS: nothing is registered"},
+    {"name": "m4_the_version_is_kept_before_it_is_enabled", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "        if outcome == .enabled || outcome", "new": "        if outcome == .enabled || outcome == .refused || outcome",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testAnUpdateThatMacOSRefusesThreeTimes", "note": "made-up macOS"},
+    {"name": "m5_gone_is_said_after_the_first_refusal", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "            guard let seconds = pauses.popFirst() else { return .refused }\n", "new": "            guard let seconds = pauses.popFirst() else { return .refused }\n            if ask == .start { state = .gone }\n",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testAnUpdateThatMacOSRefusesUntilTheLimit", "note": "made-up macOS"},
+    {"name": "m6_off_is_forgotten_at_the_next_launch", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "        if kept?.version == \"\" { kept = Kept(version: Kept.off, mayBeOn: true) }", "new": "        if kept?.version == \"\" { kept = Kept(version: \"\", mayBeOn: true) }",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testOffBetweenTwoTries", "note": "made-up macOS: nothing is registered"},
+    {"name": "m7_known_only_after_it_is_gone", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "            kept = Kept(version: \"\", mayBeOn: mayBeOn)          // before it goes: the app may end on the way\n            _ = await offMain { Self.unregister(outside) }\n", "new": "            _ = await offMain { Self.unregister(outside) }\n            kept = Kept(version: \"\", mayBeOn: mayBeOn)\n",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testTheAppEndsBetweenUnregisterAndRegister", "note": "made-up macOS"},
+    {"name": "m8_login_items_is_overruled", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": " || ask == .start || number > 1 || kept == outside.version: return (before, .needsApproval)", "new": " || kept == outside.version: return (before, .needsApproval)",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testSwitchedOffInLoginItemsBetweenTwoTries", "note": "made-up macOS: nothing is registered"},
+    {"name": "m9_a_look_forgets_the_off", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHelperSwitch.swift",
+     "old": "        if kept?.version == Kept.off { return await goOff() }       // turned off, and not done yet: nothing is read until then\n", "new": "",
+     "expect": "killed", "filter": "ProcessHelperSwitchModelTests/testOffDuringTheTriesAndApprovedLater", "note": "made-up macOS: nothing is registered"}
+  ]
+}

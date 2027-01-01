@@ -61,6 +61,8 @@ final class ProcessHelperSwitch: ObservableObject {
         var version: String
         /// Set before "on" is sent, taken back only when the helper said that it is off.
         var mayBeOn: Bool
+        /// As a version: the person turned it off while macOS did not know the helper, so the helper could not be told. No start registers it.
+        static let off = "off"
 
         init(version: String, mayBeOn: Bool) { (self.version, self.mayBeOn) = (version, mayBeOn) }
         init?(stored: Any?) {
@@ -82,6 +84,8 @@ final class ProcessHelperSwitch: ObservableObject {
         /// Longer than the client's pause between two connections.
         var pause: @Sendable () async -> Void
         var unregisterLimit = 30.0
+        /// Between two tries; ends at once when its task is cancelled.
+        var wait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     }
 
     @Published private(set) var state = State.absent {
@@ -97,10 +101,13 @@ final class ProcessHelperSwitch: ObservableObject {
     /// A window is open that shows what the helper tells.
     var isWanted: () -> Bool = { false }
 
-    private static let log = Logger(subsystem: "eu.illegible.prosper", category: "processhelper")
+    private nonisolated static let log = Logger(subsystem: "eu.illegible.prosper", category: "processhelper")
     private let flag: ProcessHelperFlag
     private var outside: Outside?
-    private var isLive: Bool?, lives = 0
+    private var isLive: Bool?
+    /// Counts each "off" and each change of the extension: no try that began before it goes on.
+    private var wish = 0
+    private var waiting: Task<Void, Never>?
     /// What macOS is asked waits in line here, off the main thread.
     private let queue = DispatchQueue(label: "eu.illegible.prosper.facts.registrar", qos: .userInitiated)
     /// Whoever is not of the last turn stops at its next step.
@@ -140,7 +147,7 @@ final class ProcessHelperSwitch: ObservableObject {
     func setLive(_ isOn: Bool) {
         guard outside != nil, isOn != isLive else { return }
         isLive = isOn
-        lives += 1
+        stopTries()
         if isOn { start() } else { leave() }
     }
 
@@ -152,7 +159,13 @@ final class ProcessHelperSwitch: ObservableObject {
 
     func turnOff() {
         guard state.canTurnOff else { return }
+        stopTries()
         run(.turningOff, always: true) { _ in await self.goOff() }
+    }
+
+    private func stopTries() {
+        wish += 1
+        waiting?.cancel()
     }
 
     func openLoginItems() { outside?.registrar.openLoginItems() }
@@ -180,18 +193,21 @@ final class ProcessHelperSwitch: ObservableObject {
     /// First whether there is a helper to offer. For a person who never turned it on that is all. It asks macOS only, never the helper:
     /// that one would start.
     private func start() {
-        let mine = lives
+        let mine = wish
         run(state == .turningOff ? nil : .absent, always: true) { _ in
-            guard mine == self.lives, let outside = self.outside else { return }
+            guard mine == self.wish, let outside = self.outside else { return }
             self.state = .absent
             let isOurs = await self.offMain { outside.isOurs() }
-            guard mine == self.lives else { return }
+            guard mine == self.wish else { return }
             guard isOurs else { return self.flag.set(false) }       // what is kept stays, for a build that has it again
             guard self.mayBeOn else { return self.state = .off(nil) }
             self.state = .checking
-            switch await self.settle(.start) {
-            case .enabled: self.flag.set(true)
-            case let other: self.unreachable(other)
+            if self.kept?.version == Kept.off {
+                await self.goOff()
+            } else {
+                let outcome = await self.settle(.start)
+                guard mine == self.wish else { return }         // "off" comes next, and says how it stands
+                if outcome == .enabled { self.flag.set(true) } else { self.unreachable(outcome) }
             }
             if self.isWanted() { self.look() }          // the window was faster
         }
@@ -279,6 +295,7 @@ final class ProcessHelperSwitch: ObservableObject {
     }
 
     private func lookNow(_ mine: Int) async {
+        if kept?.version == Kept.off { return await goOff() }       // turned off, and not done yet: nothing is read until then
         let outcome = await settle(.look)
         guard mine == turn else { return }
         guard outcome == .enabled else { return unreachable(outcome) }
@@ -298,6 +315,7 @@ final class ProcessHelperSwitch: ObservableObject {
     /// nothing else happens: the file would stay "on", and a later helper would read without asking.
     private func goOff() async {
         guard mayBeOn else { return await remove() }
+        if kept?.version == "" { kept = Kept(version: Kept.off, mayBeOn: true) }       // it was due: not any more
         let outcome = await settle(.off)
         guard outcome == .enabled else { return unreachable(outcome) }
         flag.set(true)
@@ -322,6 +340,7 @@ final class ProcessHelperSwitch: ObservableObject {
     /// macOS does not let it run, so it reads nothing and answers nothing.
     private func unreachable(_ outcome: Outcome) {
         flag.set(false)
+        if outcome == .unknown, kept?.version == Kept.off { return state = .off(nil) }
         state = outcome == .needsApproval ? .needsApproval(wasOn: mayBeOn) : mayBeOn ? .gone : .off(.refused)
     }
 
@@ -345,13 +364,53 @@ final class ProcessHelperSwitch: ObservableObject {
     /// `look`: registers nothing that macOS does not know. `start`: that too, but for one that an update of ours had unregistered (kept version ""). `press`: always. `anew`: also when
     /// all looks right. `off`: nothing is registered, and nobody minds how the helper is signed.
     enum Ask: Sendable { case off, look, start, press, anew }
-    enum Outcome: Sendable { case enabled, needsApproval, unknown, refused }
+    /// `refused`: by macOS. `notOurs`: by us. `stopped`: refused, and then somebody turned it off.
+    enum Outcome: Sendable { case enabled, needsApproval, unknown, refused, notOurs, stopped }
 
+    /// #3637: macOS refuses a register for a moment after an unregister. The pauses are those of the lid helper, each once; where a person
+    /// may wait for it, only the first ones, 8 s together.
+    private nonisolated static func pauses(_ ask: Ask) -> [TimeInterval] {
+        switch ask {
+        case .off: []
+        case .start: LidSleepHelper.pauses
+        case .look, .press, .anew: Array(LidSleepHelper.pauses.prefix { $0 < 10 })
+        }
+    }
+
+    /// Each try is a whole one: it looks at the status and the signature again. The pause holds neither the queue nor the main thread.
     private func settle(_ ask: Ask) async -> Outcome {
         guard let outside else { return .unknown }
+        let mine = wish
+        var ask = ask, number = 1, pauses = Self.pauses(ask)[...]
+        while true {
+            let outcome = await attempt(ask, number, mine, outside)
+            guard outcome == .refused else { return outcome }
+            guard mine == wish else { return .stopped }
+            guard let seconds = pauses.popFirst() else { return .refused }
+            let pause = Task { await outside.wait(seconds) }
+            waiting = pause
+            await pause.value
+            guard mine == wish else { return .stopped }
+            if ask == .look { ask = .start }        // we took it away ourselves: kept version ""
+            number += 1
+        }
+    }
+
+    /// Small, and apart from LidSleepHelper, whose rules it follows: an app that was updated registers its helper anew, after the
+    /// completion of unregister, and what macOS refuses stays due.
+    private func attempt(_ ask: Ask, _ number: Int, _ mine: Int, _ outside: Outside) async -> Outcome {
         let version = kept?.version
-        let (outcome, new) = await offMain { Self.settle(ask, version, outside) }
-        if let new { kept = Kept(version: new, mayBeOn: mayBeOn) }
+        let (before, known) = await offMain { Self.look(ask, version, number, outside) }
+        if let known { return known }
+        if before == .enabled {
+            guard await offMain({ outside.isOurs() }) else { return .notOurs }          // one that works is not taken away for it
+            guard mine == wish else { return .stopped }
+            kept = Kept(version: "", mayBeOn: mayBeOn)          // before it goes: the app may end on the way
+            _ = await offMain { Self.unregister(outside) }
+        }
+        guard mine == wish else { return .stopped }
+        let outcome = await offMain { Self.register(before, number, outside) }
+        if outcome == .enabled || outcome == .needsApproval && before != .needsApproval { kept = Kept(version: outside.version, mayBeOn: mayBeOn) }
         return outcome
     }
 
@@ -359,27 +418,30 @@ final class ProcessHelperSwitch: ObservableObject {
         await withCheckedContinuation { waiting in queue.async { waiting.resume(returning: body()) } }
     }
 
-    /// Small, and apart from LidSleepHelper's, whose rules it follows: an app that was updated registers its helper anew, after the
-    /// completion of unregister, and what macOS refuses stays due. The second value: the version to keep; nil: as it was.
-    private nonisolated static func settle(_ ask: Ask, _ kept: String?, _ outside: Outside) -> (Outcome, String?) {
+    /// How it stands. The second value: that is all; nil: it is to be registered. Who switched it off in System Settings is not overruled
+    /// by a start or a further try.
+    private nonisolated static func look(_ ask: Ask, _ kept: String?, _ number: Int, _ outside: Outside) -> (ProcessHelperStatus, Outcome?) {
         let before = outside.registrar.status()
         switch before {
-        case .enabled where ask == .off || ask != .anew && kept == outside.version: return (.enabled, nil)
-        case .needsApproval where ask == .off || ask == .look || kept == outside.version: return (.needsApproval, nil)
-        case .unknown where ask == .off || ask == .look || ask == .start && kept?.isEmpty != true: return (.unknown, nil)
+        case .enabled where ask == .off || ask == .look && kept == Kept.off || ask != .anew && kept == outside.version: return (before, .enabled)
+        case .needsApproval where ask == .off || ask == .look || ask == .start || number > 1 || kept == outside.version: return (before, .needsApproval)
+        case .unknown where ask == .off || ask == .look || ask == .start && kept?.isEmpty != true: return (before, .unknown)
         default: break
         }
         outside.strip()
-        if before == .enabled {
-            guard outside.isOurs() else { return (.refused, nil) }          // one that works is not taken away for it
-            _ = unregister(outside)
-        }
-        guard outside.isOurs() else { return (.refused, before == .enabled ? "" : nil) }
-        let isRefused = (try? outside.registrar.register()) == nil
-        switch outside.registrar.status() {
-        case .needsApproval: return (.needsApproval, before == .needsApproval ? nil : outside.version)      // register() throws then too
-        case .enabled where !isRefused: return (.enabled, outside.version)
-        default: return (.refused, "")          // the status can lag behind an unregister
+        return (before, nil)
+    }
+
+    private nonisolated static func register(_ before: ProcessHelperStatus, _ number: Int, _ outside: Outside) -> Outcome {
+        guard outside.isOurs() else { return .notOurs }
+        var failure: NSError?
+        do { try outside.registrar.register() } catch { failure = error as NSError }
+        let after = outside.registrar.status(), why = failure.map { ", \($0.domain) \($0.code)" } ?? ""
+        log.notice("facts helper try \(number, privacy: .public): \(String(describing: before), privacy: .public) -> \(String(describing: after), privacy: .public)\(why, privacy: .public)")
+        switch after {
+        case .needsApproval: return .needsApproval          // register() throws then too
+        case .enabled where failure == nil: return .enabled
+        default: return .refused            // the status can lag behind an unregister
         }
     }
 

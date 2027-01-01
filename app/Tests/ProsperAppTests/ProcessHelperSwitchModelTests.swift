@@ -14,6 +14,7 @@ final class MadeUpHelper: @unchecked Sendable {
     private var _onAnswer: HelperResult? = .done, _offAnswer: HelperResult? = .done, _read: HelperResult?, _isSilent = false, _holdsOn = false
     private var _held: HelperLine.SwitchReply?, _yesIsLost = false, _lost: (@Sendable () -> Void)?
     private var _lostOffs = 0
+    private var _refusals = 0, _waits: [TimeInterval] = [], _holdsWaitFrom = Int.max, _registerGate: DispatchSemaphore?
     private var _checks = 0, _oursTimes = Int.max, _gate: DispatchSemaphore?
 
     private func with<T>(_ body: () -> T) -> T { lock.withLock(body) }
@@ -22,6 +23,18 @@ final class MadeUpHelper: @unchecked Sendable {
     var status: ProcessHelperStatus { get { with { _status } } set { with { _status = newValue } } }
     var afterRegister: ProcessHelperStatus { get { with { _afterRegister } } set { with { _afterRegister = newValue } } }
     var refuses: Bool { get { with { _refuses } } set { with { _refuses = newValue } } }
+    /// So many times from now on.
+    var refusals: Int { get { with { _refusals } } set { with { _refusals = newValue } } }
+    /// The next register waits for this.
+    var registerGate: DispatchSemaphore? { get { with { _registerGate } } set { with { _registerGate = newValue } } }
+    /// The pauses between two tries, in seconds that nobody waits.
+    var waits: [TimeInterval] { with { _waits } }
+    /// From this pause on (the first is 1) they do not end by themselves.
+    var holdsWaitFrom: Int { get { with { _holdsWaitFrom } } set { with { _holdsWaitFrom = newValue } } }
+    @Sendable func wait(_ seconds: TimeInterval) async {
+        let number = with { _waits.append(seconds); return _waits.count }
+        while number >= holdsWaitFrom, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
+    }
     var holdsUnregister: Bool { get { with { _holdsUnregister } } set { with { _holdsUnregister = newValue } } }
     var version: Int32 { get { with { _version } } set { with { _version = newValue } } }
     /// What the helper's own file says.
@@ -79,7 +92,13 @@ final class MadeUpHelper: @unchecked Sendable {
         func register() throws {
             XCTAssertFalse(Thread.isMainThread)
             far.note("register")
-            if far.refuses { throw Refused() }
+            _ = far.registerGate?.wait(timeout: .now() + 20)
+            let isRefused = far.with {
+                guard far._refusals > 0 else { return far._refuses }
+                far._refusals -= 1
+                return true
+            }
+            if isRefused { throw Refused() }
             far.status = far.afterRegister
             if far.afterRegister == .needsApproval { throw Refused() }      // as SMAppService.h says
         }
@@ -129,7 +148,7 @@ final class SwitchRig {
         let client = ProcessHelperClient(flag, limit: 60, pause: 0, idle: 600, personLimit: 60,
                                          permit: { HelperPermit(form: HelperForm(1, 2, 3, 4), free: {}) }, connect: far.connect)
         model = ProcessHelperSwitch(.init(registrar: MadeUpHelper.Registrar(far: far), isOurs: far.isOurs, version: "7", strip: { far.note("strip") },
-                                          load: { settings.kept }, save: { settings.kept = $0 }, pause: {}, unregisterLimit: 5), flag: flag, client: client)
+                                          load: { settings.kept }, save: { settings.kept = $0 }, pause: {}, unregisterLimit: 5, wait: far.wait), flag: flag, client: client)
         model.tell = { [weak self] in self?.said.append($0) }
     }
     static func on(_ far: MadeUpHelper = MadeUpHelper()) async -> SwitchRig {
@@ -496,6 +515,263 @@ final class ProcessHelperSwitchModelTests: XCTestCase {
         XCTAssertEqual(rig.far.log, [])
         XCTAssertFalse(rig.flag.isOn)
         XCTAssertEqual(rig.settings.kept, Kept(version: "6", mayBeOn: true))
+    }
+
+    // MARK: macOS refuses for a moment (#3637)
+
+    /// On by Prosper 6; the next one starts, and macOS refuses so many times.
+    private func updated(refusals: Int, holdsFrom: Int = .max) -> SwitchRig {
+        let far = MadeUpHelper()
+        (far.status, far.isOn, far.refusals, far.holdsWaitFrom) = (.enabled, true, refusals, holdsFrom)
+        return SwitchRig(far, kept: Kept(version: "6", mayBeOn: true))
+    }
+
+    func testAnUpdateThatMacOSRefusesThreeTimes() async {
+        let rig = updated(refusals: 3)
+        rig.model.setLive(true)
+        await eventually("on again") { rig.flag.isOn || rig.model.state == .gone }
+        XCTAssertEqual(rig.model.state, .checking)
+        XCTAssertEqual(rig.said, [], "without a word")
+        XCTAssertEqual(rig.settings.kept, Kept(version: "7", mayBeOn: true))
+        XCTAssertEqual(rig.far.log, ["strip", "unregister", "register"] + Array(repeating: ["strip", "register"], count: 3).joined())
+        XCTAssertEqual(rig.far.waits, [1, 2, 5], "the lid helper's")
+        XCTAssertEqual(rig.far.checks, 6, "when offered, before unregister, and before each register")
+        rig.model.look()
+        await rig.reaches(.on(nil))
+        XCTAssertFalse(rig.far.log.contains("on"), "nobody is asked again")
+    }
+
+    func testAnUpdateThatMacOSRefusesUntilTheLimit() async {
+        let rig = updated(refusals: .max, holdsFrom: 2)
+        rig.model.setLive(true)
+        await eventually("the second pause") { rig.far.waits.count == 2 }
+        XCTAssertEqual(rig.model.state, .checking)
+        XCTAssertEqual(rig.said, [])
+        XCTAssertEqual(rig.settings.kept, Kept(version: "", mayBeOn: true), "due, should the app end now")
+        rig.far.holdsWaitFrom = .max
+        await rig.reaches(.gone)
+        XCTAssertEqual(rig.far.waits, LidSleepHelper.pauses, "each once")
+        XCTAssertEqual(rig.said, [State.gone].compactMap(\.sentence))
+        XCTAssertEqual(rig.settings.kept, Kept(version: "", mayBeOn: true))
+        XCTAssertFalse(rig.flag.isOn)
+        rig.far.refusals = 0
+        let next = SwitchRig(rig.far, kept: rig.settings.kept)
+        next.model.setLive(true)
+        await eventually("the next launch tries again") { next.flag.isOn }
+        XCTAssertEqual(next.settings.kept?.version, "7")
+    }
+
+    /// Turned off, or the extension is: no further try, not now and not at the next launch.
+    func testOffBetweenTwoTries() async {
+        for byThePerson in [true, false] {
+            let rig = updated(refusals: 1, holdsFrom: 1)
+            rig.model.setLive(true)
+            await eventually("waits") { rig.far.waits.count == 1 }
+            if byThePerson { rig.model.turnOff() } else { rig.model.setLive(false) }
+            XCTAssertEqual(rig.model.state, .turningOff, "at once")
+            await rig.reaches(.off(nil))
+            XCTAssertEqual(rig.far.log, ["strip", "unregister", "register"])
+            XCTAssertEqual(rig.said, [State.turningOff, .off(nil)].compactMap(\.sentence))
+            XCTAssertEqual(rig.settings.kept, Kept(version: Kept.off, mayBeOn: true), "its file still says on")
+            rig.far.forget()
+            let next = SwitchRig(rig.far, kept: rig.settings.kept)
+            next.model.setLive(true)
+            await next.reaches(.off(nil))
+            XCTAssertEqual(rig.far.log, [], "not registered by itself")
+            XCTAssertFalse(next.flag.isOn)
+            rig.far.holdsOn = true
+            next.model.turnOn()
+            await next.reaches(.asking)
+            XCTAssertEqual(rig.far.log.prefix(5), Self.wayOn.prefix(5), "by a press, and its old yes is taken back first")
+            XCTAssertFalse(rig.far.isOn)
+        }
+    }
+
+    /// macOS has the register in hand when the press comes; then it refuses.
+    func testOffWhileMacOSIsAsked() async {
+        let rig = updated(refusals: 1), gate = DispatchSemaphore(value: 0)
+        rig.far.registerGate = gate
+        rig.model.setLive(true)
+        await eventually("asked") { rig.far.log.last == "register" }
+        rig.model.turnOff()
+        XCTAssertEqual(rig.model.state, .turningOff, "at once")
+        gate.signal()
+        await rig.reaches(.off(nil))
+        XCTAssertEqual(rig.far.waits, [])
+        XCTAssertEqual(rig.said, [State.turningOff, .off(nil)].compactMap(\.sentence), "nothing of the old try is told")
+    }
+
+    /// The same, and macOS takes it: the helper is there, so it is turned off in the usual way.
+    func testOffWhileMacOSRegistersIt() async {
+        let rig = updated(refusals: 0), gate = DispatchSemaphore(value: 0)
+        rig.far.registerGate = gate
+        rig.model.setLive(true)
+        await eventually("asked") { rig.far.log.last == "register" }
+        rig.model.turnOff()
+        gate.signal()
+        await rig.reaches(.off(nil))
+        XCTAssertEqual(rig.far.log, ["strip", "unregister", "register", "connect"] + Self.wayOff)
+        XCTAssertTrue(rig.settings.kept == nil && !rig.far.isOn && !rig.flag.isOn)
+    }
+
+    /// The status still says "enabled" when the person turns it off, and nobody answers. A later look and the next launch register nothing.
+    func testOffWhileTheStatusLags() async {
+        let rig = updated(refusals: 1, holdsFrom: 1)
+        rig.model.setLive(true)
+        await eventually("waits") { rig.far.waits.count == 1 }
+        (rig.far.status, rig.far.offAnswer, rig.far.isSilent) = (.enabled, nil, true)
+        rig.model.turnOff()
+        await rig.reaches(.on(.offSilent))
+        rig.model.look()
+        await eventually("asked to go off again") { rig.far.log.count { $0 == "off" } == 4 }
+        await rig.reaches(.on(.offSilent))
+        XCTAssertFalse(rig.far.log.contains { ["read", "info"].contains($0) })
+        let next = SwitchRig(rig.far, kept: rig.settings.kept)
+        next.model.setLive(true)
+        await next.reaches(.on(.offSilent))
+        XCTAssertEqual(rig.far.log.count { $0 == "register" }, 1)
+        rig.far.status = .unknown
+        next.model.look()
+        await next.reaches(.off(nil))
+    }
+
+    /// The "off" came while macOS did not let it run. Approved later, it goes off: it does not read again.
+    func testOffDuringTheTriesAndApprovedLater() async {
+        let rig = updated(refusals: 1, holdsFrom: 1)
+        rig.model.setLive(true)
+        await eventually("waits") { rig.far.waits.count == 1 }
+        rig.far.status = .needsApproval
+        rig.model.turnOff()
+        await rig.reaches(.needsApproval(wasOn: true))
+        XCTAssertEqual(rig.settings.kept, Kept(version: Kept.off, mayBeOn: true))
+        rig.far.forget()
+        rig.far.status = .enabled
+        rig.model.look()
+        await rig.reaches(.off(nil))
+        XCTAssertEqual(rig.far.log, ["connect"] + Self.wayOff, "nothing was read")
+        XCTAssertTrue(!rig.far.isOn && !rig.flag.isOn && rig.settings.kept == nil)
+    }
+
+    func testItIsNotOursAnyMoreAtTheSecondTry() async {
+        let rig = updated(refusals: 1)
+        rig.far.oursTimes = 3
+        rig.model.setLive(true)
+        await eventually("over") { rig.model.state == .gone || rig.flag.isOn }
+        XCTAssertEqual(rig.model.state, .gone)
+        XCTAssertEqual(rig.far.log, ["strip", "unregister", "register", "strip"])
+        XCTAssertEqual(rig.far.waits, [1], "that ends the tries")
+        XCTAssertEqual(rig.settings.kept?.version, "")
+    }
+
+    func testApprovalIsAskedForAtTheSecondTry() async {
+        let rig = updated(refusals: 1)
+        rig.far.afterRegister = .needsApproval
+        rig.model.setLive(true)
+        await rig.reaches(.needsApproval(wasOn: true))
+        XCTAssertEqual(rig.far.waits, [1], "that ends the tries")
+        XCTAssertEqual(rig.far.log, ["strip", "unregister", "register", "strip", "register"])
+        XCTAssertFalse(rig.flag.isOn)
+    }
+
+    /// It is not turned on yet, so a press adds nothing; and the window that opens meanwhile does not end the tries.
+    func testTurnOnAndTheWindowWhileTheStartTries() async {
+        let rig = updated(refusals: 1, holdsFrom: 1)
+        rig.model.isWanted = { true }
+        rig.model.setLive(true)
+        await eventually("waits") { rig.far.waits.count == 1 }
+        rig.model.turnOn()
+        rig.model.look()
+        XCTAssertEqual(rig.model.state, .checking)
+        rig.far.holdsWaitFrom = .max
+        await rig.reaches(.on(nil))
+        XCTAssertEqual(rig.far.log.filter { ["register", "on"].contains($0) }, ["register", "register"], "no administrator")
+    }
+
+    /// Known before macOS takes it away: the app ends on the way, and the next launch puts it back.
+    func testTheAppEndsBetweenUnregisterAndRegister() async {
+        let rig = updated(refusals: 0)
+        rig.far.holdsUnregister = true
+        rig.model.setLive(true)
+        await eventually("asked") { rig.far.log.last == "unregister" }
+        let kept = rig.settings.kept
+        XCTAssertEqual(kept, Kept(version: "", mayBeOn: true))
+        rig.model.turnOff()
+        rig.far.finishUnregister()
+        await rig.reaches(.off(nil))
+        XCTAssertEqual(rig.far.log, ["strip", "unregister"], "turned off meanwhile: not registered at all")
+        let next = SwitchRig(rig.far, kept: kept)
+        next.model.setLive(true)
+        await eventually("over") { next.flag.isOn || next.model.state == .gone }
+        XCTAssertEqual(next.settings.kept, Kept(version: "7", mayBeOn: true))
+    }
+
+    func testSwitchedOffInLoginItemsBetweenTwoTries() async {
+        let rig = updated(refusals: 1, holdsFrom: 1)
+        rig.model.setLive(true)
+        await eventually("waits") { rig.far.waits.count == 1 }
+        rig.far.status = .needsApproval
+        rig.far.holdsWaitFrom = .max
+        await eventually("over") { rig.model.state != .checking || rig.flag.isOn }
+        XCTAssertEqual(rig.model.state, .needsApproval(wasOn: true))
+        XCTAssertEqual(rig.far.log, ["strip", "unregister", "register"])
+        XCTAssertEqual(rig.far.waits, [1])
+    }
+
+    /// A person had removed it, and macOS refused their press: that is no removal by an update, so no start registers it.
+    func testARefusedPressIsNotDueAtTheNextLaunch() async {
+        let rig = SwitchRig(kept: Kept(version: "7", mayBeOn: true))
+        rig.far.refusals = .max
+        rig.model.setLive(true)
+        await rig.reaches(.gone)
+        rig.model.turnOn()
+        await eventually("over") { rig.far.waits.count == 3 && rig.model.state == .gone }
+        XCTAssertEqual(rig.settings.kept?.version, "7")
+        rig.far.forget()
+        let next = SwitchRig(rig.far, kept: rig.settings.kept)
+        next.model.setLive(true)
+        await next.reaches(.gone)
+        XCTAssertEqual(rig.far.log, [])
+    }
+
+    /// A person waits: some seconds, and then it is said.
+    func testAPressThatMacOSRefuses() async {
+        let rig = SwitchRig()
+        (rig.far.refusals, rig.far.holdsWaitFrom) = (.max, 1)
+        await rig.live()
+        rig.model.turnOn()
+        await eventually("waits") { rig.far.waits.count == 1 }
+        XCTAssertEqual(rig.model.state, .turningOn)
+        rig.far.holdsWaitFrom = .max
+        await rig.reaches(.off(.refused))
+        XCTAssertEqual(rig.far.waits, [1, 2, 5])
+
+        let off = SwitchRig()
+        (off.far.refusals, off.far.holdsWaitFrom) = (1, 1)
+        await off.live()
+        off.model.turnOn()
+        await eventually("waits") { off.far.waits.count == 1 }
+        off.model.turnOff()
+        XCTAssertEqual(off.model.state, .turningOff)
+        await off.reaches(.off(nil))
+        XCTAssertEqual(off.far.log, ["strip", "register"])
+        XCTAssertTrue(off.settings.kept == nil, "it never was on")
+    }
+
+    /// Updated while macOS did not let it run: it is registered anew when the person has approved it.
+    func testApprovedAfterAnUpdateAndRefusedOnce() async {
+        let rig = updated(refusals: 1)
+        rig.far.status = .needsApproval
+        rig.far.afterRegister = .needsApproval
+        rig.far.refusals = 0
+        rig.model.setLive(true)
+        await rig.reaches(.needsApproval(wasOn: true))
+        XCTAssertEqual(rig.settings.kept?.version, "6")
+        (rig.far.status, rig.far.afterRegister, rig.far.refusals) = (.enabled, .enabled, 1)
+        rig.model.look()
+        await eventually("over") { rig.model.state != .needsApproval(wasOn: true) }
+        XCTAssertEqual(rig.model.state, .on(nil))
+        XCTAssertEqual(rig.far.waits, [1])
+        XCTAssertEqual(rig.settings.kept?.version, "7")
     }
 
     // MARK: the extension goes off

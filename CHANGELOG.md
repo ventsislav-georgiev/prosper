@@ -289,6 +289,7 @@ tag from the now-released section and put it on the new top draft.
 - The network list in the menu bar popup shows your own programs at once, and costs about a third of the processor
   time. (#3634)
 - Process Inspector: “Try Again” repeats an action only for the programs where it failed. (#3639)
+- Process Inspector: “Facts of All Programs” stays on when Prosper updates itself. (#3637)
 
 ## v2.215.0
 

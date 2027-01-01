@@ -180,7 +180,8 @@ final class ProcessHelperPanelTests: XCTestCase {
                 XCTAssertTrue(field.hasPrefix("All programs"), state.name)
                 XCTAssertTrue(state.sentence?.isEmpty == false, "VoiceOver says it in words: \(state.name)")
             }
-            XCTAssertFalse(state.canTurnOn && state.isBusy, state.name)
+            XCTAssertFalse(state.canTurnOn && state.canTurnOff && state != .old, state.name)
+            XCTAssertEqual(state.isBusy, state == .turningOff, "the menu has an answer to a press: \(state.name)")
         }
         XCTAssertEqual(State.on(nil).field, "All programs")
         XCTAssertEqual(State.needsApproval(wasOn: false).field, "All programs: approve in System Settings")
