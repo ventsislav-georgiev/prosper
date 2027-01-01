@@ -15,6 +15,8 @@ package struct LabQuestion: Equatable, Sendable {
     package let ownBuildBox: Bool
     /// What a yes to it is for.
     package let about: LabAbout
+    /// #3559: with `onlyReading` the one yes there is, is for reading.
+    package let reach: LabReach
     /// #3411: what Prosper wishes for: to read, or while it reads, to change too. Then only a yes to that counts, and a no
     /// leaves the program open for reading.
     package var wish = LabYes.Right.read

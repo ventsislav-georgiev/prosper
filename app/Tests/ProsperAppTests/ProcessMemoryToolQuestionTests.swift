@@ -132,9 +132,9 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
     }
 
     private static func question(asker: String = "Claude in session \"api\"", program: String = "Practice", path: String = LabToolRig.target.path, maker: String? = "TEAM123456",
-                                 lines: [ProgramVerdict.Line] = [], box: Bool = false, session: LabSession = .none, wish: LabYes.Right = .read) -> LabQuestion {
+                                 lines: [ProgramVerdict.Line] = [], box: Bool = false, session: LabSession = .none, wish: LabYes.Right = .read, reach: LabReach = .lab) -> LabQuestion {
         LabQuestion(asker: LabText.clean(asker, most: 64), program: LabText.clean(program, most: 64), path: LabText.clean(path, most: 4096), maker: maker, lines: lines,
-                    ownBuildBox: box, about: LabAbout(target: LabToolRig.target, session: session), wish: wish)
+                    ownBuildBox: box, about: LabAbout(target: LabToolRig.target, session: session), reach: reach, wish: wish)
     }
 
     private static func yes(_ question: LabQuestion) -> LabAnswer { .yes(LabYes(question.about, .read)) }
@@ -221,7 +221,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             }
             system.watch = { _, end in ends.value = end; return LabWatch(nil) }
             let tool = try LabToolRig(system, asker: rig.window, folder: tempDir())
-            try tool.open()
+            try tool.open(reach: .lab)
             let end = Date(timeIntervalSinceNow: 60)
             while rig.window.panel == nil, Date() < end { rig.drain() }
             XCTAssertEqual(rig.window.panel?.words.asker, "“Claude in session 'api'”")
@@ -262,6 +262,35 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
                                          "If you don't allow it, the program stays open for reading.",
                                          "This lasts until the program ends, until you press Stop Changing, or until Process Lab is done with it.",
                                          "macOS may ask for your password at the first change."])
+    }
+
+    /// #3559: started as only reading: one yes, whatever the wish is, and the button for changing allows nothing.
+    func testOnlyReadingHasOneYesAndSaysWhatItMeans() throws {
+        for wish in [LabYes.Right.read, .change] {
+            let rig = Rig(), question = Self.question(lines: [.runsCommands], wish: wish, reach: .onlyReading)
+            rig.ask(question)
+            rig.now += 10
+            let panel = try XCTUnwrap(rig.window.panel)
+            XCTAssertEqual(Self.titles(panel), ["Don't Allow", "Allow Reading"])
+            XCTAssertEqual(panel.yeses.map(\.right), [.read])
+            XCTAssertTrue(panel.right(of: panel.change) == nil)
+            XCTAssertEqual(panel.title, "Prosper", "the lab has nothing to do with it")
+            XCTAssertEqual(panel.words.title, "Allow reading the memory of this program?")
+            XCTAssertEqual(panel.words.sentences, [
+                "It is signed by its maker, the team “TEAM123456”.", "It can run commands without the agent's own checks.",
+                "Memory can hold passwords, keys and messages. Whoever sees your screen sees them too. An agent that may look at your screen sees what the windows with this memory show.",
+                "Prosper can only read this program here, not change it. It keeps nothing, unless you save a piece to a file.",
+                "This lasts until the program ends, or until you close the windows with its memory.",
+                "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
+            ])
+            rig.press(panel.change)
+            XCTAssertEqual(rig.answers.value, [])
+            rig.press(panel.read)
+            XCTAssertEqual(rig.answers.value, [Self.yes(question)])
+        }
+        let lab = Rig()
+        lab.ask(Self.question())
+        XCTAssertEqual(lab.window.panel?.title, "Prosper Process Lab")
     }
 
     /// One way for all: the half second, a cover, a window that is not seen, the box, the question taken back, and one answer.
@@ -1543,6 +1572,8 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             ("cover", Self.question(lines: [.runsCommands])),
             ("cover-wide", Self.question(maker: nil, lines: [.noMaker], box: true)),
             ("nobody", Self.question(maker: nil, lines: [.noMaker])),
+            ("only-reading", Self.question(lines: [.runsCommands], reach: .onlyReading)),
+            ("only-reading-box", Self.question(maker: nil, lines: [.noMaker], box: true, reach: .onlyReading)),
             ("change", Self.question(lines: [.runsCommands], wish: .change)),
             ("change-box", Self.question(maker: nil, lines: [.noMaker], box: true, wish: .change)),
             ("box", Self.question(path: "/Users/example/Games/Practice.app/Contents/MacOS/Practice", maker: nil, lines: [.noMaker, .runsCommands], box: true)),

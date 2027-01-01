@@ -4,7 +4,7 @@ import ProcessMemoryCore
 // parts, and each part is one of these or has nothing to hide.
 
 extension LabTarget: SizesOnly { package var sizes: String { "path of \(path.count) characters" } }
-extension LabOpen: SizesOnly { package var sizes: String { "\(session), asker of \(asker.count) characters, \(target.sizes)" } }
+extension LabOpen: SizesOnly { package var sizes: String { "\(session), \(reach), asker of \(asker.count) characters, \(target.sizes)" } }
 extension LabPiece: SizesOnly { package var sizes: String { "\(count) bytes" } }
 extension LabRow: SizesOnly { package var sizes: String { Self.hit(old, now, form) } }
 extension LabRegions: SizesOnly { package var sizes: String { "\(regions.count) of \(count), \(bytes) bytes" } }

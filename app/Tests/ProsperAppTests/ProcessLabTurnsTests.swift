@@ -180,7 +180,7 @@ final class ProcessLabTurnsTests: XCTestCase {
         for isStarted in [true, false] {
             let heard = Heard(), told = expectation(description: "gone")
             // macOS has no pipe for it, or it is closed before its start. This program is never asked for.
-            let tool = MemoryToolStart.make(pid: 1, .init(unique: 1, version: 1), path: "/nowhere/Made Up", asker: "", session: .none, program: "/nowhere/tool",
+            let tool = MemoryToolStart.make(pid: 1, .init(unique: 1, version: 1), path: "/nowhere/Made Up", asker: "", session: .none, reach: .lab, program: "/nowhere/tool",
                                             pair: { nil }, { _ in heard.add("over") }, gone: {
                                                 heard.add("gone")
                                                 told.fulfill()

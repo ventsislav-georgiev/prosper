@@ -82,7 +82,7 @@ final class ChangeRig: @unchecked Sendable {
         system.writer = { port, target throws(TargetRefusal) in Writer(try MachWriter(port: port, expecting: target), seam) }
         rights = PracticeRig.rights(practice.task)
         rig = try LabToolRig(system, asker: asker, folder: folder, limits: { $0.hold = 0.01; $0.leave = 60; limits(&$0) })
-        try rig.open(target)
+        try rig.open(target, reach: .lab)
         guard case .opened = try rig.next(), let hand = rig.server.hand else { throw MemoryPracticeTests.Trouble(description: "not opened") }
         self.hand = hand
         if right == .change { XCTAssertEqual(try rig.next(), .news(.mayChange(.yes))) }
@@ -920,7 +920,7 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
             .change(Array(repeating: change(65_536), count: 4) + [change(1)]), .hold([]), .hold((0..<101).map { hold($0, 1) }), .hold([hold(1, 1025)]), .hold([hold(1, 0)]),
             .hold([hold(1, 1), hold(1, 1)]), .hold([hold(1, 4, .onlyGrows(.double))]), .hold([hold(1, 9, .onlyFalls(.int64))]), .letGo([]), .letGo(Array(repeating: 1, count: 101)),
         ]
-        let client = MemoryToolClient(LabOpen(target: LabToolRig.target, asker: "", session: .none), spawner: { _, _ in nil }, onEvent: { _ in })
+        let client = MemoryToolClient(LabOpen(target: LabToolRig.target, asker: "", session: .none, reach: .lab), spawner: { _, _ in nil }, onEvent: { _ in })
         for (calls, fits) in [(good, true), (bad, false)] {
             for call in calls {
                 XCTAssertEqual(call.fits, fits, "\(call)")

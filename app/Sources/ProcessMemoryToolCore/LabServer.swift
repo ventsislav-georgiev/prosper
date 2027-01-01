@@ -26,6 +26,7 @@ package struct LabServerLimits: Sendable {
 /// the person said yes and macOS gave the port. Everything runs on `queue` but the port call and the reads; `onEnd` comes
 /// once, on it, and then the process must end: that frees whatever still waits.
 /// #3411: it changes the program only after a yes that says so, by LabHand. Every end stops that first.
+/// #3559: started as only reading it has no LabHand, takes no yes for changing and answers only LabCall.isOnlyReading.
 package final class LabServer: @unchecked Sendable {
     private enum State { case new, waiting, judging, asking, opening, open, leaving, ended }
 
@@ -45,6 +46,8 @@ package final class LabServer: @unchecked Sendable {
     private var decoder = LabDecoder(longest: LabWire.longestCall)
     private var source: DispatchSourceRead?
     private var target: LabTarget?
+    /// #3559: as the opening says; nil before it.
+    private var reach: LabReach?
     private var watch: LabWatch?
     private var work: LabWork?
     private(set) var hand: LabHand?
@@ -136,8 +139,14 @@ package final class LabServer: @unchecked Sendable {
             case .new, .waiting, .leaving, .ended: break
             }
         case .call(let number, let call):
-            guard state == .open, let work, let hand, calls.count < LabWire.mostOpen, calls.insert(number).inserted else { return finish(.broken) }
+            guard state == .open, let work, calls.count < LabWire.mostOpen, calls.insert(number).inserted else { return finish(.broken) }
             let reply: @Sendable (LabReply?) -> Void = { [weak self] reply in self?.later { $0.answered(number, reply) } }
+            // #3559: before anything else is looked at, so that no call for changing comes further.
+            guard reach == .lab || call.isOnlyReading else { return answered(number, .refused(.onlyReading)) }
+            guard let hand else {
+                guard reach == .onlyReading else { return finish(.broken) }
+                return reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
+            }
             switch call {
             case .askToChange: askToChange(number)
             case .takeBack: takeBack(number)
@@ -168,6 +177,7 @@ package final class LabServer: @unchecked Sendable {
         guard let facts = system.look(open.target.pid), facts.isStill(open.target) else { return leave(.failed(.anotherProgram)) }
         state = .judging
         target = open.target
+        reach = open.reach
         // From here on an exec or an end is the end of all of it, also of a yes. One before this line shows in `again`.
         watch = system.watch(open.target.pid) { [weak self] in self?.later { $0.targetEnded() } }
         Task { [weak self, system] in
@@ -187,7 +197,7 @@ package final class LabServer: @unchecked Sendable {
         state = .asking
         let path = LabText.clean(open.target.path, most: StageWire.longestPath)
         let name = LabText.clean((open.target.path as NSString).lastPathComponent, most: 64)
-        let question = LabQuestion(asker: LabText.clean(open.asker, most: 64), program: name, path: path, maker: maker.map { LabText.clean($0, most: 64) }, lines: lines, ownBuildBox: box, about: about)
+        let question = LabQuestion(asker: LabText.clean(open.asker, most: 64), program: name, path: path, maker: maker.map { LabText.clean($0, most: 64) }, lines: lines, ownBuildBox: box, about: about, reach: open.reach)
         self.question = question
         asker.ask(question) { [weak self] answer in self?.later { $0.allowed(answer, about) } }
     }
@@ -196,6 +206,8 @@ package final class LabServer: @unchecked Sendable {
     private func allowed(_ answer: LabAnswer, _ about: LabAbout) {
         guard state == .asking, let target else { return }
         guard case .yes(let yes) = answer, yes.about == about else { return leave(.failed(.no)) }
+        // #3559: that question has no such yes. Before any port is asked for.
+        guard reach == .lab || yes.right == .read else { return leave(.failed(.no)) }
         if let no = system.refusal(target) { return leave(.failed(no)) }
         state = .opening
         if yes.right == .change { mayChange = yes }
@@ -219,14 +231,17 @@ package final class LabServer: @unchecked Sendable {
             reader = try MachReader(port: port, expecting: TargetIdentity(pid: target.pid, version: target.version))
         } catch { return leave(.failed(error == .gone ? .targetEnded : .anotherProgram)) }
         state = .open
-        work = LabWork(reader, settings: settings, mapSource: system.mapSource(reader)) { [weak self] news in
+        work = LabWork(reader, settings: settings, mapSource: system.mapSource(reader), textSource: system.textSource(reader)) { [weak self] news in
             // Behind the call that started it, so that its answer goes first.
             guard let self else { return }
             reads.async { self.later { $0.scanEnded(news) } }
         }
-        hand = LabHand(TargetIdentity(pid: target.pid, version: target.version), system: system, limits: limits,
-                       onNews: { [weak self] news in self?.later { if $0.state == .open { $0.say(.news(news)) } } },
-                       onFailure: { [weak self] why in self?.later { $0.leave(.failed(why)) } })
+        // #3559: only it asks for the port that can change the program.
+        if reach == .lab {
+            hand = LabHand(TargetIdentity(pid: target.pid, version: target.version), system: system, limits: limits,
+                           onNews: { [weak self] news in self?.later { if $0.state == .open { $0.say(.news(news)) } } },
+                           onFailure: { [weak self] why in self?.later { $0.leave(.failed(why)) } })
+        }
         say(.opened(pageSize: UInt32(clamping: reader.pageSize)))
         if mayChange != nil { say(.news(.mayChange(.yes))) }
     }

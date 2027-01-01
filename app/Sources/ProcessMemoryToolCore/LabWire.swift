@@ -37,7 +37,8 @@ package enum LabWire {
     /// #3478: the paths in the map.
     /// #3496: a formula as a rule, and a word of its own for a repeated search whose base is gone.
     /// #3514: the texts in the memory, and one more open call for them.
-    package static let version: UInt8 = 9
+    /// #3559: what the tool may do (LabReach), in the opening.
+    package static let version: UInt8 = 10
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
@@ -94,6 +95,7 @@ package enum LabWire {
         out += bytes(open.target.unique)
         out += bytes(open.target.version)
         out.append(open.session.rawValue)
+        out.append(open.reach.rawValue)
         out += text(open.target.path)
         out += text(open.asker)
         return out
@@ -370,9 +372,10 @@ package struct LabDecoder: StageTaking, Sendable, SizesOnly {
         case 2:
             let pid = pid_t(bitPattern: try parts.number(UInt32.self)), unique = try parts.number(UInt64.self), version = try parts.number(UInt32.self)
             guard let session = LabSession(rawValue: try parts.byte()) else { throw .payload }
+            guard let reach = LabReach(rawValue: try parts.byte()) else { throw .payload }
             let path = try parts.text(StageWire.longestPath)
             guard StageWire.isPath(path) else { throw .payload }
-            message = .open(LabOpen(target: LabTarget(pid: pid, unique: unique, version: version, path: path), asker: try parts.text(LabWire.longestAsker), session: session))
+            message = .open(LabOpen(target: LabTarget(pid: pid, unique: unique, version: version, path: path), asker: try parts.text(LabWire.longestAsker), session: session, reach: reach))
         case 3: message = .opened(pageSize: try parts.number(UInt32.self))
         case 4: message = .cancel
         case 5:

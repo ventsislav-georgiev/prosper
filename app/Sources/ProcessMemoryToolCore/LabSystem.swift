@@ -56,6 +56,8 @@ package struct LabSystem: Sendable {
     package var date: @Sendable () -> Date = { Date() }
     /// What a map is made from.
     package var mapSource: @Sendable (MachReader) -> PointerMapJob.Source = { PointerMapJob.Source($0) }
+    /// What texts are looked for in.
+    package var textSource: @Sendable (MachReader) -> MemoryTextsJob.Source = { MemoryTextsJob.Source($0) }
 
     package init(readPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.system,
                  controlPort: @escaping @Sendable (LabYes) -> (kern_return_t, mach_port_t) = LabPort.control) {

@@ -191,7 +191,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             let (pipe, isGone, ended, closed, add) = (pipe, isGone, ended, closed, events.add)
             var limits = MemoryToolLimits()
             (limits.ask, limits.leave) = (ask, 0.05)
-            client = MemoryToolClient(LabOpen(target: LabToolRig.target, asker: "", session: .none), spawner: { end, _ in
+            client = MemoryToolClient(LabOpen(target: LabToolRig.target, asker: "", session: .none, reach: .lab), spawner: { end, _ in
                 guard spawns else { return nil }
                 pipe.value = dup(end)
                 StagePipe.prepare(pipe.value)
@@ -238,7 +238,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         func open() throws {
             XCTAssertTrue(waitForThePipe())
             say([.ask])
-            XCTAssertEqual(try next(), .open(LabOpen(target: LabToolRig.target, asker: "", session: .none)))
+            XCTAssertEqual(try next(), .open(LabOpen(target: LabToolRig.target, asker: "", session: .none, reach: .lab)))
             say([.opened(pageSize: 16_384)])
             XCTAssertEqual(events.first { _ in true }, .opened(pageSize: 16_384))
         }
@@ -455,7 +455,9 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             + [.pathsProgress(MemoryPathsProgress(addresses: .max, paths: 5, share: 1000))] + MemoryPathsAsk.Why.allCases.map { .pathsAsk(MemoryPathsAsk(number: .max, why: $0, limit: 7, paths: 7)) }
             + MemoryPathsFound.End.allCases.map { .pathsFound(MemoryPathsFound(count: 5, end: $0)) } + MemoryPathsStop.allCases.map { .pathsStopped($0, limit: .max) }
             + [.textsProgress(MemoryTextsProgress(number: .max, done: .max, all: .max, texts: 1_000_000))] + MemoryTextsFound.End.allCases.map { .textsFound(MemoryTextsFound(number: 1, count: 5, end: $0, notRead: .max)) } + MemoryTextsStop.allCases.map { .textsStopped(number: 1, $0) }
-        let open = LabSession.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: $0)) }
+        let open = LabSession.allCases.flatMap { session in
+            LabReach.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: session, reach: $0)) }
+        }
         let all: [LabMessage] = open + [.ask, .opened(pageSize: 16_384), .cancel, .stop, .stopped] + calls.map { .call(.max, $0) } + replies.map { .reply(1, $0) }
             + news.map(LabMessage.news) + LabFailure.allCases.map(LabMessage.failed)
         var decoder = LabDecoder(longest: LabWire.longestReply), got: [LabMessage] = []
@@ -470,7 +472,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
     func testALongNameOfWhoAsksIsCutAfterAWholeCharacter() throws {
         for (asker, want) in [(String(repeating: "x", count: 512), 512), (String(repeating: "x", count: 513), 512), (String(repeating: "x", count: 511) + "é", 511),
                               (String(repeating: "👩‍👩‍👧‍👧", count: 100), 500)] {
-            let open = LabOpen(target: LabToolRig.target, asker: asker, session: .none)
+            let open = LabOpen(target: LabToolRig.target, asker: asker, session: .none, reach: .lab)
             XCTAssertEqual(open.asker.utf8.count, want)
             XCTAssertTrue(asker.hasPrefix(open.asker))
             var decoder = LabDecoder(longest: LabWire.longestCall)
@@ -494,7 +496,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         XCTAssertEqual(problem(LabWire.frame(.call(1, .results(from: 0, count: 1001)))), .payload)
         XCTAssertEqual(problem(LabWire.frame(.call(1, .results(from: 0, count: 0)))), .payload)
         XCTAssertEqual(problem(LabWire.frame(.call(1, .scanNext(exact(String(repeating: "1", count: 65)))))), .payload)
-        XCTAssertEqual(problem(LabWire.frame(.open(LabOpen(target: LabTarget(pid: 1, unique: 1, version: 1, path: "relative"), asker: "", session: .none)))), .payload)
+        XCTAssertEqual(problem(LabWire.frame(.open(LabOpen(target: LabTarget(pid: 1, unique: 1, version: 1, path: "relative"), asker: "", session: .none, reach: .lab)))), .payload)
         XCTAssertEqual(problem(withUnsafeBytes(of: UInt32(LabWire.longestCall + 1).bigEndian) { Array($0) }), .length)
         XCTAssertEqual(problem([0, 0, 0, 2, LabWire.version + 1, 1]), .version)
         XCTAssertEqual(problem([0, 0, 0, 2, LabWire.version, 99]), .kind)

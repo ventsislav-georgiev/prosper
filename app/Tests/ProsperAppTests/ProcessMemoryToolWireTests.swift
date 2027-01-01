@@ -275,7 +275,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         var system = LabToolRig.system { _ in (KERN_SUCCESS, port) }
         system.look = { _ in made }
         let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: tempDir())
-        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path))
+        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path), reach: .lab)
         guard case .opened = try rig.next() else { return XCTFail("not opened") }
         var number: UInt32 = 0
         func answer(_ call: LabCall) throws -> LabMessage? {

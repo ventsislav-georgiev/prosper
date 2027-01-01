@@ -38,7 +38,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
             var system = LabToolRig.system()
             system.look = { _ in facts }
             let asker = LabToolRig.Asker(.read), rig = try LabToolRig(system, asker: asker, folder: tempDir())
-            try rig.open(target)
+            try rig.open(target, reach: .lab)
             XCTAssertEqual(try rig.next(), .failed(want), what)
             XCTAssertEqual(rig.ended(), .done, what)
             XCTAssertEqual([asker.asked.value.count, rig.ports.value], [0, 0], what)
@@ -77,7 +77,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
             var system = LabToolRig.system()
             system.judge = { _, _ in LabSystem.verdict(verdict, maker: nil) }
             let asker = LabToolRig.Asker(.read), rig = try LabToolRig(system, asker: asker, folder: tempDir())
-            try rig.open()
+            try rig.open(reach: .lab)
             XCTAssertEqual(try rig.next(), .failed(want))
             XCTAssertEqual([asker.asked.value.count, rig.ports.value], [0, 0])
         }
@@ -122,7 +122,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
     func testWithoutAnAskerOrAfterANoNothingIsOpened() throws {
         for asker in [nil, LabToolRig.Asker(.no)] as [LabToolRig.Asker?] {
             let rig = try LabToolRig(LabToolRig.system(), asker: asker, folder: tempDir())
-            try rig.open()
+            try rig.open(reach: .lab)
             XCTAssertEqual(try rig.next(), .failed(.no))
             XCTAssertEqual(rig.ended(), .done)
             XCTAssertEqual(rig.ports.value, 0)
@@ -131,10 +131,10 @@ final class ProcessMemoryToolServerTests: XCTestCase {
 
     func testTheQuestionIsMadeOfWhatTheToolFoundAndCleanWords() throws {
         let asker = LabToolRig.Asker(.no), rig = try LabToolRig(LabToolRig.system(), asker: asker, folder: tempDir())
-        try rig.open(asker: "Claude\n\u{202E}says \u{7}yes")
+        try rig.open(asker: "Claude\n\u{202E}says \u{7}yes", reach: .lab)
         XCTAssertEqual(try rig.next(), .failed(.no))
         XCTAssertEqual(asker.asked.value, [LabQuestion(asker: "Claude says yes", program: "Practice", path: LabToolRig.target.path, maker: "TEAM123456",
-                                                       lines: [.runsCommands], ownBuildBox: false, about: LabAbout(target: LabToolRig.target, session: .none))])
+                                                       lines: [.runsCommands], ownBuildBox: false, about: LabAbout(target: LabToolRig.target, session: .none), reach: .lab)])
     }
 
     /// #3392 (sec-1, M8): a yes is for one start of one program and one session.
@@ -144,7 +144,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
                       LabAbout(target: LabTarget(pid: own.pid + 1, unique: own.unique, version: own.version, path: own.path), session: .none),
                       LabAbout(target: own, session: .unknown)] {
             let asker = LabToolRig.Asker(.other(about)), rig = try LabToolRig(LabToolRig.system(), asker: asker, folder: tempDir())
-            try rig.open()
+            try rig.open(reach: .lab)
             XCTAssertEqual(try rig.next(), .failed(.no))
             XCTAssertEqual(rig.ended(), .done)
             XCTAssertEqual([asker.asked.value.count, rig.ports.value], [1, 0], "\(about)")
@@ -157,7 +157,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         var system = LabToolRig.system()
         system.watch = { _, end in ends.value = end; return LabWatch(nil) }
         let asker = LabToolRig.Asker(nil), rig = try LabToolRig(system, asker: asker, folder: tempDir())
-        try rig.open()
+        try rig.open(reach: .lab)
         XCTAssertTrue(rig.waitFor { asker.asked.value.count == 1 })
         XCTAssertEqual(asker.withdrawn.value, 0)
         ends.value?()
@@ -171,7 +171,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
             var system = LabToolRig.system()
             system.judge = { _, _ in .ask(maker: maker, lines: [], ownBuildBox: false) }
             let asker = LabToolRig.Asker(.no), rig = try LabToolRig(system, asker: asker, folder: tempDir())
-            try rig.open()
+            try rig.open(reach: .lab)
             XCTAssertEqual(try rig.next(), .failed(.no))
             XCTAssertEqual(asker.asked.value.map(\.maker), [want])
         }
@@ -194,7 +194,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         system.look = { _ in now.value }
         let asker = LabToolRig.Asker(.read) { now.change { $0.unique += 1; $0.version += 1 } }
         let rig = try LabToolRig(system, asker: asker, folder: tempDir())
-        try rig.open()
+        try rig.open(reach: .lab)
         XCTAssertEqual(try rig.next(), .failed(.anotherProgram))
         XCTAssertEqual(rig.ports.value, 0, "macOS was not asked")
     }
@@ -210,7 +210,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         var system = LabToolRig.system { _ in (KERN_SUCCESS, port) }
         system.look = { _ in made }
         let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: tempDir())
-        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path))
+        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path), reach: .lab)
         XCTAssertEqual(try rig.next(), .failed(.anotherProgram))
         XCTAssertEqual(PracticeRig.rights(port), before - 1)
     }
@@ -232,7 +232,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
             system.look = { _ in made }
             system.watch = { _, end in ends.value = end; return LabWatch(nil) }
             let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: tempDir())
-            try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path))
+            try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path), reach: .lab)
             if isOpen {
                 guard case .opened = try rig.next() else { return XCTFail("not opened") }
             } else {
@@ -266,7 +266,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
             }
             system.look = { _ in isThere.value ? LabToolRig.facts : nil }
             let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: tempDir())
-            try rig.open()
+            try rig.open(reach: .lab)
             XCTAssertEqual(try rig.next(), .failed(want))
             XCTAssertEqual(rig.ended(), .done)
             XCTAssertEqual(rig.ports.value, 1)
@@ -283,7 +283,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
                 wait.wait()
                 return (KERN_SUCCESS, port)
             }, asker: LabToolRig.Asker(.read), folder: tempDir())
-            try rig.open()
+            try rig.open(reach: .lab)
             XCTAssertTrue(rig.waitFor { rig.ports.value == 1 })
             rig.say(said)
             XCTAssertEqual(try rig.next(), want)
@@ -295,7 +295,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
 
     func testCancelWhileTheQuestionStandsIsTheEnd() throws {
         let asker = LabToolRig.Asker(nil), rig = try LabToolRig(LabToolRig.system(), asker: asker, folder: tempDir())
-        try rig.open()
+        try rig.open(reach: .lab)
         XCTAssertTrue(rig.waitFor { asker.asked.value.count == 1 })
         rig.say(.cancel)
         XCTAssertEqual(try rig.next(), .failed(.cancelled))
@@ -315,7 +315,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         var system = LabToolRig.system { _ in (KERN_SUCCESS, port) }
         system.look = { _ in made }
         let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: tempDir(), progress: limit)
-        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path))
+        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path), reach: .lab)
         guard case .opened = try rig.next() else { return XCTFail("not opened") }
         var number: UInt32 = 0, words = 0
         /// Until the scan is over, or five words came.
@@ -356,7 +356,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
             $0.freeSpace = { isFull.change { defer { $0 = false }; return $0 } ? 0 : 1 << 50 }
             ($0.repeatPause, $0.repeatRate) = (0.05, 1e12)
         })
-        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path))
+        try rig.open(LabTarget(pid: made.pid, unique: made.unique, version: made.version, path: LabToolRig.target.path), reach: .lab)
         guard case .opened = try rig.next() else { return XCTFail("not opened") }
         /// The next news that is no progress, and whether there was progress before it.
         func news() throws -> (LabNews?, hasProgress: Bool) {
@@ -405,7 +405,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
     // MARK: who talks
 
     func testWhoIsNotProvenHearsNothing() throws {
-        let open = LabWire.frame(.open(LabOpen(target: LabToolRig.target, asker: "", session: .none)))
+        let open = LabWire.frame(.open(LabOpen(target: LabToolRig.target, asker: "", session: .none, reach: .lab)))
         let rows: [(String, [UInt8], (inout StagePeer) -> Void, StageExit)] = [
             ("bytes in the pipe before the proof", open, { _ in }, .foreign),
             ("another process", [], { $0.pid = { getppid() } }, .foreign),
@@ -432,13 +432,13 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         }
         XCTAssertEqual(try rig.next(), .ask)
         isLater.value = true
-        rig.say(.open(LabOpen(target: LabToolRig.target, asker: "", session: .none)))
+        rig.say(.open(LabOpen(target: LabToolRig.target, asker: "", session: .none, reach: .lab)))
         XCTAssertEqual(rig.ended(), .foreign)
         XCTAssertEqual(rig.ports.value, 0)
     }
 
     func testAnythingButTheAgreedWordsIsTheEnd() throws {
-        let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "", session: .none))
+        let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "", session: .none, reach: .lab))
         let rows: [(String, [LabMessage], StageExit)] = [
             ("a call before open", [.call(1, .scanUndo)], .broken), ("the tool's own word", [.stopped], .broken),
             ("a second open", [open, open], .broken), ("stop at once", [.stop], .done),

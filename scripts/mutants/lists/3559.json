@@ -1,0 +1,70 @@
+{
+ "entry": 3559,
+ "filter": "ProcessMemoryToolOnlyReadingTests",
+ "mutants": [
+  {
+   "name": "one-call-more-in-the-list",
+   "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+   "old": "        case .regions, .readMany, .textsStart, .textsStop, .texts: true\n        case .scanStart, .scanNext,",
+   "new": "        case .regions, .readMany, .textsStart, .textsStop, .texts, .scanNext: true\n        case .scanStart,",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testOfAllCallsExactlyFiveAreAnswered",
+   "expect": "killed"
+  },
+  {
+   "name": "a-yes-for-changing-is-taken",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        guard reach == .lab || yes.right == .read else { return leave(.failed(.no)) }\n",
+   "new": "",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testAMadeUpYesForChangingIsANoBeforeAnyPort",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hand-is-made",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        if reach == .lab {\n            hand = LabHand(",
+   "new": "        if reach != nil {\n            hand = LabHand(",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testStopEndsIt",
+   "expect": "killed"
+  },
+  {
+   "name": "an-unknown-reach-is-the-labs",
+   "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+   "old": "            guard let reach = LabReach(rawValue: try parts.byte()) else { throw .payload }\n",
+   "new": "            let reach = LabReach(rawValue: try parts.byte()) ?? .lab\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testWhatItMayDoGoesOverTheWireAndAnythingElseIsTheEnd",
+   "expect": "killed"
+  },
+  {
+   "name": "the-lab-asks-with-the-words-of-only-reading",
+   "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWords.swift",
+   "old": "        case (.onlyReading, _):\n",
+   "new": "        case (.onlyReading, _), (.lab, .read):\n",
+   "filter": "ProcessMemoryToolQuestionTests/testWhatTheQuestionSays",
+   "expect": "killed"
+  },
+  {
+   "name": "only-reading-offers-changing",
+   "file": "app/Sources/ProcessMemoryToolQuestion/LabQuestionWords.swift",
+   "old": "            answers = [Answer(title: Self.read, right: .read)]\n",
+   "new": "            answers = [Answer(title: Self.read, right: .read), Answer(title: Self.change, right: .change)]\n",
+   "filter": "ProcessMemoryToolQuestionTests/testOnlyReadingHasOneYesAndSaysWhatItMeans",
+   "expect": "killed"
+  },
+  {
+   "name": "stop-is-not-heard-while-texts-are-looked-for",
+   "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
+   "old": "        case .stop: leave(.stopped)\n",
+   "new": "        case .stop: if work?.texts.isRunning == true { finish(.broken) } else { leave(.stopped) }\n",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testStopWhileTextsAreLookedForEndsIt",
+   "expect": "killed"
+  },
+  {
+   "name": "the-door-says-lab-for-all",
+   "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolStart.swift",
+   "old": "session: session, reach: reach), spawner",
+   "new": "session: session, reach: .lab), spawner",
+   "filter": "ProcessMemoryToolOnlyReadingTests/testTheDoorHandsOverWhatItWasTold",
+   "expect": "killed"
+  }
+ ]
+}

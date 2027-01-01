@@ -31,7 +31,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
     /// Each type with a secret in every field that can hold one.
     private func samples() throws -> [String: [Any]] {
         let text = Self.text, bytes = Self.bytes, number = Self.number, hex = String(number, radix: 16)
-        let target = LabTarget(pid: 7, unique: number, version: 1, path: "/" + text), open = LabOpen(target: target, asker: text, session: .agent)
+        let target = LabTarget(pid: 7, unique: number, version: 1, path: "/" + text), open = LabOpen(target: target, asker: text, session: .agent, reach: .lab)
         let rules = [LabRule(.between, .int64, first: "\(number)", second: "\(number)", locale: text), LabRule(.exact, searchText: text), LabRule(.exact, searchBytes: text)]
         let change = MemoryChange(address: number, new: bytes, expected: bytes), changed: [MemoryChanged] = [.written(old: bytes), .otherBytes(bytes), .notWritable(.protected), .notConfirmed(now: bytes), .notConfirmed(now: nil)]
         let holds = [MemoryHold(id: 1, address: number, bytes: bytes), MemoryHold(id: 2, address: number, bytes: littleEndian(number), way: .onlyGrows(.uint64)),
@@ -84,7 +84,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
 
     /// Numbers, kinds and words of our own: nothing typed and nothing read can be in them.
     private static let nothingToHide: Set<String> = [
-        "LabSession", "LabFailure", "LabSubject", "LabHits", "LabNo", "LabStop", "LabNews", "LabWire", "MemoryToolLimits", "MemoryToolEnd", "MemoryToolEvent", "MemoryToolTrouble", "Phase",
+        "LabSession", "LabReach", "LabFailure", "LabSubject", "LabHits", "LabNo", "LabStop", "LabNews", "LabWire", "MemoryToolLimits", "MemoryToolEnd", "MemoryToolEvent", "MemoryToolTrouble", "Phase",
         "MemoryNo", "MemoryNews", "MemoryOver", "Kind", "MemoryObstacle", "MemoryMayChange", "Way", "ProgramModuleFault",
         "MemoryTextsProgress", "MemoryTextsLimits", "MemoryTextsFound", "End", "MemoryTextsStop",
     ]

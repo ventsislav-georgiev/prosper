@@ -42,7 +42,7 @@ struct ProcessLabToolCalls: Sendable {
             guard calls.check(choice) != nil else { return nil }
             return ProcessLabOpening(ask: { await calls.session(choice.id) }, clock: clock, turns: turns, news: news) { session, gone in
                 calls.check(choice).map {
-                    MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, program: program, news, gone: gone)
+                    MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, reach: .lab, program: program, news, gone: gone)
                 }
             }
         }

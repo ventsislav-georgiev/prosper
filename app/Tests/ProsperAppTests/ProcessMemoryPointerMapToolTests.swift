@@ -255,7 +255,7 @@ final class ProcessMemoryPointerMapToolTests: XCTestCase {
         system.look = { _ in now }
         system.mapSource = { _ in source }
         let rig = try LabToolRig(system, asker: LabToolRig.Asker(.read), folder: made.folder, progress: 0, limits: { $0.leave = 60 })
-        try rig.open(LabTarget(pid: now.pid, unique: now.unique, version: now.version, path: LabToolRig.target.path))
+        try rig.open(LabTarget(pid: now.pid, unique: now.unique, version: now.version, path: LabToolRig.target.path), reach: .lab)
         guard case .opened? = try rig.next() else { throw MemoryPracticeTests.Trouble(description: "not opened") }
         return rig
     }

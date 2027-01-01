@@ -18,20 +18,29 @@ package struct LabTarget: Equatable, Sendable {
 /// What Prosper knows of the target's place in its sessions; the tool cannot find that out. It can only add a no.
 package enum LabSession: UInt8, Sendable, CaseIterable { case none = 1, agent, master, unknown }
 
+/// #3559: what a tool may do with its program, said once, before the question. No default value anywhere: whoever makes a tool says which.
+package enum LabReach: UInt8, Sendable, CaseIterable {
+    /// Process Lab: all calls; for changing, with a yes that says so.
+    case lab = 1
+    /// The question has no yes for changing, no LabHand is made, and only LabCall.isOnlyReading is answered.
+    case onlyReading
+}
+
 package struct LabOpen: Equatable, Sendable {
     package let target: LabTarget
     /// Who asks, for the question. The tool cannot check it, so it cleans it and shows it as plain text (LabText).
     package let asker: String
     package let session: LabSession
+    package let reach: LabReach
     /// A longer name is cut here, after a whole character: the tool takes none over LabWire.longestAsker.
-    package init(target: LabTarget, asker: String, session: LabSession) {
+    package init(target: LabTarget, asker: String, session: LabSession, reach: LabReach) {
         var kept = "", room = LabWire.longestAsker
         for character in asker {
             room -= character.utf8.count
             guard room >= 0 else { break }
             kept.append(character)
         }
-        (self.target, self.asker, self.session) = (target, kept, session)
+        (self.target, self.asker, self.session, self.reach) = (target, kept, session, reach)
     }
 }
 
@@ -182,6 +191,16 @@ package enum LabCall: Equatable, Sendable {
     /// As `results`: the texts of the start with this number, each read now.
     case texts(number: UInt32, from: UInt64, count: UInt16)
 
+    /// #3559: what a tool that was started as only reading answers; any other call is refused. A list of what is allowed, without a default: a
+    /// new call does not compile until somebody decides.
+    package var isOnlyReading: Bool {
+        switch self {
+        case .regions, .readMany, .textsStart, .textsStop, .texts: true
+        case .scanStart, .scanNext, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn,
+             .mapStart, .pathsStart, .pathsAnswer, .paths: false
+        }
+    }
+
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
@@ -251,7 +270,7 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case file
     /// The results are not those of a number of one type, and the rule looks for something else.
     case otherSubject
-    /// The person allowed reading only.
+    /// The person allowed reading only. #3559: or the tool was started as only reading.
     case onlyReading
     /// macOS did not give the port that can change. The next change asks it anew.
     case changeNotAllowed

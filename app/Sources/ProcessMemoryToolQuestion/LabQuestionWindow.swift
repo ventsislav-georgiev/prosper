@@ -384,7 +384,10 @@ package final class LabQuestionPanel: NSPanel {
         let (read, change) = (read, change)
         yeses = words.answers.map { ($0.right == .change ? change : read, $0.right) }
         super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 300), styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: true)
-        title = "Prosper Process Lab"
+        title = switch question.reach {
+        case .lab: "Prosper Process Lab"
+        case .onlyReading: "Prosper"
+        }
         isReleasedWhenClosed = false
         isRestorable = false
         hidesOnDeactivate = false

@@ -26,6 +26,22 @@ A build without a team (self-signed, ad hoc) trusts nobody, so there Process Lab
 | `release.yml`, before Apple gets it | once more: the name, the hardened runtime, exactly the one right |
 | `scripts/ci/nested_entitlements_test.py` | all of these on made-up programs, and that nothing sets the switch |
 
+## Started as only reading (#3559)
+
+Whoever makes a tool says what it may do with the program (`LabReach`): `lab` or `onlyReading`. Nothing has a default for it, and the word
+goes over the wire in the opening, before the question. One the tool does not know ends it, as any broken word does. Process Lab says
+`lab`, and for it nothing is different. Nothing in Prosper says `onlyReading` yet.
+
+With `onlyReading`:
+
+- The question has one yes, "Allow Reading". An answer for changing is a no, before any port is asked for.
+- The tool answers five calls: `regions`, `readMany`, `textsStart`, `textsStop` and `texts` (`LabCall.isOnlyReading`). Any other is refused
+  as `onlyReading`. It is a list of what is allowed, without a default, so a call that is added later does not compile until it is in it or not.
+- No `LabHand` is made. Only that asks for the port that can change the program.
+- `stop`, `cancel`, the end of the pipe and the end of the program do the same as in Process Lab, also while texts are looked for.
+
+This is the tool's own code. Its right, `com.apple.security.cs.debugger`, is the same in both, and macOS would allow changing too.
+
 ## Pausing the program (#3451)
 
 With the yes for changing, the tool can make the program stand still (`LabCall.pause`) and let it go on (`goOn`). It holds one pause at

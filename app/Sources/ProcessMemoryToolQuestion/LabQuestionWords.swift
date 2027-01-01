@@ -24,8 +24,18 @@ package struct LabQuestionWords: Equatable, Sendable {
         let maker = isVouchedFor ? "It is signed by its maker, the team \(Self.quoted(question.maker ?? ""))." : "Nobody vouches for this program: it has no maker's signature."
         let risk = "Prosper can change values in the memory of this program. The program can crash or lose what is not saved."
         let means: [String]
-        switch question.wish {
-        case .read:
+        switch (question.reach, question.wish) {
+        // #3559: whatever the wish is, this question has no yes for changing.
+        case (.onlyReading, _):
+            title = "Allow reading the memory of this program?"
+            answers = [Answer(title: Self.read, right: .read)]
+            means = [
+                "Memory can hold passwords, keys and messages. Whoever sees your screen sees them too. An agent that may look at your screen sees what the windows with this memory show.",
+                "Prosper can only read this program here, not change it. It keeps nothing, unless you save a piece to a file.",
+                "This lasts until the program ends, or until you close the windows with its memory.",
+                "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
+            ]
+        case (.lab, .read):
             title = "Allow reading the memory of this program?"
             answers = [Answer(title: Self.read, right: .read), Answer(title: Self.change, right: .change)]
             means = [
@@ -34,7 +44,7 @@ package struct LabQuestionWords: Equatable, Sendable {
                 "This lasts until the program ends, or until Process Lab is done with it.",
                 "macOS may ask for your password next. If you allow changing too, it may ask twice: again at the first change. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
             ]
-        case .change:
+        case (.lab, .change):
             title = "Allow changing the memory of this program?"
             answers = [Answer(title: Self.changeToo, right: .change)]
             means = [

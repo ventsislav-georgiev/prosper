@@ -80,6 +80,20 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertLessThan(yes.lowerBound, call.lowerBound)
     }
 
+    /// #3559 (sec-1, M2): nobody gets a reach without having said which: no default value, and no fallback for an unknown one.
+    func testWhatAToolMayDoHasNoDefault() throws {
+        var found = 0
+        for target in Self.targets {
+            // LabTaps has a Reach of its own, of the event taps.
+            for (file, text) in try sources(target) where file != "LabTaps.swift" {
+                found += text.matches(of: /: (Lab)?Reach\b/).count
+                XCTAssertTrue(text.firstMatch(of: /: (Lab)?Reach\??[ ]*=/) == nil, "\(file): a default value")
+                XCTAssertTrue(text.firstMatch(of: /LabReach\(rawValue:.*\?\?/) == nil, "\(file): a fallback")
+            }
+        }
+        XCTAssertGreaterThan(found, 4, "the sources were read")
+    }
+
     /// sec-1, M8: no way to a port without the yes of the button. What asks macOS takes a LabYes; a release makes one in the
     /// handler of Allow Reading alone, and that is run by the button alone. #3411: this yes is for reading, and nothing in a release makes
     /// one for changing yet, so a release cannot change anything yet. The button that does goes into this list.
@@ -198,6 +212,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(Set(ImportScan.modules(in: door)), ["Foundation", "ProcessMemoryCore", "ProcessMemoryToolAppSide", "ProsperEngineKernel", "StatsCore"])
         XCTAssertEqual(count("MemoryToolStart.make(", door), 1)
         XCTAssertFalse(door.contains("MemoryToolClient"))
+        XCTAssertEqual(count("session: session, reach: .lab, program: program", door), 1, "#3559: what it may do is said here")
         let start = try XCTUnwrap(sources("ProcessMemoryToolAppSide")["MemoryToolStart.swift"])
         XCTAssertEqual(count("            news(said(event, session))\n", start), 1, "#3426: every word of the tool goes through it")
         // "ProcessLabWindowButtons" opens nothing. Simple: the usual \b sees one word in "ProcessLabWindow.themedIdentifier".

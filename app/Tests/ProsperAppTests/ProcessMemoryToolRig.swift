@@ -124,9 +124,9 @@ final class LabToolRig: @unchecked Sendable {
     }
 
     /// Takes the ask and names the program.
-    func open(_ target: LabTarget = LabToolRig.target, asker: String = "Claude in session \"api\"", session: LabSession = .none) throws {
+    func open(_ target: LabTarget = LabToolRig.target, asker: String = "Claude in session \"api\"", session: LabSession = .none, reach: LabReach) throws {
         XCTAssertEqual(try next(), .ask)
-        say(.open(LabOpen(target: target, asker: asker, session: session)))
+        say(.open(LabOpen(target: target, asker: asker, session: session, reach: reach)))
     }
 
     func ended() -> StageExit? {
@@ -163,7 +163,7 @@ final class LabRealTool: Sendable {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: url.path), "no ProsperMemoryTool in the build folder")
         let base = StageProcess.spawner(executable: url.path, arguments: [Self.word, answer, folder.path] + (isAnyParent ? ["--any-parent"] : []),
                                         testWord: Self.word)
-        return MemoryToolClient(LabOpen(target: target, asker: asker, session: .none), spawner: { [self] pipe, onExit in
+        return MemoryToolClient(LabOpen(target: target, asker: asker, session: .none, reach: .lab), spawner: { [self] pipe, onExit in
             withService(of: practice, gives, ports) {
                 let child = base(pipe) { [exit] code in
                     exit.value = code

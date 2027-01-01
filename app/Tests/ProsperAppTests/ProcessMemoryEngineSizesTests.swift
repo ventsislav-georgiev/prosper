@@ -101,7 +101,7 @@ final class ProcessMemoryEngineSizesTests: XCTestCase {
         coming.push(bytes)
 
         let target = LabTarget(pid: 7, unique: number, version: 1, path: "/" + text)
-        let question = LabQuestion(asker: text, program: text, path: "/" + text, maker: text, lines: [], ownBuildBox: true, about: LabAbout(target: target, session: .agent))
+        let question = LabQuestion(asker: text, program: text, path: "/" + text, maker: text, lines: [], ownBuildBox: true, about: LabAbout(target: target, session: .agent), reach: .lab)
         let hit = ProcessLabHit(0, MemoryRow(address: number, old: bytes, now: bytes, form: .utf8), .bytes, hex: false, locale: Locale(identifier: "en_US"))
 
         var values = ScanTable()
