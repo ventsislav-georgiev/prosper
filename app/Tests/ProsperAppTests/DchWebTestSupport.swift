@@ -138,7 +138,7 @@ final class DchWebSock: @unchecked Sendable {
     }
     deinit { Darwin.close(fd) }
 
-    private static func loopback(_ port: UInt16) -> sockaddr_in {
+    static func loopback(_ port: UInt16) -> sockaddr_in {
         var a = sockaddr_in()
         (a.sin_len, a.sin_family, a.sin_port) = (UInt8(MemoryLayout<sockaddr_in>.size), sa_family_t(AF_INET), port.bigEndian)
         a.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
