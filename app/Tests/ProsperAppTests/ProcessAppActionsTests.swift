@@ -495,7 +495,8 @@ final class ProcessAppActionsTests: XCTestCase {
         }
         // #3440: the menu of its item in the menu bar asks only whether an entry can be done; the window of the program does it.
         // #3441: the small window is the Process Inspector too, with the same questions before anything ends.
-        XCTAssertEqual(try users("ProcessSignals(apps: .live)"), ["ProcessDetailWindow.swift", "ProcessInspectorModel.swift", "ProcessMenuBarMenu.swift",
+        // #3632: and what an agent asks for, after the person's yes.
+        XCTAssertEqual(try users("ProcessSignals(apps: .live)"), ["ControlProcessActs.swift", "ProcessDetailWindow.swift", "ProcessInspectorModel.swift", "ProcessMenuBarMenu.swift",
                                                                   "ProcessSmallWindowModel.swift"])
         XCTAssertFalse(ProcessSignals().apps.isApp(getpid()), "left out, no app is known")
     }
