@@ -14,7 +14,7 @@ final class ProcessMemoryTextFinderTests: XCTestCase {
         finder(bytes, at: base, least: least, typed: typed, limits: limits, cut: cut).places.map { Hit(at: Int($0.address - base), length: Int($0.length), form: $0.form) }
     }
     private func finder(_ bytes: [UInt8], at base: UInt64 = base, least: Int = 5, typed: String = "", limits: MemoryTextsLimits = .init(), cut: Int = .max) -> MemoryTextFinder {
-        var finder = MemoryTextFinder(least: least, typed: typed, limits: limits)
+        var finder = MemoryTextFinder(least: least, typed: typed, forms: .all, limits: limits)
         bytes.withUnsafeBytes { all in
             var at = 0
             while at < all.count {
@@ -157,7 +157,7 @@ final class ProcessMemoryTextFinderTests: XCTestCase {
     }
 
     func testItAsksWithinAPieceWhetherItIsStillWanted() {
-        var finder = MemoryTextFinder(least: 5, typed: ""), looks = 0
+        var finder = MemoryTextFinder(least: 5, typed: "", forms: .all), looks = 0
         let bytes: [UInt8] = (0..<20_000).flatMap { (_: Int) -> [UInt8] in Array("some text".utf8) + [0] }
         let isWhole = bytes.withUnsafeBytes { finder.take($0, at: 0, isWanted: { looks += 1; return looks < 3 }) }
         XCTAssertFalse(isWhole)
@@ -192,7 +192,7 @@ final class ProcessMemoryTextFinderTests: XCTestCase {
     // MARK: a whole program
 
     private func job(_ target: FakeTarget, _ wish: MemoryTextsWish = MemoryTextsWish(number: 7), limits: MemoryTextsLimits = .init(), isWhole: Bool = true) -> MemoryTextsJob {
-        MemoryTextsJob(MemoryTextsJob.Source(memory: target, map: { _ throws(ReadFault) in
+        MemoryTextsJob(MemoryTextsJob.Source(memory: target, map: { _, _ throws(ReadFault) in
             MachMap(regions: try target.regions().map { MachRegion(memory: $0, protection: 3, tag: 1) }, isWhole: isWhole)
         }), wish, limits: limits)
     }
@@ -271,7 +271,6 @@ final class ProcessMemoryTextFinderTests: XCTestCase {
     }
 
     func testThePagesOfTheWishAreThoseOfASearch() {
-        XCTAssertEqual(MemoryTextsWish(number: 1).filter, .usual)
         XCTAssertEqual(MemoryTextsWish.pages(readOnlyToo: false), .usual)
         var both = RegionFilter.usual
         both.writable = .either
@@ -287,7 +286,7 @@ final class ProcessMemoryTextFinderTests: XCTestCase {
         var part: [UInt8] = (0..<1024).flatMap { (n: Int) -> [UInt8] in Array("Name of a thing \(n % 10)".utf8) + [UInt8](repeating: 0, count: 7) }
         part += (0..<3072).flatMap { (n: Int) -> [UInt8] in withUnsafeBytes(of: UInt64(n) &* 0x9E37_79B9_7F4A_7C15) { Array($0) } }
         part += [UInt8](repeating: 0, count: 49_152)
-        var finder = MemoryTextFinder(least: 5, typed: ""), at = 0
+        var finder = MemoryTextFinder(least: 5, typed: "", forms: .all), at = 0
         let from = DispatchTime.now().uptimeNanoseconds
         part.withUnsafeBytes { part in
             while at < size {

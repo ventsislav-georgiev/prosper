@@ -108,6 +108,10 @@ The tool keeps addresses, lengths and readings only. `LabCall.texts` gives a pag
 moment: one whose bytes are no text any more says that instead. What is typed in the filter goes to the tool and nowhere else. The session
 has both (`ProcessLabSession.findTexts`, `texts`); no window asks for them yet.
 
+A start says which forms it keeps and whose memory it goes through (#3564), at least one of each: UTF-8 or UTF-16, and the memory of the
+program's own, libraries, or mapped files and shared memory (`MemoryKinds`). It only ever takes away from what the filter of the pages takes,
+and Process Lab asks for all of both. The kinds are told apart by one walk of the map (`MemoryKindWalk`), with no call the walk did not make.
+
 ## Whether the person pressed (#3425, #3475, #3483)
 
 A click, or a Tab and Space, counts at once only when the event says that a device made it and no other program could have changed it on

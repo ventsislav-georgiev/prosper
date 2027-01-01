@@ -56,7 +56,7 @@ public struct StructureBelowWish: Equatable, Sendable, PointerMapPrivate {
     func hits(in bytes: [UInt8], at address: UInt64, starts: Int) -> [Hit] {
         switch what {
         case .text(let word, let least, let ignoresCase):
-            var finder = MemoryTextFinder(least: least, typed: word)
+            var finder = MemoryTextFinder(least: least, typed: word, forms: .all)
             _ = bytes.withUnsafeBytes { finder.take($0, at: address) { true } }
             finder.end()
             var hits: [Hit] = []

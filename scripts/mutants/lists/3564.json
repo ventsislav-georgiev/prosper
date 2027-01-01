@@ -1,0 +1,30 @@
+{
+  "entry": 3564,
+  "filter": "ProcessMemoryTextKindsTests",
+  "mutants": [
+    {"name": "m1_a_form_that_is_off_is_kept", "file": "app/Sources/ProcessMemoryCore/MemoryTextFinder.swift",
+     "old": "guard text.isWanted, forms.has(text.form), full == nil else { return }", "new": "guard text.isWanted, full == nil else { return }",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testAFormThatIsOffMakesNoTextOfTheOther"},
+    {"name": "m2_the_look_goes_through_all_memory", "file": "app/Sources/ProcessMemoryCore/MemoryTextsJob.swift",
+     "old": "source.map(wish.filter, wish.memory)", "new": "source.map(wish.filter, .all)",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testATextOverTheBorderOfTwoKindsIsWholeWhenBothAreOn"},
+    {"name": "m3_the_walk_takes_every_kind", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "if !entry.isSubmap, memory.contains(kind), filter.takes(entry) {", "new": "if !entry.isSubmap, memory.contains(kind) || true, filter.takes(entry) {",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testEveryRegionIsOfExactlyOneKind"},
+    {"name": "m4_the_data_of_a_library_counts_as_a_file", "file": "app/Sources/ProcessMemoryCore/MemoryKinds.swift",
+     "old": "if canRun || follows && (canWrite || entry.offset > 0 || !isInside) { return library() }", "new": "if canRun || follows && canWrite && !canWrite { return library() }",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testEveryRegionIsOfExactlyOneKind"},
+    {"name": "m5_a_file_behind_a_library_counts_as_part_of_it", "file": "app/Sources/ProcessMemoryCore/MemoryKinds.swift",
+     "old": "(end, isData, isInside) = (range.upperBound, canWrite, entry.isBacked && !canWrite && !canRun && entry.offset > 0)", "new": "(end, isData, isInside) = (range.upperBound, canWrite, false)",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testEveryRegionIsOfExactlyOneKind"},
+    {"name": "m6_the_system_libraries_are_walked_for_nothing", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "if entry.isSubmap, filter.sharedCache, memory.contains(.libraries), entry.depth", "new": "if entry.isSubmap, filter.sharedCache, entry.depth",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testTheInnerMapIsNotWalkedForNothing"},
+    {"name": "m7_a_look_without_a_form_makes_sense", "file": "app/Sources/ProcessMemoryCore/MemoryTexts.swift",
+     "old": "            && !forms.isEmpty && forms.isSubset(of: .all)", "new": "            && forms.isSubset(of: .all)",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testEveryChoiceGoesOverTheWireAndNothingElse"},
+    {"name": "m8_an_unknown_kind_of_memory_is_heard", "file": "app/Sources/ProcessMemoryToolCore/LabWire.swift",
+     "old": "guard forms.isSubset(of: .all), memory.isSubset(of: .all) else { throw .payload }", "new": "guard forms.isSubset(of: .all) else { throw .payload }",
+     "expect": "killed", "filter": "ProcessMemoryTextKindsTests/testEveryChoiceGoesOverTheWireAndNothingElse"}
+  ]
+}

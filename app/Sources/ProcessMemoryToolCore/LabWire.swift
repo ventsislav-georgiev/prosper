@@ -40,7 +40,8 @@ package enum LabWire {
     /// #3559: what the tool may do (LabReach), in the opening.
     /// #3560: a word of its own for the end after ten minutes without a call.
     /// 14, #3570: a search, a list of regions and the texts can keep to changed pages, one byte more in the kinds of pages.
-    package static let version: UInt8 = 14
+    /// 15, #3564: a look for texts says which forms it keeps and whose memory it goes through, a byte each.
+    package static let version: UInt8 = 15
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
@@ -135,7 +136,7 @@ package enum LabWire {
         case .pathsStart(let wish): [18] + bytes(wish.target) + settings(wish.settings)
         case .pathsAnswer(let number, let goOn): [19] + bytes(number) + [goOn ? 1 : 0]
         case .paths(let from, let count, let size): [20] + bytes(from) + bytes(count) + [size]
-        case .textsStart(let wish): [21] + bytes(wish.number) + flags(wish.filter) + [UInt8(clamping: wish.least)] + text(wish.typed)
+        case .textsStart(let wish): [21] + bytes(wish.number) + [wish.forms.rawValue, wish.memory.rawValue] + flags(wish.filter) + [UInt8(clamping: wish.least)] + text(wish.typed)
         case .textsStop(let keeps): [22, keeps ? 1 : 0]
         case .texts(let number, let from, let count): [23] + bytes(number) + bytes(from) + bytes(count)
         }
@@ -564,9 +565,11 @@ private struct LabParts: SizesOnly {
         case 19: return .pathsAnswer(try number(UInt32.self), goOn: try flag())
         case 20: return .paths(from: try number(UInt64.self), count: try number(UInt16.self), bytes: try byte())
         case 21:
-            // Which lengths there are is for LabWork to say (makesSense).
-            let number = try self.number(UInt32.self), filter = try self.filter(), least = Int(try byte())
-            return .textsStart(MemoryTextsWish(number: number, filter: filter, least: least, typed: try text(LabWire.longestFilter)))
+            // Which lengths there are, and that there is a form and a kind of memory, is for LabWork to say (makesSense).
+            let number = try self.number(UInt32.self), forms = TextForms(rawValue: try byte()), memory = MemoryKinds(rawValue: try byte())
+            guard forms.isSubset(of: .all), memory.isSubset(of: .all) else { throw .payload }
+            let filter = try self.filter(), least = Int(try byte())
+            return .textsStart(MemoryTextsWish(number: number, forms: forms, memory: memory, filter: filter, least: least, typed: try text(LabWire.longestFilter)))
         case 22: return .textsStop(keeps: try flag())
         case 23: return .texts(number: try number(UInt32.self), from: try number(UInt64.self), count: try number(UInt16.self))
         default: throw .payload

@@ -121,8 +121,7 @@ public struct RegionFilter: Equatable, Sendable {
         guard writable.takes(entry.protection & VM_PROT_WRITE != 0), executable.takes(entry.protection & VM_PROT_EXECUTE != 0),
               copied.takes(entry.share == SM_COW) else { return false }
         if privateOnly, entry.isShared { return false }
-        // Parts of the shared libraries that lie in the program's own map.
-        return sharedCache || ![VM_MEMORY_SHARED_PMAP, VM_MEMORY_UNSHARED_PMAP].contains(Int32(bitPattern: entry.tag))
+        return sharedCache || !entry.isOfSharedCache
     }
 }
 
@@ -187,11 +186,14 @@ public final class MachReader: TargetMemory {
     /// The regions another filter takes.
     public func map(_ filter: RegionFilter) throws(ReadFault) -> MachMap { try map(steps: 1_000_000, filter) }
 
+    /// #3564: of those only the regions of these kinds.
+    package func map(_ filter: RegionFilter, _ memory: MemoryKinds) throws(ReadFault) -> MachMap { try map(steps: 1_000_000, filter, memory) }
+
     /// Each step but those into an inner map goes on above the last one, so the walk ends and gives no address twice,
     /// also while the program changes its map.
-    func map(steps: Int, _ other: RegionFilter? = nil) throws(ReadFault) -> MachMap {
+    func map(steps: Int, _ other: RegionFilter? = nil, _ memory: MemoryKinds = .all) throws(ReadFault) -> MachMap {
         let filter = other ?? filter
-        var found: [MachRegion] = []
+        var found: [MachRegion] = [], kinds = MemoryKindWalk()
         var changed = filter.changedOnly ? ChangedPages(pageSize: pageSize) { [task, pageSize] in task.calls.pages(task.port, $0, $1, pageSize) } : nil
         func map(isWhole: Bool) -> MachMap { MachMap(regions: changed?.found ?? found, isWhole: isWhole) }
         var at: UInt64 = 0, depth: UInt32 = 0
@@ -203,7 +205,7 @@ public final class MachReader: TargetMemory {
                 guard rc == KERN_INVALID_ADDRESS else { throw .unreadable }
                 return map(isWhole: true)
             }
-            if entry.isSubmap, filter.sharedCache, entry.depth < MachTask.deepest {
+            if entry.isSubmap, filter.sharedCache, memory.contains(.libraries), entry.depth < MachTask.deepest {
                 depth = entry.depth + 1
                 continue
             }
@@ -212,7 +214,8 @@ public final class MachReader: TargetMemory {
             let (sum, over) = entry.start.addingReportingOverflow(entry.size)
             let end = over ? .max : sum
             guard end > start else { return map(isWhole: false) }
-            if !entry.isSubmap, filter.takes(entry) {
+            let kind = kinds.take(entry, start..<end)
+            if !entry.isSubmap, memory.contains(kind), filter.takes(entry) {
                 let region = MachRegion(memory: MemoryRegion(start: start, size: end - start), protection: entry.protection, tag: entry.tag,
                                         isOutside: entry.isBacked || entry.isShared)
                 if changed == nil { found.append(region) } else { changed?.take(region, canTell: !entry.isBacked || entry.share == SM_COW) }

@@ -96,6 +96,10 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         let look = MemoryTextsWish(number: 3, least: 4, typed: "ab"), list = MemoryTextsPage(number: 3, count: 0, rows: [])
         XCTAssertEqual([MemoryAsk.findTexts(look), .stopTexts(keeps: true), .texts(number: 3, from: 4, count: 5)].map { call($0) }, [.textsStart(look), .textsStop(keeps: true), .texts(number: 3, from: 4, count: 5)])
         XCTAssertEqual(no(.findTexts(MemoryTextsWish(number: 3, least: 2))), .badTexts)
+        // #3564: nothing is chosen, or something there is not.
+        for (forms, memory) in [([], .all), (.all, []), (TextForms(rawValue: 5), .all), (.all, MemoryKinds(rawValue: 9))] as [(TextForms, MemoryKinds)] {
+            XCTAssertEqual(no(.findTexts(MemoryTextsWish(number: 3, forms: forms, memory: memory, filter: .usual, least: 4, typed: ""))), .badTexts)
+        }
         for (from, count) in [(-1, 1), (0, 70_000), (0, -1)] { XCTAssertEqual(no(.texts(number: 3, from: from, count: count)), .tooLong) }
         XCTAssertEqual(MemoryAnswer.of(.success(.texts(list))), .success(.texts(list)))
         let isAt = MemoryTextsProgress(number: 3, done: 1, all: 2, texts: 0), isThere = MemoryTextsFound(number: 3, count: 1, end: .done)

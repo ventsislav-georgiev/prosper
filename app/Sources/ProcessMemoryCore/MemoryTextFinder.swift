@@ -13,6 +13,8 @@ import Foundation
 /// - No byte is in two texts. Where a run of UTF-16 meets texts of UTF-8, it counts when they cover less than half of it, and then they do
 ///   not; else they count and it does not. Behind a run of UTF-16 that counts, a text of UTF-8 begins anew. A text of UTF-8 that has a
 ///   zero behind it and covers a run of UTF-16 from its beginning counts at once, and that run begins anew behind it.
+/// - #3564: a form that is not wanted changes nothing of this. What is a text and in which form is decided as if both were, then one of the
+///   other form is not kept and not counted. So bytes never become a text because a form is off, and both together are the two single looks.
 /// - The filter looks at a whole text, also behind what is shown of it, without regard to case, as the filter of a library's texts does.
 package struct MemoryTextFinder: PointerMapPrivate {
     package struct Place: Equatable, Sendable, PointerMapPrivate {
@@ -30,7 +32,7 @@ package struct MemoryTextFinder: PointerMapPrivate {
         package var form: TextForm { packed >> 31 == 1 ? .utf16 : .utf8 }
     }
 
-    private let limits: MemoryTextsLimits
+    private let limits: MemoryTextsLimits, forms: TextForms
     private var utf8: Run, utf16: Run
     /// The address after the last byte, while the next one may follow.
     private var next: UInt64?
@@ -55,10 +57,10 @@ package struct MemoryTextFinder: PointerMapPrivate {
     /// Bytes between two looks at whether it is still wanted.
     package static let stretch = 1 << 15
 
-    package init(least: Int, typed: String, limits: MemoryTextsLimits = .init()) {
+    package init(least: Int, typed: String, forms: TextForms, limits: MemoryTextsLimits = .init()) {
         let filter = typed.isEmpty ? nil : Filter(typed)
         (utf8, utf16) = (Run(.utf8, least, filter), Run(.utf16, least, filter))
-        self.limits = limits
+        (self.limits, self.forms) = (limits, forms)
     }
 
     /// More bytes. They go on where the last ones ended, or what was open ends. false: not wanted any more, or full.
@@ -190,7 +192,7 @@ package struct MemoryTextFinder: PointerMapPrivate {
     }
 
     private mutating func keep(_ text: Text) {
-        guard text.isWanted, full == nil else { return }
+        guard text.isWanted, forms.has(text.form), full == nil else { return }
         if places.count >= limits.texts { full = .texts }
         else if (places.count + 1) * MemoryLayout<Place>.stride > limits.bytes { full = .bytes }
         else { places.append(Place(text.range.lowerBound, text.range.upperBound - text.range.lowerBound, text.form, longest: limits.longest)) }

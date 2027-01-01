@@ -12,12 +12,15 @@ package struct MemoryTextsWish: Equatable, Sendable {
 
     /// Each start has another one, from 1 on. All that is said about it carries it, so an older answer is never one to a newer start.
     package let number: UInt32
+    /// #3564: what is kept, and whose memory is looked through, of the pages `filter` takes. At least one of each.
+    package let forms: TextForms, memory: MemoryKinds
     package let filter: RegionFilter
     package let least: Int
     /// Empty: all texts.
     package let typed: String
-    package init(number: UInt32, filter: RegionFilter = .usual, least: Int = usualLeast, typed: String = "") {
-        (self.number, self.filter, self.least, self.typed) = (number, filter, least, typed)
+    /// Nothing has a usual value here: whoever asks says all of it.
+    package init(number: UInt32, forms: TextForms, memory: MemoryKinds, filter: RegionFilter, least: Int, typed: String) {
+        (self.number, self.forms, self.memory, self.filter, self.least, self.typed) = (number, forms, memory, filter, least, typed)
     }
 
     /// The writable memory of the program's own, or also what it can only read.
@@ -28,7 +31,10 @@ package struct MemoryTextsWish: Equatable, Sendable {
     }
 
     /// Both ends ask it.
-    package var makesSense: Bool { number > 0 && Self.leasts.contains(least) && typed.unicodeScalars.count <= Self.longestTyped }
+    package var makesSense: Bool {
+        number > 0 && Self.leasts.contains(least) && typed.unicodeScalars.count <= Self.longestTyped
+            && !forms.isEmpty && forms.isSubset(of: .all) && !memory.isEmpty && memory.isSubset(of: .all)
+    }
 }
 
 package struct MemoryTextsProgress: Equatable, Sendable {

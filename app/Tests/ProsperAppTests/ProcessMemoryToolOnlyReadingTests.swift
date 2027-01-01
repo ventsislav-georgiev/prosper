@@ -41,7 +41,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
                 return try MachWriter(port: port, expecting: target)
             }
             system.textSource = { _ in
-                MemoryTextsJob.Source(memory: memory, map: { _ throws(ReadFault) in
+                MemoryTextsJob.Source(memory: memory, map: { _, _ throws(ReadFault) in
                     MachMap(regions: try memory.regions().map { MachRegion(memory: $0, protection: 3, tag: 1) }, isWhole: true)
                 })
             }
@@ -261,6 +261,18 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         try it.opened()
         it.ends.value?()
         try it.assertOver(.failed(.targetEnded))
+    }
+
+    /// #3564: a tool that only reads takes a form and a kind of memory.
+    func testALookOfOneFormAndKind() throws {
+        let it = try Rig(tempDir())
+        defer { it.end() }
+        try it.opened()
+        for (number, forms, count) in [(1, .utf16, 0), (2, .utf8, 1)] as [(UInt32, TextForms, UInt64)] {
+            let wish = MemoryTextsWish(number: number, forms: forms, memory: .own, filter: .all, least: 5, typed: "")
+            XCTAssertEqual(try it.ask(number, .textsStart(wish)), .started)
+            XCTAssertEqual(try it.next(), .news(.textsFound(MemoryTextsFound(number: number, count: count, end: .done))))
+        }
     }
 
     func testStopWhileTextsAreLookedForEndsIt() throws {
@@ -494,7 +506,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
         func problem(_ bytes: [UInt8]) -> StageDecoder.Problem? { do throws(StageDecoder.Problem) { _ = try read(bytes); return nil } catch { return error } }
         // 4 for the length, version, message; then pid, unique number, version of the program, session.
         let place = 4 + 2 + 4 + 8 + 4 + 1
-        XCTAssertEqual(LabWire.version, 14)
+        XCTAssertEqual(LabWire.version, 15)
         for reach in LabReach.allCases {
             let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "Prosper", session: .none, reach: reach)), frame = LabWire.frame(open)
             XCTAssertEqual(try read(frame), open)

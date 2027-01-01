@@ -13,8 +13,12 @@ package struct MapEntry: Equatable, Sendable {
     /// a file only this program has mapped counts as private.
     var isBacked = false
     package var depth: UInt32 = 0
+    /// #3564: where in its file it begins; 0 too once the program has changed a page of it.
+    var offset: UInt64 = 0
 
     var isShared: Bool { [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(share) }
+    /// A part of the shared libraries that lies in the program's own map.
+    var isOfSharedCache: Bool { [VM_MEMORY_SHARED_PMAP, VM_MEMORY_UNSHARED_PMAP].contains(Int32(bitPattern: tag)) }
 }
 
 /// #3052: the kernel calls of the reader and the writer, and the only place that makes them. Each works on a port it is
@@ -49,7 +53,7 @@ package struct MachCalls: Sendable {
         }
         return (rc, MapEntry(start: start, size: size, protection: info.protection, tag: info.user_tag,
                              share: Int32(info.share_mode), isSubmap: info.is_submap != 0, isBacked: info.external_pager != 0,
-                             depth: depth))
+                             depth: depth, offset: info.offset))
     }
 
     /// #3570: what the kernel says of each of so many pages from the address on (VM_PAGE_QUERY_ in mach/vm_statistics.h), as many as

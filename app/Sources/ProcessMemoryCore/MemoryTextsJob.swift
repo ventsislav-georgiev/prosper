@@ -6,12 +6,12 @@ package final class MemoryTextsJob: @unchecked Sendable, PointerMapPrivate {
     /// The program. A seam: a test replaces single calls.
     package struct Source: Sendable, PointerMapPrivate {
         var memory: any TargetMemory
-        var map: @Sendable (RegionFilter) throws(ReadFault) -> MachMap
+        var map: @Sendable (RegionFilter, MemoryKinds) throws(ReadFault) -> MachMap
         package init(_ reader: MachReader) {
             memory = reader
-            map = { filter throws(ReadFault) in try reader.map(filter) }
+            map = { filter, memory throws(ReadFault) in try reader.map(filter, memory) }
         }
-        init(memory: any TargetMemory, map: @escaping @Sendable (RegionFilter) throws(ReadFault) -> MachMap) { (self.memory, self.map) = (memory, map) }
+        init(memory: any TargetMemory, map: @escaping @Sendable (RegionFilter, MemoryKinds) throws(ReadFault) -> MachMap) { (self.memory, self.map) = (memory, map) }
     }
 
     package enum Outcome: Sendable, PointerMapPrivate {
@@ -39,11 +39,11 @@ package final class MemoryTextsJob: @unchecked Sendable, PointerMapPrivate {
 
     package func run() -> Outcome {
         let map: MachMap
-        do throws(ReadFault) { map = try source.map(wish.filter) } catch { return error == .targetGone ? .gone : .stopped(.unreadable) }
+        do throws(ReadFault) { map = try source.map(wish.filter, wish.memory) } catch { return error == .targetGone ? .gone : .stopped(.unreadable) }
         let ranges = AddressRange.joined(map.regions.map(\.memory))
         guard !ranges.isEmpty else { return .stopped(map.isWhole ? .nothingToRead : .unreadable) }
         lock.withLock { all = ranges.reduce(0) { $0 + $1.size } }   // they do not overlap, so the sum fits
-        var finder = MemoryTextFinder(least: wish.least, typed: wish.typed, limits: limits), notRead: UInt64 = 0
+        var finder = MemoryTextFinder(least: wish.least, typed: wish.typed, forms: wish.forms, limits: limits), notRead: UInt64 = 0
         let room = UnsafeMutableRawBufferPointer.allocate(byteCount: Self.piece, alignment: 16)
         defer { room.deallocate() }
         work: for range in ranges {

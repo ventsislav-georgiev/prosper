@@ -23,7 +23,7 @@ final class ProcessMemoryToolTextsTests: XCTestCase {
                 guard let count = try? target.read(address, into: buffer), count == buffer.count else { return (KERN_INVALID_ADDRESS, 0) }
                 return (KERN_SUCCESS, UInt64(count))
             }
-            let source = MemoryTextsJob.Source(memory: target, map: { [target, filters, holds, stop] filter throws(ReadFault) in
+            let source = MemoryTextsJob.Source(memory: target, map: { [target, filters, holds, stop] filter, _ throws(ReadFault) in
                 filters.change { $0.append(filter) }
                 if holds.change({ defer { $0 = false }; return $0 }) { stop.hold() }
                 return MachMap(regions: try target.regions().map { MachRegion(memory: $0, protection: 3, tag: 1) }, isWhole: true)
@@ -142,7 +142,8 @@ final class ProcessMemoryToolTextsTests: XCTestCase {
 
     func testWrongWishesLimitsAndTheEndOfTheProgram() throws {
         let rig = try Rig(tempDir(), limits: MemoryTextsLimits(texts: 2))
-        for wish in [MemoryTextsWish(number: 0), MemoryTextsWish(number: 1, least: 2), MemoryTextsWish(number: 1, least: 65), MemoryTextsWish(number: 1, typed: String(repeating: "a", count: 65))] {
+        for wish in [MemoryTextsWish(number: 1, forms: [], memory: .all, filter: .usual, least: 5, typed: ""), MemoryTextsWish(number: 1, forms: .all, memory: [], filter: .usual, least: 5, typed: ""),
+                     MemoryTextsWish(number: 0), MemoryTextsWish(number: 1, least: 2), MemoryTextsWish(number: 1, least: 65), MemoryTextsWish(number: 1, typed: String(repeating: "a", count: 65))] {
             XCTAssertEqual(try rig.work.answer(.textsStart(wish)), .refused(.badTexts), "\(wish)")
         }
         XCTAssertEqual(rig.filters.value.count, 0, "nothing was looked at")

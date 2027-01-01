@@ -753,7 +753,7 @@ final class ProcessLabSession: ObservableObject {
         if lastTexts == 0 { lastTexts = 1 }
         let number = lastTexts
         textsNumber = number
-        ask(.findTexts(MemoryTextsWish(number: number, filter: MemoryTextsWish.pages(readOnlyToo: readOnlyToo), least: least, typed: typed))) { session, answer in
+        ask(.findTexts(MemoryTextsWish(number: number, forms: .all, memory: .all, filter: MemoryTextsWish.pages(readOnlyToo: readOnlyToo), least: least, typed: typed))) { session, answer in
             switch answer {
             case .success(.started), .failure(.over): break
             case .success: session.disagree()
