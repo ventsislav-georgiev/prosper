@@ -230,7 +230,7 @@ public enum KeptValue {
         (0..<kind.size).map { UInt8(truncatingIfNeeded: bits >> (8 * UInt64($0))) }
     }
 
-    private static func bytes(of number: Number, _ kind: ValueType) -> [UInt8] {
+    static func bytes(of number: Number, _ kind: ValueType) -> [UInt8] {
         switch number {
         case .whole(let value): bytes(ofBits: UInt64(truncatingIfNeeded: value), kind)
         case .decimal(let value) where kind == .float: bytes(ofBits: UInt64(Float(value).bitPattern), kind)

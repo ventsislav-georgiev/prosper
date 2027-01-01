@@ -60,6 +60,12 @@ struct FormulaRun: ~Copyable {
         return answers[0] & ~lost & (count < 64 ? (1 << UInt64(count)) - 1 : .max)
     }
 
+    /// #3539: what a formula that gives a number makes of the first place, as bits; nil where a step has no answer.
+    mutating func number(in number: Int) -> UInt64? {
+        _ = hits(from: 0, count: 1)
+        return lost & 1 == 0 ? row(number)[0] : nil
+    }
+
     // MARK: Loading
 
     private mutating func load(_ bytes: UnsafeRawPointer, _ slot: Int, _ count: Int, _ to: Int) {

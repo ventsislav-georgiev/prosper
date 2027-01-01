@@ -73,6 +73,11 @@ public struct ScanFormula: Equatable, Sendable {
         let a: Int, b: Int, to: Int
     }
 
+    struct Gives: Equatable, Sendable {
+        let row: Int
+        let how: Reckoning
+    }
+
     /// The rows of numbers: the value, the one before, those typed, then results.
     static let valueRow = 0, beforeRow = 1, firstTyped = 2
 
@@ -84,9 +89,11 @@ public struct ScanFormula: Equatable, Sendable {
     let numbers: [UInt64]
     /// All rows of numbers, and those of answers. The last answer is in the first of them.
     let rows: Int, answers: Int
+    /// #3539: of a formula that gives a number and no answer: the row it ends in, and how it is kept there.
+    let gives: Gives?
 
-    init(type: ValueType, usesBefore: Bool, steps: [Step], numbers: [UInt64], results: Int, answers: Int) {
-        (self.type, self.usesBefore, self.steps, self.numbers) = (type, usesBefore, steps, numbers)
+    init(type: ValueType, usesBefore: Bool, steps: [Step], numbers: [UInt64], results: Int, answers: Int, gives: Gives? = nil) {
+        (self.type, self.usesBefore, self.steps, self.numbers, self.gives) = (type, usesBefore, steps, numbers, gives)
         (rows, self.answers) = (Self.firstTyped + numbers.count + results, answers)
     }
 }

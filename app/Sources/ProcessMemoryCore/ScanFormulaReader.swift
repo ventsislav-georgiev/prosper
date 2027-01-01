@@ -7,6 +7,13 @@ extension ScanFormula {
         var parser = FormulaParser(tokens, end: text.utf16.count, type: type, isFirst: isFirst)
         self = try parser.formula()
     }
+
+    /// #3539: a formula that gives a number, for `OwnType`. It asks for `value` only.
+    init(number text: String, type: ValueType) throws(FormulaMistake) {
+        let tokens = try FormulaLexer.tokens(text)
+        var parser = FormulaParser(tokens, end: text.utf16.count, type: type, isFirst: true)
+        self = try parser.formula(givesNumber: true)
+    }
 }
 
 private struct FormulaToken {
@@ -128,11 +135,11 @@ private struct FormulaParser {
     /// Where something is missing.
     private var gap: Range<Int> { (next?.range.lowerBound ?? end)..<(next?.range.lowerBound ?? end) }
 
-    mutating func formula() throws(FormulaMistake) -> ScanFormula {
+    mutating func formula(givesNumber: Bool = false) throws(FormulaMistake) -> ScanFormula {
         guard !tokens.isEmpty else { throw FormulaMistake(reason: .empty, range: end..<end) }
         var all = try either()
         if let token = next { throw leftOver(token) }
-        all = try Self.question(all)
+        all = try givesNumber ? Self.number(all) : Self.question(all)
         guard usesValue || usesBefore else { throw FormulaMistake(reason: .asksNothing, range: all.range) }
         let typed = numbers.count
         func row(_ place: Place) -> Int {
@@ -151,7 +158,8 @@ private struct FormulaParser {
             default: ScanFormula.Step(act: step.act, how: step.how, a: row(step.a), b: row(step.b), to: row(step.to))
             }
         }
-        return ScanFormula(type: type, usesBefore: usesBefore, steps: steps, numbers: numbers, results: mostResults, answers: mostAnswers)
+        let gives = givesNumber ? ScanFormula.Gives(row: row(all.place), how: all.kind == .whole ? whole : .decimal) : nil
+        return ScanFormula(type: type, usesBefore: usesBefore, steps: steps, numbers: numbers, results: mostResults, answers: mostAnswers, gives: gives)
     }
 
     /// What stands where a sign, a closing bracket or the end belongs.

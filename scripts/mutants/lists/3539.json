@@ -1,0 +1,70 @@
+{
+ "entry": 3539,
+ "filter": "OwnTypeTests",
+ "mutants": [
+  {
+   "name": "m1_a_value_that_is_never_shown_is_written",
+   "file": "app/Sources/ProcessMemoryCore/OwnType.swift",
+   "old": "let got = KeptValue.number(again, shown), Self.isSame(got, wanted) else",
+   "new": "let got = KeptValue.number(again, shown), Self.isSame(got, got) else",
+   "filter": "OwnTypeTests/testWhatCannotBeShownOrTypedIsAMiss",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_turned_bytes_are_read_as_they_lie",
+   "file": "app/Sources/ProcessMemoryCore/OwnType.swift",
+   "old": "isTurned ? bytes.reversed() : bytes",
+   "new": "bytes",
+   "filter": "OwnTypeTests/testAValueIsShownAndTyped",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_a_place_without_an_answer_gives_a_number",
+   "file": "app/Sources/ProcessMemoryCore/ScanFormulaRun.swift",
+   "old": "return lost & 1 == 0 ? row(number)[0] : nil",
+   "new": "return row(number)[0]",
+   "filter": "OwnTypeTests/testWhatCannotBeShownOrTypedIsAMiss",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_the_value_may_stand_in_two_places",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypeBack.swift",
+   "old": "guard step.a == row || isNumberFirst, typed.contains(other) else { return nil }",
+   "new": "guard step.a == row || isNumberFirst else { return nil }\n                if !typed.contains(other) { row = step.to; continue }",
+   "filter": "OwnTypeTests/testTheWayBackIsWorkedOut",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_a_formula_that_goes_down_is_taken_as_going_up",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypeBack.swift",
+   "old": "if isBelow { rises.toggle() }",
+   "new": "_ = isBelow",
+   "filter": "OwnTypeTests/testTheSearchFindsWhatAPlainLoopFinds",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_not_takes_places_without_an_answer",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypeSearch.swift",
+   "old": "!isTurnedForReal, hasAnswersEverywhere {",
+   "new": "!isTurnedForReal {",
+   "filter": "OwnTypeTests/testTheEndsOfTheWidestTypes",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_the_sign_of_turned_bytes_is_lost",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypeSearch.swift",
+   "old": "let byte = at == 0 && hasSign ?",
+   "new": "let byte = at == 0 && !hasSign && hasSign ?",
+   "filter": "OwnTypeTests/testTheSearchFindsWhatAPlainLoopFinds",
+   "expect": "killed"
+  },
+  {
+   "name": "m8_entries_are_looked_at_without_an_end",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypeFile.swift",
+   "old": "guard all.count < Self.limit, number <= Self.looked else {",
+   "new": "guard all.count < Self.limit else {",
+   "filter": "OwnTypeTests/testNoMoreThanSoManyAreKeptAndLookedAt",
+   "expect": "killed"
+  }
+ ]
+}
