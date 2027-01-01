@@ -1,0 +1,18 @@
+{
+  "entry": 3542,
+  "filter": "LuaNextWorkTests",
+  "mutants": [
+    {"name": "m1_removed_array_entries_are_walked_for_nothing", "file": "app/Sources/CLua/ltable.c",
+     "old": "      chargegone(L, from, i);  /* array part */", "new": "",
+     "expect": "killed", "filter": "LuaNextWorkTests/testTheDefaultBudgetEndsALoopOverRemovedArrayEntries", "note": "the loop ends by itself after 1,915 walks"},
+    {"name": "m2_removed_hash_entries_are_walked_for_nothing", "file": "app/Sources/CLua/ltable.c",
+     "old": "      chargegone(L, from, i);  /* hash part */", "new": "",
+     "expect": "killed", "filter": "LuaNextWorkTests/testTheDefaultBudgetEndsALoopOverRemovedHashEntries", "note": "the loop ends by itself after 1,915 walks"},
+    {"name": "m3_an_emptied_table_is_walked_for_nothing", "file": "app/Sources/CLua/ltable.c",
+     "old": "  chargegone(L, from, i);  /* the end */", "new": "",
+     "expect": "killed", "filter": "LuaNextWorkTests/testTheDefaultBudgetEndsALoopOverAnEmptiedTable", "note": "the loop ends by itself after 1,915 walks"},
+    {"name": "m4_the_walk_is_charged_but_never_raises", "file": "app/Sources/CLua/ltable.c",
+     "old": "      clua_work(L, ((i) - (from)) / CLUA_WORK_GONE_SLOTS, 1); }", "new": "      clua_work_nostate(((i) - (from)) / CLUA_WORK_GONE_SLOTS, 1); }",
+     "expect": "killed", "filter": "LuaNextWorkTests/testAStopIsHeardWhileNextWalks", "note": "table.unpack goes on to its end: 26 million units are charged"}
+  ]
+}

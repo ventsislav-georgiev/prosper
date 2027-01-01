@@ -136,6 +136,10 @@ void         clua_pushhostfunction(lua_State *L, lua_CFunction f);
 /* #1173 (table.unpack charges CLUA_WORK_VALUE per value: 2.7) */
 #define CLUA_WORK_VARARG          1     /* one value copied by a vararg expansion (0.9-1.2) */
 #define CLUA_WORK_HOP             7     /* #3536: one table of an __index or __newindex chain (7; lvm.c charges every four) */
+/* #3542: the empty slots of a table that one call of next (also through pairs) walks over, per unit (0.25-0.3 each);
+** up to CLUA_WORK_GONE_FREE in one call are free (ltable.c). */
+#define CLUA_WORK_GONE_SLOTS      2
+#define CLUA_WORK_GONE_FREE       64
 /* Charge count * weight units (saturating). Raises "execution budget exceeded" when the armed limit is passed and
 ** leaves the budget spent; in a watched call one charge above CLUA_WATCH_ONE raises and leaves the budget as it was
 ** (#3536); does nothing when no budget is armed or the cap is off (state setup, host functions).

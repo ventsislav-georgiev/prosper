@@ -352,24 +352,39 @@ static unsigned int findindex (lua_State *L, Table *t, TValue *key,
 }
 
 
+/*
+** #3542: charge for the empty slots from 'from' to 'i' that luaH_next walked
+** over. May raise: the key on the stack is still the caller's and nothing is
+** written yet.
+*/
+#define chargegone(L,from,i)  \
+  { if (l_unlikely((i) - (from) > CLUA_WORK_GONE_FREE))  \
+      clua_work(L, ((i) - (from)) / CLUA_WORK_GONE_SLOTS, 1); }
+
+
 int luaH_next (lua_State *L, Table *t, StkId key) {
   unsigned int asize = luaH_realasize(t);
   unsigned int i = findindex(L, t, s2v(key), asize);  /* find original key */
+  unsigned int from = i;  /* #3542 */
   for (; i < asize; i++) {  /* try first array part */
     if (!isempty(&t->array[i])) {  /* a non-empty entry? */
+      chargegone(L, from, i);  /* array part */
       setivalue(s2v(key), i + 1);
       setobj2s(L, key + 1, &t->array[i]);
       return 1;
     }
   }
+  from -= asize;  /* as 'i': may wrap, the difference stays */
   for (i -= asize; cast_int(i) < sizenode(t); i++) {  /* hash part */
     if (!isempty(gval(gnode(t, i)))) {  /* a non-empty entry? */
       Node *n = gnode(t, i);
+      chargegone(L, from, i);  /* hash part */
       getnodekey(L, s2v(key), n);
       setobj2s(L, key + 1, gval(n));
       return 1;
     }
   }
+  chargegone(L, from, i);  /* the end */
   return 0;  /* no more elements */
 }
 

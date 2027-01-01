@@ -227,6 +227,9 @@ tag from the now-released section and put it on the new top draft.
   button, or View > Enter Full Screen. Escape brings the window back to its size from before. (#3538)
 - For people who write extensions: a script that reads or writes through long chains of tables (`__index`,
   `__newindex`) is now held to its budget; classes with a few levels run as fast as before. (#3536)
+- Extensions: `next` and `pairs` now count the removed entries they walk over toward the budget of a call, so a loop
+  over a large emptied table ends with "execution budget exceeded" instead of running for minutes. Ordinary loops are
+  as fast as before. (#3542)
 
 ## v2.215.0
 
