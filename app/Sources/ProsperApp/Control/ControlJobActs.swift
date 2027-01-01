@@ -79,7 +79,7 @@ enum ControlJobActs {
         throw ControlError(reading.unread.isEmpty && reading.untold.isEmpty ? "no job has this label: ask jobs.list" : "no job has this label, but not all jobs could be read: try again")
     }
 
-    /// What the person was shown, and all else that its file says.
+    /// The file, the program and its arguments, as the person was asked about them.
     private static func isSame(_ now: LaunchJob, _ asked: LaunchJob) -> Bool {
         now.plist == asked.plist && now.program == asked.program && now.signedPath == asked.signedPath && now.arguments == asked.arguments
     }
