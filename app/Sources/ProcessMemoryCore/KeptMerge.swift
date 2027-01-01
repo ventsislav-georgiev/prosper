@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Rows are the same when they lie at the same place, wherever in the tree; one that counts from the row above, and a group (by
 /// its name and what its file says it has lost), only below the same row. Pointer rows also need the same steps. Several rows can
-/// lie at one place: first those that are equal find each other, then those of the same type, then the others.
+/// lie at one place, and what a row hands on to those below it makes it no other one: first those that are equal find each other, then those of the same type, then the others.
 public struct KeptMerge: Equatable, Sendable {
     /// For the rows that are at the same place and not equal.
     public enum Choice: CaseIterable, Sendable { case mine, theirs }
@@ -144,6 +144,7 @@ private struct KeptMatch {
         let name: String
         let color: KeptColor?
         let isInPanel: Bool
+        // Not `below` (#3508): of rows that differ in it alone the own one stays as it is.
         let show: KeptShow?
         let choices: [KeptChoice]
 

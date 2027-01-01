@@ -85,6 +85,8 @@ final class ProcessLabHand {
     private(set) var lost: [KeptID: KeptMiss] = [:]
     /// #3488: holds that go to where their pointers lead now, until the tool has let go of the old address.
     private var moving: Set<UInt32> = []
+    /// #3508: held rows that are let go only to be held again at once: for what stands below them they are held all the time.
+    private var staying: Set<KeptID> = []
     /// Rows whose box was pressed, until the answer.
     private(set) var pressed: Set<KeptID> = []
     private(set) var left: Left?
@@ -132,7 +134,7 @@ final class ProcessLabHand {
         turn += 1
         (jobs, waiting, isBusy) = ([], [], false)
         // What was held went with the yes (`hear`).
-        (lost, pressed, left, going, addresses, moving) = ([:], [], nil, [:], [], [])
+        (lost, pressed, left, going, addresses, moving, staying) = ([:], [], nil, [:], [], [], [])
         for one in results { one.steps.forgetValues() }
         results = []
         kept.show()
@@ -193,11 +195,14 @@ final class ProcessLabHand {
     }
 
     private func change(_ ids: Set<KeptID>, to text: String, locale: Locale, in box: any ProcessLabWritten, from: ProcessLabChangeFrom, press: ProcessLabPress? = nil) {
+        // #3508: a group that hands the value on has none itself, and is not one of those that cannot take it.
+        let below = box.list.rowsBelow(ids, passing: .changes)
+        let own = ids.filter { box.list[$0].map { !$0.isGroup || !$0.below.contains(.changes) } ?? true }, ids = own.union(below)
         (left, lost) = (nil, lost.filter { !ids.contains($0.key) })
         let stops = press != nil
         var trial = box.list
         do throws(KeptRefusal) {
-            let plan = try trial.plan(text, for: ids, locale: locale, stops: stops)
+            let plan = try trial.plan(text, for: own.isEmpty ? ids : own, locale: locale, stops: stops)
             // A value that was not read yet is read before it is written; a hotkey never counts from the one on screen, which may be old.
             if press == nil, plan.writes.isEmpty, let why = plan.missed.map(\.reason).first(where: { $0 != .notRead }) { return box.say(KeptWords.miss(why)) }
         } catch {
@@ -337,6 +342,13 @@ final class ProcessLabHand {
         }
         mark(Set(todo.map(\.row)), in: box)
         let before = box === kept ? holds.filter { hold in todo.contains { $0.row == hold.key } } : [:]
+        staying.formUnion(before.keys)
+        defer {
+            if !before.isEmpty {
+                staying.subtract(before.keys)
+                kept.show()
+            }
+        }
         // The tool would put the held value back over the new one.
         await letGo(before.values.map(\.number))
         for _ in 0..<(over == nil ? 1 : Self.tries) where !todo.isEmpty {
@@ -361,7 +373,7 @@ final class ProcessLabHand {
             todo = again
         }
         guard turn == mine else { return nil }
-        for (row, write) in written { if case .done(let old)? = answers[row] { press?.back = (write.address, old, write.kind); press?.follows = box.list.way(of: row) != nil } }
+        for (row, write) in written { if case .done(let old)? = answers[row] { press?.backs.append(.init(row: row, address: write.address, old: old, kind: write.kind, follows: box.list.way(of: row) != nil)) } }
         let plan = plan.with(Array(written.values))
         let report = box.edit { $0.finish(plan, answers) }
         mark([], in: box)
@@ -437,9 +449,10 @@ final class ProcessLabHand {
     func release(_ press: ProcessLabPress) {
         enqueue { [weak self] in
             guard let self else { return }
-            if let back = press.back { return await putBack(press, back.address, back.old, back.kind) }
+            if !press.backs.isEmpty { return await putBack(press) }
             // A value that was held before the press stays held.
             guard press.isHold, !press.wasHeld, let hold = holds[press.row] else { return }
+            await letGo(press.below.reversed().compactMap { self.holds[$0]?.number })
             await letGo([hold.number])
             kept.show()
         }
@@ -450,23 +463,36 @@ final class ProcessLabHand {
 
     /// Over whatever lies there by now, also when the row was deleted meanwhile. Then the act of the press has done nothing any
     /// more, and its step goes.
-    private func putBack(_ press: ProcessLabPress, _ address: UInt64, _ old: [UInt8], _ kind: KeptKind) async {
-        let mine = turn, hold = holds[press.row], act = ProcessLabAct(.hotkey), show = kept.list[press.row]?.data.flatMap { $0.kind == kind ? $0.show : nil } ?? .usual
+    private func putBack(_ press: ProcessLabPress) async {
+        let mine = turn, act = ProcessLabAct(.hotkey)
+        var isDone = true
+        for back in press.backs {
+            isDone = await putBack(back, act) && isDone
+            guard turn == mine else { return }
+        }
+        if isDone, let number = press.step?.number, kept.edit({ $0.dropStep(number) }) { kept.steps.forget(press.step?.link) }
+        kept.show()
+    }
+
+    /// Of one row. false: it was not put back, or the program is gone.
+    private func putBack(_ back: ProcessLabPress.Back, _ act: ProcessLabAct) async -> Bool {
+        let mine = turn, hold = holds[back.row], (address, old, kind) = (back.address, back.old, back.kind)
+        let show = kept.list[back.row]?.data.flatMap { $0.kind == kind ? $0.show : nil } ?? .usual
         // The tool would put the held value back over the old one.
         if let hold { await letGo([hold.number]) }
-        guard turn == mine, let values = await session.values([MemorySpot(address: address, count: old.count)]), turn == mine else { return }
+        guard turn == mine, let values = await session.values([MemorySpot(address: address, count: old.count)]), turn == mine else { return false }
         var now = values.first ?? nil, why: KeptMiss? = now == nil ? .cannotBeRead : .otherValueThere
         for _ in 0..<Self.tries {
             guard let there = now, why == .otherValueThere else { break }
-            if press.follows {
-                guard await follow([press.row], in: kept) else { return }
+            if back.follows {
+                guard await follow([back.row], in: kept) else { return false }
                 // Nobody can follow the pointers of a row that is gone.
-                guard kept.list.address(of: press.row) == .at(address) else {
-                    why = kept.list[press.row] == nil ? .nowhere(.notFollowed) : .leadsElsewhere
+                guard kept.list.address(of: back.row) == .at(address) else {
+                    why = kept.list[back.row] == nil ? .nowhere(.notFollowed) : .leadsElsewhere
                     break
                 }
             }
-            guard let answer = await session.change([ProcessLabWrite(change: MemoryChange(address: address, new: kind.joined(old, over: there), expected: there), kind: kind, show: show)], act), turn == mine else { return }
+            guard let answer = await session.change([ProcessLabWrite(change: MemoryChange(address: address, new: kind.joined(old, over: there), expected: there), kind: kind, show: show)], act), turn == mine else { return false }
             switch answer {
             case .failure(let no): why = no == .onlyReading ? .stopped : .refused
             case .success(let all):
@@ -479,12 +505,11 @@ final class ProcessLabHand {
             }
         }
         if let why { kept.say("The value from before the hotkey was not put back. " + KeptWords.miss(why)) }
-        else if let number = press.step?.number, kept.edit({ $0.dropStep(number) }) { kept.steps.forget(press.step?.link) }
-        if kept.list[press.row]?.data != nil {
-            guard await read([press.row], in: kept) else { return }
-            if let hold, session.changing == .yes, case .bytes(let bytes)? = kept.list.state(of: press.row) { await start([press.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)], hold.from, [press.row: hold.number]) }
+        if kept.list[back.row]?.data != nil {
+            guard await read([back.row], in: kept) else { return false }
+            if let hold, session.changing == .yes, case .bytes(let bytes)? = kept.list.state(of: back.row) { await start([back.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)], hold.from, [back.row: hold.number]) }
         }
-        kept.show()
+        return why == nil
     }
 
     // MARK: the list of changes (#3503)
@@ -581,31 +606,33 @@ final class ProcessLabHand {
 
     // MARK: holding
 
-    /// For all of these rows. nil: let go.
+    /// For all of these rows. nil: let go. #3508: with them go the rows below, where a row says so.
     func hold(_ ids: Set<KeptID>, _ way: KeptHoldWay?, from: ProcessLabChangeFrom = .list, press: ProcessLabPress? = nil) {
         func no(_ text: String?) {
             kept.say(text)
             press?.end(false)
         }
-        let ids = ids.filter { kept.list[$0]?.data != nil }
-        lost = lost.filter { !ids.contains($0.key) }
-        guard let way else { return letGo(rows: ids, press: press) }
-        guard !ids.isEmpty else { return no(KeptWords.miss(.group)) }
+        let above = ids.filter { kept.list[$0] != nil }, ids = above.filter { kept.list[$0]?.data != nil }, option: KeptBelow = way == nil ? .letsGo : .holds
+        let below = kept.list.rowsBelow(above, passing: option), all = ids.union(below)
+        lost = lost.filter { !all.contains($0.key) }
+        guard !all.isEmpty else { return no(KeptTableWords.nothingHeld(above.compactMap { kept.list[$0]?.below }, option)) }
+        guard let way else { return letGo(rows: ids, below, press: press) }
         if ids.contains(where: { kept.list[$0]?.data.flatMap { way.way($0.kind) } == nil }) { return no(Self.onlyNumbers) }
         if ids.contains(where: { kept.list[$0]?.data?.kind.size ?? 0 > MemoryHold.longest }) {
             return no("A value of more than \(MemoryHold.longest.formatted(.number.locale(kept.locale))) bytes cannot be held.")
         }
         guard Set(holds.keys).union(ids).count <= MemoryHold.most else { return no(MemoryNo.tooManyHolds.words) }
         kept.say(nil)
-        pressed.formUnion(ids)
+        pressed.formUnion(all)
         kept.show()
         act { [weak self] isAllowed in
             guard let self else { return }
             defer {
-                pressed.subtract(ids)
+                pressed.subtract(all)
                 kept.show()
                 if let press { press.end(holds[press.row]?.isOnItsWay == false) }
             }
+            let mine = turn
             guard isAllowed, await follow(ids, in: kept), await read(ids, in: kept) else { return }
             let old = ids.compactMap { self.holds[$0]?.number }
             press?.wasHeld = !old.isEmpty
@@ -615,28 +642,84 @@ final class ProcessLabHand {
             let nowhere = ids.compactMap { id -> PlaceFault? in if self.kept.list.way(of: id) != nil, case .nowhere(let fault)? = self.kept.list.address(of: id) { fault } else { nil } }.first
             await start(rows, press == nil ? from : .hotkey)
             if isMissing { kept.say("What cannot be read cannot be held." + (nowhere.map { " " + PlaceWords.fault($0) } ?? "")) }
+            guard turn == mine else { return }
+            // Those below after the row itself, and none below a row that is not held.
+            let over = above.filter { self.kept.list[$0]?.isGroup == true || self.holds[$0] != nil }
+            await hold(below: kept.list.rowsBelow(over, passing: .holds).filter { all.contains($0) && !ids.contains($0) }, from, press)
         }
+    }
+
+    /// #3508: what can be held of these, in their order, as if each box had been pressed. The others are counted in one sentence.
+    private func hold(below rows: [KeptID], _ from: ProcessLabChangeFrom, _ press: ProcessLabPress?) async {
+        let rows = rows.filter { holds[$0] == nil }
+        guard !rows.isEmpty, await follow(Set(rows), in: kept), await read(Set(rows), in: kept) else { return }
+        var new: [KeptID: ([UInt8], KeptHoldWay)] = [:], order: [KeptID] = []
+        for id in rows where canBeHeld(id) && holds.count + order.count < MemoryHold.most {
+            guard case .bytes(let bytes)? = kept.list.state(of: id) else { continue }
+            new[id] = (bytes, .still)
+            order.append(id)
+        }
+        await start(new, press == nil ? from : .hotkey, order: order)
+        press?.below = order.filter { holds[$0] != nil }
+        // The tool has said why it took none.
+        guard order.allSatisfy({ holds[$0] != nil }), order.count < rows.count else { return }
+        kept.say([kept.problem, KeptTableWords.left(rows.count - order.count, of: rows.count, locale: kept.locale)].compactMap { $0 }.joined(separator: " "))
+    }
+
+    /// By what is known now: not of too many bytes, and somewhere.
+    private func canBeHeld(_ id: KeptID) -> Bool {
+        guard let kind = kept.list[id]?.data?.kind, kind.size <= MemoryHold.longest, kept.list.state(of: id) != .cannotBeRead else { return false }
+        return switch kept.list.address(of: id) {
+        case .at?, .nowhere(.notFollowed)?: true
+        default: false
+        }
+    }
+
+    /// #3508: the box of a group: how many of the rows below that can be held are held. Nil: it has no box.
+    func below(_ id: KeptID) -> (held: Int, all: Int)? {
+        guard let row = kept.list[id], row.isGroup, !row.below.isDisjoint(with: [.holds, .letsGo]) else { return nil }
+        let rows = kept.list.rowsBelow(id, passing: row.below.contains(.holds) ? .holds : .letsGo), held = rows.count { holds[$0] != nil }
+        return (held, held + (holds.count < MemoryHold.most ? rows.count { holds[$0] == nil && canBeHeld($0) } : 0))
+    }
+
+    /// #3508: whether the row is held, and a group when something below it is. Nil: that is not decided at this moment.
+    func isHeld(_ id: KeptID) -> Bool? {
+        let rows = kept.list[id]?.isGroup == true ? kept.list.rowsBelow(id, passing: .holds, always: true) : [id]
+        if rows.contains(where: { pressed.contains($0) || staying.contains($0) || holds[$0]?.isOnItsWay == true }) { return nil }
+        return rows.contains { holds[$0] != nil }
     }
 
     /// Space: lets all of them go when each is held, or else holds them.
     func switchHold(_ ids: Set<KeptID>, from: ProcessLabChangeFrom = .list) {
-        let ids = ids.filter { kept.list[$0]?.data != nil }, off = ids.filter { holds[$0] == nil }
-        if off.isEmpty, !ids.isEmpty { letGo(rows: ids) } else { hold(off, .still, from: from) }
+        var boxes: Set<KeptID> = [], off: Set<KeptID> = []
+        for id in ids {
+            guard let row = kept.list[id], !row.isGroup || below(id) != nil else { continue }
+            boxes.insert(id)
+            // #3508: a dash holds the rest, and lets go where holding does not go down.
+            let isOn = below(id).map { $0.held > 0 && ($0.held == $0.all || !row.below.contains(.holds)) } ?? (holds[id] != nil)
+            if !isOn { off.insert(id) }
+        }
+        if off.isEmpty, !boxes.isEmpty { hold(boxes, nil) } else { hold(off, .still, from: from) }
     }
     func letAllGo() { letGo(rows: Set(holds.keys)) }
 
     /// Needs no yes.
-    private func letGo(rows ids: Set<KeptID>, press: ProcessLabPress? = nil) {
-        guard !ids.isEmpty else {
+    private func letGo(rows ids: Set<KeptID>, _ below: [KeptID] = [], press: ProcessLabPress? = nil) {
+        let all = ids.union(below)
+        guard !all.isEmpty else {
             press?.end(false)
             return
         }
-        pressed.formUnion(ids)
+        pressed.formUnion(all)
         kept.show()
         enqueue { [weak self] in
             guard let self else { return }
+            let mine = turn
+            // #3508: those below first, the lowest before the others.
+            await letGo(below.reversed().compactMap { self.holds[$0]?.number })
+            guard turn == mine else { return }
             await letGo(ids.compactMap { self.holds[$0]?.number })
-            pressed.subtract(ids)
+            pressed.subtract(all)
             kept.show()
             press?.end(true)
         }
@@ -651,10 +734,10 @@ final class ProcessLabHand {
     }
 
     /// As they are held from now on, all or none. `were`: the numbers of those that were let go for a moment only.
-    private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], _ from: ProcessLabChangeFrom, _ were: [KeptID: UInt32] = [:]) async {
+    private func start(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], _ from: ProcessLabChangeFrom, _ were: [KeptID: UInt32] = [:], order: [KeptID]? = nil) async {
         var new: [ProcessLabHeld] = [], ids: [KeptID] = []
-        for (id, row) in rows {
-            guard let data = kept.list[id]?.data, case let kind = data.kind, case .at(let address)? = kept.list.address(of: id), let way = row.way.way(kind), row.bytes.count == kind.size else { continue }
+        for id in order ?? Array(rows.keys) {
+            guard let row = rows[id], let data = kept.list[id]?.data, case let kind = data.kind, case .at(let address)? = kept.list.address(of: id), let way = row.way.way(kind), row.bytes.count == kind.size else { continue }
             lastNumber &+= 1
             holds[id] = Hold(number: lastNumber, address: address, kind: kind, way: row.way, from: from, bytes: row.bytes, follows: kept.list.way(of: id))
             new.append(ProcessLabHeld(hold: MemoryHold(id: lastNumber, address: address, bytes: row.bytes, way: way), kind: kind, show: data.show, way: row.way, was: were[id]))
@@ -709,7 +792,7 @@ final class ProcessLabHand {
         lost = lost.filter { kept.list[$0.key] != nil }
         let gone = holds.filter { id, hold in
             // #3488: with the same pointers in its way `followed` sees to it.
-            !hold.isOnItsWay && (kept.list[id]?.data?.kind != hold.kind || (hold.follows == nil || kept.list.way(of: id) != hold.follows) && kept.list.address(of: id) != .at(hold.address))
+            !hold.isOnItsWay && !moving.contains(hold.number) && (kept.list[id]?.data?.kind != hold.kind || (hold.follows == nil || kept.list.way(of: id) != hold.follows) && kept.list.address(of: id) != .at(hold.address))
         }
         guard !gone.isEmpty else { return }
         // By their numbers: the row may be held anew until it is their turn.
@@ -717,6 +800,44 @@ final class ProcessLabHand {
             await self?.letGo(gone.values.map(\.number))
             self?.kept.show()
         }
+    }
+
+    /// #3508: an act that puts rows at other addresses. What is held there is let go at the old one first, and then held anew at the new one
+    /// with what lies there: the old place was the wrong one, so nothing from it is written.
+    func rowsMove(_ act: () -> Bool) -> Bool {
+        let before = holds.filter { !$0.value.isOnItsWay && !moving.contains($0.value.number) }, numbers = Set(before.values.map(\.number))
+        moving.formUnion(numbers)
+        let isDone = act()
+        moving.subtract(numbers)
+        guard isDone else { return false }
+        let moved = before.filter { id, hold in
+            kept.list[id]?.data?.kind == hold.kind && (kept.list.way(of: id) != hold.follows || hold.follows == nil && kept.list.address(of: id) != .at(hold.address))
+        }
+        guard !moved.isEmpty else { return true }
+        moving.formUnion(moved.values.map(\.number))
+        staying.formUnion(moved.keys)
+        enqueue { [weak self] in await self?.holdElsewhere(moved) }
+        return true
+    }
+
+    private func holdElsewhere(_ all: [KeptID: Hold]) async {
+        let mine = turn, here = all.filter { holds[$0.key]?.number == $0.value.number }, ids = Set(here.keys)
+        moving.subtract(all.values.map(\.number))
+        defer {
+            staying.subtract(all.keys)
+            kept.show()
+        }
+        await letGo(here.values.map(\.number))
+        guard turn == mine, session.changing == .yes, await follow(ids, in: kept), await read(ids, in: kept) else { return }
+        var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:], why: KeptMiss?
+        for (id, hold) in here where holds[id] == nil && kept.list[id]?.data?.kind == hold.kind {
+            if case .bytes(let bytes)? = kept.list.state(of: id) { rows[id] = (bytes, hold.way) } else {
+                let miss: KeptMiss = if case .nowhere(let fault)? = kept.list.address(of: id) { .nowhere(fault) } else { .cannotBeRead }
+                (lost[id], why) = (miss, miss)
+            }
+        }
+        if let why { sayLost(why) }
+        await start(rows, as: all)
     }
 
     /// #3488: rows whose pointers have to be followed as long as they are held.
@@ -743,6 +864,11 @@ final class ProcessLabHand {
         let mine = turn, old = all.filter { holds[$0.key]?.number == $0.value.number }
         moving.subtract(all.values.map(\.number))
         guard !old.isEmpty else { return }
+        staying.formUnion(old.keys)
+        defer {
+            staying.subtract(old.keys)
+            kept.show()
+        }
         await letGo(old.values.map(\.number))
         guard turn == mine, session.changing == .yes, await follow(Set(old.keys), in: kept) else { return }
         var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:], broken: PlaceFault?
@@ -774,12 +900,14 @@ final class ProcessLabHand {
 @MainActor
 final class ProcessLabPress {
     let row: KeptID, isHold: Bool
-    /// What lay there before; nil: nothing was written.
-    var back: (address: UInt64, old: [UInt8], kind: KeptKind)?
+    /// What lay there before. #3508: of the rows below too, where the value went to them.
+    struct Back { let row: KeptID, address: UInt64, old: [UInt8], kind: KeptKind, follows: Bool }
+    /// Empty: nothing was written.
+    var backs: [Back] = []
     var step: (number: Int?, link: AnyObject?)?
     var wasHeld = false
-    /// #3488: pointers lead to the row.
-    var follows = false
+    /// #3508: rows below that are held since this press.
+    var below: [KeptID] = []
     /// Hears once whether it was done. Never when the program goes first.
     private var onEnd: ((Bool) -> Void)?
 

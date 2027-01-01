@@ -55,6 +55,8 @@ final class KeptTableModel {
     var onPanel: ((_ isRows: Bool) -> Void)?
     /// #3488: the open sheet for an address, which shows where its pointers lead now.
     var onSheet: (() -> Void)?
+    /// #3508: the rows below this one are open or closed from now on, without the person.
+    var onOpen: ((KeptID) -> Void)?
     /// The rows on screen now.
     var onScreen: () -> [KeptID] = { [] }
     var undoManager: () -> UndoManager? = { nil }
@@ -346,11 +348,37 @@ final class KeptTableModel {
         _ = add(below: nil)
         (children, self.dimmed) = (shown, dimmed)
         hand?.listChanged()
+        hiding = list.rows(with: .hides)
+        _ = hide()
         hotkeys?.refresh()
         onRows?()
         onPanel?(true)
     }
+    /// #3508: the rows that hide those below them while they are not held, and whether each was held when that was last looked at.
+    private var hiding: [KeptID] = [], wasHeld: [KeptID: Bool] = [:]
+    /// Closes and opens where that differs now, and only then: what a person opens or closes meanwhile stays. Nothing is removed or let
+    /// go by it, and each row further down keeps what it was.
+    private func hide() -> [KeptID] {
+        guard let hand, !hiding.isEmpty || !wasHeld.isEmpty else { return [] }
+        var other: [KeptID] = [], now: [KeptID: Bool] = [:]
+        for id in hiding {
+            guard let isHeld = hand.isHeld(id) else {
+                now[id] = wasHeld[id]
+                continue
+            }
+            now[id] = isHeld
+            if wasHeld[id] != isHeld { other.append(id) }
+        }
+        // The option was taken away: what it has hidden comes back.
+        let free = wasHeld.filter { !$0.value && list[$0.key] != nil && !hiding.contains($0.key) }.map(\.key)
+        wasHeld = now
+        for id in other { list.setOpen(id, now[id] == true) }
+        for id in free { list.setOpen(id, true) }
+        return other + free
+    }
+
     private func tellValues() {
+        for id in hide() { onOpen?(id) }
         onValues?()
         onSheet?()
         onPanel?(false)
@@ -401,8 +429,13 @@ final class KeptTableModel {
             guard let hand else { return done(false) }
             return hand.goBack(self, back, done)
         }
-        guard case .done = back ? list.undo() : list.redo() else { return done(false) }
-        rebuild()
+        let go = { [self] in
+            guard case .done = back ? list.undo() : list.redo() else { return false }
+            rebuild()
+            return true
+        }
+        // #3508: a held row that moves back is held there, as on its way forth.
+        guard act.kind == .shift ? hand?.rowsMove(go) ?? go() : go() else { return done(false) }
         onStep?(act, back)
         done(true)
     }
@@ -424,6 +457,13 @@ final class KeptTableModel {
         return rows
     }
     func setInPanel(_ ids: Set<KeptID>, _ isIn: Bool) { act { list throws(KeptRefusal) in try list.setInPanel(ids, isIn) } }
+    /// #3508
+    func setBelow(_ ids: Set<KeptID>, _ option: KeptBelow, _ isOn: Bool) { act { list throws(KeptRefusal) in try list.setBelow(ids, option, isOn) } }
+    /// #3508: all of its rows as one act. false: the list says why.
+    func move(_ shift: KeptShift) -> Bool {
+        let go = { [self] in act { list throws(KeptRefusal) in try list.apply(shift) } != nil }
+        return hand?.rowsMove(go) ?? go()
+    }
     func delete(_ ids: Set<KeptID>) { act { list throws(KeptRefusal) in try list.delete(ids) } }
     func move(_ ids: Set<KeptID>, to spot: KeptSpot) { act { list throws(KeptRefusal) in try list.move(ids, to: spot) } }
     @discardableResult
@@ -534,13 +574,22 @@ extension KeptTableModel: ProcessLabWritten {
     /// All of its value, to be typed over. Nil: a group.
     func typedValue(_ id: KeptID) -> String? { list[id]?.data == nil ? nil : list.text(of: id, locale: locale) ?? "" }
 
-    /// What the box of a row shows. Nil: a group has none.
+    /// #3508: the rows that a value typed for these goes to.
+    func takers(_ ids: Set<KeptID>) -> Set<KeptID> { ids.filter { list[$0]?.data != nil }.union(list.rowsBelow(ids, passing: .changes)) }
+
+    /// What the box of a row shows. Nil: it has none, as a group that hands no hold on.
     func holdContent(_ id: KeptID) -> KeptHoldContent? {
-        guard list[id]?.data != nil else { return nil }
+        guard list[id]?.data != nil else { return groupContent(id) }
         let hold = hand?.holds[id], isOnItsWay = hold?.isOnItsWay == true || hand?.pressed.contains(id) == true
         let lost = hand?.lost[id].map { "Not held any more. " + KeptWords.miss($0) }
         let hint = choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : lost ?? hold.map { $0.way.title } ?? "Holds this value (Space)")
         return KeptHoldContent(way: hold?.way, isOnItsWay: isOnItsWay, isLost: lost != nil, isOn: choiceObstacle == nil, hint: hint)
+    }
+    private func groupContent(_ id: KeptID) -> KeptHoldContent? {
+        guard let below = hand?.below(id) else { return nil }
+        let isOnItsWay = hand?.isHeld(id) == nil, isAll = below.held > 0 && below.held == below.all
+        let hint = choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : KeptTableWords.held(below.held, of: below.all, locale: locale))
+        return KeptHoldContent(way: isAll ? .still : nil, isOnItsWay: isOnItsWay, isLost: false, isOn: choiceObstacle == nil && below.all > 0, hint: hint, isGroup: true, isPart: below.held > 0 && !isAll)
     }
 }
 
@@ -550,6 +599,8 @@ struct KeptHoldContent: Equatable {
     var way: KeptHoldWay?
     var isOnItsWay: Bool, isLost: Bool, isOn: Bool
     var hint: String
+    /// #3508: the box of a group stands for the rows below it. `isPart`: some of them are held.
+    var isGroup = false, isPart = false
 }
 
 // MARK: - What a cell shows
@@ -569,6 +620,30 @@ enum KeptTableWords {
 
     /// #3495: in front of bits that came from the list of another program, and how that ends.
     static let check = "Check: ", saveBits = "Choose \(KeptBitsWindow.item) and Save when they are right."
+
+    /// #3508
+    static let below = "Rows Below", nothingBelow = "No rows are below this one"
+    static func title(_ option: KeptBelow) -> String {
+        switch option {
+        case .holds: "Hold With This One"
+        case .letsGo: "Let Go With This One"
+        case .changes: "New Value Goes to Them Too"
+        default: "Hidden While This One Is Not Held"
+        }
+    }
+    static func left(_ count: Int, of all: Int, locale: Locale) -> String {
+        func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
+        return "\(number(count)) of \(number(all)) rows below cannot be held now and \(count == 1 ? "was" : "were") left as \(count == 1 ? "it was" : "they were")."
+    }
+    static func held(_ count: Int, of all: Int, locale: Locale) -> String {
+        func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
+        return all == 0 ? "No row below can be held now" : "\(number(count)) of \(number(all)) rows below are held"
+    }
+    /// Why pressing the box of a group did nothing.
+    static func nothingHeld(_ rows: [KeptBelow], _ option: KeptBelow) -> String {
+        guard rows.contains(where: { !$0.isDisjoint(with: [.holds, .letsGo]) }) else { return KeptWords.miss(.group) }
+        return rows.contains { $0.contains(option) } ? nothingBelow + "." : "\u{201C}\(title(option))\u{201D} is off under \(below) of this group."
+    }
 
     static func title(_ column: KeptColumn) -> String {
         switch column {
@@ -657,7 +732,7 @@ extension KeptTableModel {
         if let data = row.data, data.path != nil { text += ", " + PlaceWords.spoken(data) }
         if isChanged(id) { text += ", changed" }
         if let hold = holdContent(id) {
-            if let way = hold.way, !hold.isOnItsWay { text += ", " + way.spoken }
+            if hold.isGroup { if !hold.isOnItsWay { text += ", " + hold.hint } } else if let way = hold.way, !hold.isOnItsWay { text += ", " + way.spoken }
             if hold.isLost { text += ", not held any more" }
             if hold.isOnItsWay || hand?.isGoing(id, in: self) == true { text += ", waiting for an answer" }
         }

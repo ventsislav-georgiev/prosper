@@ -29,6 +29,8 @@ public struct KeptShift: Equatable, Sendable {
     public let along: Int
     /// Rows, chosen or not, that have an address now and would have none.
     public let lost: Int
+    /// #3508: the first of them in the order shown.
+    public let firstLost: KeptID?
 }
 
 extension KeptList {
@@ -37,7 +39,7 @@ extension KeptList {
         let chosen = tree.chosen(ids)
         guard !chosen.isEmpty else { throw .nothingChosen }
         guard chosen.contains(where: { self[$0]?.isGroup == false }) else { throw .groupsHaveNoAddress }
-        var rows: [KeptShift.Row] = [], moved: [KeptID: PlaceState] = [:], along = 0, lost = 0
+        var rows: [KeptShift.Row] = [], moved: [KeptID: PlaceState] = [:], along = 0, lost = 0, firstLost: KeptID?
         for id in tree.withAllBelow(tree.top) {
             let isChosen = ids.contains(id)
             guard let data = self[id]?.data else {
@@ -52,7 +54,7 @@ extension KeptList {
                 if case .at? = address(of: id), case .nowhere = state { isLost = true }
                 // Counts from a pointer row that moves: nobody knows yet where that one leads.
                 if state == .nowhere(.notFollowed) { isLost = false }
-                if isLost { lost += 1 }
+                if isLost { (lost, firstLost) = (lost + 1, firstLost ?? id) }
                 if isChosen {
                     rows.append(KeptShift.Row(id: id, old: old, new: old, outcome: isLost ? .lost : .withParent, place: data.place))
                 } else {
@@ -69,7 +71,7 @@ extension KeptList {
                                           outcome: place == nil ? .refused : .shifted, place: place ?? data.place))
             }
         }
-        return KeptShift(distance: distance, rows: rows, along: along, lost: lost)
+        return KeptShift(distance: distance, rows: rows, along: along, lost: lost, firstLost: firstLost)
     }
 
     /// Nil when the text, or the value where it stands now, would leave the address space.

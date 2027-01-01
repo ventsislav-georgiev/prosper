@@ -215,12 +215,13 @@ final class ProcessMemoryForeignListTests: XCTestCase {
         let options = "<Options moHideChildren=\"1\" moActivateChildrenAsWell=\"1\" moBindActivation=\"1\"/>"
         let list = try list("<CheatEntries>\(entry("Health", state + keys + options))</CheatEntries>")
         let plain = try self.list("<CheatEntries>\(entry("Health"))</CheatEntries>")
-        XCTAssertEqual(list.rows, plain.rows)
-        XCTAssertEqual(list.file(), plain.file())
+        // #3508: what it does to rows below it comes too; that holds and writes nothing by itself.
+        XCTAssertEqual(list.rows.map(\.below), [[.holds, .letsGo, .hides]])
+        XCTAssertEqual(list.file().lines.map { var row = $0.content; row.below = []; return row }, plain.file().lines.map(\.content))
         XCTAssertEqual(list.file().values, [:])
         XCTAssertEqual(list.file().lines.last?.content.extra, KeptExtra())
         XCTAssertEqual(list.keys, [ForeignKeys(row: 0, keys: ["Control", "F1", "A", "Key 250", "Unknown key"], title: "Give")])
-        XCTAssertEqual(list.summary.parts, [.savedValue: 1, .keys: 1, .sound: 1, .option: 3])
+        XCTAssertEqual(list.summary.parts, [.savedValue: 1, .keys: 1, .sound: 1])
         for word in ["ecret", "4711", "1234", "77"] { XCTAssertFalse("\(list)".contains(word), word) }
     }
 

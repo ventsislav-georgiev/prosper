@@ -39,9 +39,9 @@ final class KeptHoldCell: NSView {
 
     private func fill() {
         box.isHidden = content == nil
-        way.isHidden = content?.way == nil && content?.isLost != true
+        way.isHidden = content?.isGroup == true || content?.way == nil && content?.isLost != true
         guard let content else { return }
-        box.state = content.isOnItsWay ? .mixed : content.way == nil ? .off : .on
+        box.state = content.isOnItsWay || content.isPart ? .mixed : content.way == nil ? .off : .on
         box.isEnabled = content.isOn
         way.isEnabled = content.isOn
         // Never by a colour alone.

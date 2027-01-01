@@ -1,0 +1,30 @@
+{
+  "entry": 3508,
+  "filter": "KeptGroupTests|KeptGroupHandTests",
+  "mutants": [
+    {"name": "the-rows-below-are-held-past-what-the-hand-can-hold", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "for id in rows where canBeHeld(id) && holds.count + order.count < MemoryHold.most {", "new": "for id in rows {",
+     "expect": "killed", "filter": "KeptGroupHandTests/testMoreThanTheLimitAreCounted"},
+    {"name": "the-undo-gives-all-the-value-of-the-row-above", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "old: before, new: after, libraries: plan.libraries))", "new": "old: changes.first?.old ?? before, new: after, libraries: plan.libraries))",
+     "expect": "killed", "filter": "KeptGroupHandTests/testAValueOfARowGoesDownOnlyWithTheOption"},
+    {"name": "a-held-row-goes-on-at-the-old-place", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "await letGo(here.values.map(\\.number))", "new": "await letGo([])",
+     "expect": "killed", "filter": "KeptGroupHandTests/testAHeldRowIsLetGoAtTheOldPlaceAndHeldAtTheNewOneAndBack"},
+    {"name": "letting-go-does-not-go-down", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "await letGo(below.reversed().compactMap { self.holds[$0]?.number })", "new": "await letGo([])",
+     "expect": "killed", "filter": "KeptGroupHandTests/testARowWithAValueIsHeldFirstAndLetGoLast"},
+    {"name": "hiding-lets-go", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+     "old": "for id in other { list.setOpen(id, now[id] == true) }", "new": "for id in other { list.setOpen(id, now[id] == true); hand.hold(Set(list.children(of: id)), nil) }",
+     "expect": "killed", "filter": "KeptGroupHandTests/testARowThatHidesLetsGoOfNothing"},
+    {"name": "the-file-loses-the-options", "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+     "old": "        row.below.put(into: &fields)\n", "new": "",
+     "expect": "killed", "filter": "KeptGroupTests/testTheFileHasThemAndAnOldOneHasNone"},
+    {"name": "one-outside-of-all-addresses-is-not-refused", "file": "app/Sources/ProcessMemoryCore/KeptMove.swift",
+     "old": "?? shift.firstLost { throw .outside(row) }", "new": "{ throw .outside(row) }",
+     "expect": "killed", "filter": "KeptGroupTests/testOutOfRangeAtEitherEndNamesTheRowAndNothingMoves"},
+    {"name": "one-that-comes-along-is-moved-twice", "file": "app/Sources/ProcessMemoryCore/PlaceShift.swift",
+     "old": "if data.place.base == .parent, let parent = parent(of: id), let above = moved[parent] {", "new": "if data.place.base == .parent, !isChosen, let parent = parent(of: id), let above = moved[parent] {",
+     "expect": "killed", "filter": "KeptGroupTests/testAPointerRowMovesAtItsStartAndOneBelowIsNotMovedTwice"}
+  ]
+}

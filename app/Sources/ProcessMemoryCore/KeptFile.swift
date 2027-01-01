@@ -115,6 +115,7 @@ public struct KeptFile: Equatable, Sendable {
     static let format = "Process Lab list"
     /// #3468: "panel": true, of a row that stands in the small panel. Older readers keep it as a field they do not know.
     private static let panel = "panel"
+    // #3508: "below": ["hold", "letgo", "value", "hide"], of a row that hands these on to the rows below it. Older readers keep it too.
     /// The highest that is read. The lowest that can hold the rows is written.
     public static let version = 2
 
@@ -192,6 +193,7 @@ public struct KeptFile: Equatable, Sendable {
         fields["name"] = .text(row.name)
         fields["type"] = .text(row.data?.kind.word ?? "group")
         if let color = row.color { fields["color"] = .text(color.rawValue) }
+        row.below.put(into: &fields)
         guard let data = row.data else { return fields }
         fields["place"] = .text(PlaceText.whole(data.place.withoutHome))
         if data.show != .usual { fields["show"] = .text(data.show.rawValue) }
@@ -301,6 +303,7 @@ public struct KeptFile: Equatable, Sendable {
             if fields[Self.panel] == .bool(true) { (row.isInPanel, fields[Self.panel]) = (true, nil) }
         }
         row.color = try Self.word(&fields, .color)
+        row.below = KeptBelow(taking: &fields)
         row.extra = KeptExtra(fields)
         lines.append(KeptLine(depth: depth, content: row))
     }

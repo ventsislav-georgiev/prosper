@@ -47,6 +47,8 @@ public struct KeptContent: Equatable, Sendable {
     public var color: KeptColor?
     /// #3468: it stands in the small panel. Only of a row with a value.
     public var isInPanel = false
+    /// #3508: what goes from it to the rows below it. It stays when there are none.
+    public var below: KeptBelow = []
     /// What its file said of it that this version does not know; goes back into the file.
     var extra = KeptExtra()
 
@@ -89,6 +91,8 @@ public enum KeptRefusal: Error, Equatable, Sendable {
     /// Only groups were chosen, for something only a value has.
     case groupsOnly
     case groupsHaveNoAddress
+    /// #3508: for something that only goes to rows below.
+    case nothingBelow
     /// The rows are not as they were when the preview of a shift was made.
     case previewOutdated
     case notesTooLong(limit: Int)

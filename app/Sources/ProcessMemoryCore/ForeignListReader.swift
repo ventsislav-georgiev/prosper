@@ -167,7 +167,7 @@ struct ForeignListReader {
             case "CheatEntries": try rows(depth + 1)
             case "Hotkeys": try keys(at)
             case "Options":
-                list.summary.add(.option, tag.attributes.count)
+                options(at, tag)
                 try skip()
             case "LastState":
                 list.summary.add(.savedValue)
@@ -177,6 +177,22 @@ struct ForeignListReader {
         }
         fill(at, fields, steps)
     }
+
+    /// #3508: those that our list has too; the others are counted. One that says it is off does nothing there either.
+    private mutating func options(_ at: Int, _ tag: ForeignXML.Tag) {
+        for (name, value) in tag.attributes {
+            guard let option = Self.below[name] else {
+                list.summary.add(.option)
+                continue
+            }
+            if value == "1" { list.rows[at].below.formUnion(option) }
+        }
+    }
+    /// By the names and the "1" of their file. The last one is how older files say the first two.
+    private static let below: [String: KeptBelow] = [
+        "moActivateChildrenAsWell": .holds, "moDeactivateChildrenAsWell": .letsGo, "moRecursiveSetValue": .changes, "moHideChildren": .hides,
+        "moBindActivation": [.holds, .letsGo],
+    ]
 
     private mutating func fill(_ at: Int, _ fields: [String: String], _ steps: [String]?) {
         func isOn(_ name: String) -> Bool { fields[name]?.trimmingCharacters(in: .whitespacesAndNewlines) == "1" }

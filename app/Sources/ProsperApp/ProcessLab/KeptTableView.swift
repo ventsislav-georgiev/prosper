@@ -287,6 +287,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             return true
         }
         model.onValues = { [weak self] in self?.fillCells() }
+        model.onOpen = { [weak self] in self?.openAgain($0) }
         applyLook()
         reload()
     }
@@ -374,17 +375,6 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         nodes = nodes.filter { model.list[$0.key] != nil }
         markHeader()
         outline.reloadData()
-        func open(below parent: KeptID?) {
-            for id in model.children[parent] ?? [] where model.children[id] != nil {
-                // The outline itself keeps what a filter opened.
-                guard model.isFiltering || model.list.isOpen(id) else {
-                    outline.collapseItem(node(id))
-                    continue
-                }
-                outline.expandItem(node(id))
-                open(below: id)
-            }
-        }
         open(below: nil)
         outline.selectRowIndexes(rows(chosen), byExtendingSelection: false)
         isArranging = false
@@ -394,6 +384,29 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             scroll.reflectScrolledClipView(clip)
         }
         onSay?()
+    }
+
+    private func open(below parent: KeptID?) {
+        for id in model.children[parent] ?? [] where model.children[id] != nil {
+            // The outline itself keeps what a filter opened.
+            guard model.isFiltering || model.list.isOpen(id) else {
+                outline.collapseItem(node(id))
+                continue
+            }
+            outline.expandItem(node(id))
+            open(below: id)
+        }
+    }
+
+    /// #3508: as the list has it now. Below a closed row it comes when that one is opened.
+    private func openAgain(_ id: KeptID) {
+        guard !model.isFiltering, model.children[id] != nil, outline.row(forItem: node(id)) >= 0 else { return }
+        let was = isArranging
+        isArranging = true
+        defer { isArranging = was }
+        guard model.list.isOpen(id) else { return outline.collapseItem(node(id)) }
+        outline.expandItem(node(id))
+        open(below: id)
     }
 
     private func fillCells() {
@@ -459,6 +472,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     private func keepOpen(_ notification: Notification, _ isOpen: Bool) {
         guard !isArranging, !model.isFiltering, let node = notification.userInfo?["NSObject"] as? KeptTableNode else { return }
         model.setOpen(node.id, isOpen)
+        if isOpen { openAgain(node.id) }
     }
 
     // MARK: name
@@ -485,10 +499,12 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
     /// #3434: one row in its place, more of them in a sheet. Only Return writes.
     func beginChange(_ ids: Set<KeptID>) {
         if let why = model.choiceObstacle { return model.say(why) }
-        let ids = ids.filter { model.list[$0]?.data != nil }
-        guard ids.count < 2 else {
-            guard let window = outline.window else { return }
-            return present(KeptValueWindow(count: ids.count, locale: model.locale) { [weak model] in model?.change(ids, to: $0) }, window)
+        // #3508: a group can hand a value on that it has not itself.
+        let groups = ids.filter { model.list[$0].map { $0.isGroup && $0.below.contains(.changes) } ?? false }, ids = ids.filter { model.list[$0]?.data != nil }.union(groups)
+        guard ids.count < 2, groups.isEmpty else {
+            let count = model.takers(ids).count
+            guard count > 0, let window = outline.window else { return }
+            return present(KeptValueWindow(count: count, locale: model.locale) { [weak model] in model?.change(ids, to: $0) }, window)
         }
         guard let row = rows(ids).first, let id = id(at: row), let value = model.typedValue(id), let column = KeptColumn.allCases.firstIndex(of: .value) else { return }
         outline.scrollRowToVisible(row)
@@ -591,9 +607,15 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         addMenu("Show Value", data.isEmpty ? nil : shows)
         addMenu("Set Value", choiceMenu(ids))
         if let why = model.choiceObstacle { menu.items.last?.toolTip = why }
-        add("Change Value\u{2026}", to: menu, isEnabled: !data.isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
+        add("Change Value\u{2026}", to: menu, isEnabled: !model.takers(ids).isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
         add(KeptAddressWindow.item, to: menu, isEnabled: ids.count == 1 && !data.isEmpty) { $0.editAddress(ids) }      // #3488
+        // #3508: of the row that was pressed, also among more chosen ones.
+        let pressed = id(at: row), canMove = pressed.map(model.list.isFixed) ?? false
+        add(KeptMoveWindow.item, to: menu, isEnabled: canMove) { if let pressed { $0.moveRows(pressed, chosen: ids) } }
+        menu.items.last?.toolTip = canMove ? "Moves this row, and others with it, by the distance to its new address" : KeptMoveWindow.notFixed
         addMenu("Hold", data.isEmpty || model.choiceObstacle != nil ? nil : holdMenu(ids))
+        addMenu(KeptTableWords.below, belowMenu(ids))      // #3508
+        if menu.items.last?.isEnabled == false { menu.items.last?.toolTip = KeptTableWords.nothingBelow }
         add("Names for Values\u{2026}", to: menu, isEnabled: !data.isEmpty) { $0.editChoices(ids) }
         // #3445: the address as it was last worked out.
         let address: UInt64? = if ids.count == 1, let id = ids.first, case .at(let at)? = model.list.address(of: id) { at } else { nil }
@@ -644,6 +666,20 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         let off = ProcessMenuItem(title: "Let Go") { [weak model] in model?.hold(rows, nil) }
         off.isEnabled = now != [nil]
         menu.addItem(off)
+        return menu
+    }
+
+    /// #3508: what a row does to those below it. Nil: none of these has any.
+    func belowMenu(_ ids: Set<KeptID>) -> NSMenu? {
+        let rows = ids.filter { !model.list.children(of: $0).isEmpty }
+        guard !rows.isEmpty else { return nil }
+        let menu = Self.menu()
+        for option in KeptBelow.all {
+            let isOn = rows.allSatisfy { model.list[$0]?.below.contains(option) == true }
+            let item = ProcessMenuItem(title: KeptTableWords.title(option)) { [weak model] in model?.setBelow(rows, option, !isOn) }
+            item.state = isOn ? .on : .off
+            menu.addItem(item)
+        }
         return menu
     }
 

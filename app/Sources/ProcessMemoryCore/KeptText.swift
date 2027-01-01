@@ -34,7 +34,7 @@ public struct KeptTextFault: Error, Equatable, Sendable {
 ///
 /// A text is "utf8 32" or "utf16 64 ended", a row of bytes "bytes 16", each with its length in bytes; bits are "bits 3 12", the
 /// first bit and how many; a pointer row has its steps
-/// behind the type: "pointer +F0 -8". Two blanks to the right for each row above. In quotes, `\"`, `\\` and `\u{...}` stand for signs that would not be seen or
+/// behind the type: "pointer +F0 -8"; "below hold letgo value hide" is what a row hands on to those below it. Two blanks to the right for each row above. In quotes, `\"`, `\\` and `\u{...}` stand for signs that would not be seen or
 /// would end the text. No value is in it: only the name, the address, the type and how the row looks.
 public enum KeptText {
     public static let title = "Process Lab rows, version "
@@ -68,7 +68,7 @@ public enum KeptText {
     }
 
     public static func write(_ lines: [KeptLine]) -> String {
-        ([title + version] + lines.map { line in
+        ([title + version] + lines.map { line -> String in
             let row = line.content
             var parts = [quoted(row.name)]
             if let data = row.data {
@@ -81,6 +81,7 @@ public enum KeptText {
                 parts.append("group")
             }
             if let color = row.color { parts.append(color.rawValue) }
+            if !row.below.isEmpty { parts.append(([KeptBelow.field] + row.below.words).joined(separator: " ")) }
             if let choices = row.data?.choices, !choices.isEmpty {
                 parts.append(choices.map { "\(quoted($0.value)) = \(quoted($0.name))" }.joined(separator: ", "))
             }
@@ -168,7 +169,7 @@ public enum KeptText {
                 let word = bare()
                 if word != "group" { row.data = try data(place: word) }
             }
-            var hasShow = false
+            var hasShow = false, hasBelow = false
             while true {
                 skipBlanks()
                 guard next != nil else { return row }
@@ -184,6 +185,10 @@ public enum KeptText {
                     guard row.data?.path == nil else { throw Stop(.twice) }
                     guard let path = KeptPath(words: Array(words.dropFirst())) else { throw Stop(.steps) }
                     row.data?.path = path
+                } else if words.first == KeptBelow.field {
+                    // #3508: a word that is not known here means nothing, as in a file.
+                    guard !hasBelow else { throw Stop(.twice) }
+                    (hasBelow, row.below) = (true, KeptBelow(words: Array(words.dropFirst())))
                 } else if let color = KeptColor(rawValue: word) {
                     guard row.color == nil else { throw Stop(.twice) }
                     row.color = color

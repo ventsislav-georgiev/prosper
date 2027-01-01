@@ -95,6 +95,8 @@ public struct ForeignRow: Equatable, Sendable {
     public internal(set) var rgb: UInt32?
     public internal(set) var show = KeptShow.usual
     public internal(set) var choices: [KeptChoice] = []
+    /// #3508: what it does to the rows below it.
+    public internal(set) var below: KeptBelow = []
 
     public var marks: [ForeignMark] {
         let place: ForeignMark? = switch self.place {
@@ -149,6 +151,7 @@ public struct ForeignRow: Equatable, Sendable {
         if let kind = ownKind, let (place, path) = ownPlace {
             row.data = KeptData(place: place, kind: kind, show: show, choices: choices, path: path)
         }
+        row.below = below
         if !marks.isEmpty { row.extra.fields[ForeignMark.field] = .array(marks.map { .text($0.rawValue) }) }
         return row
     }
