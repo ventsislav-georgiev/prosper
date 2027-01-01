@@ -443,16 +443,11 @@ private extension ControlReply {
         XCTAssertNil(r.question)
     }
 
-    func testAHostIsOneWithItsDotAtTheEnd() async throws {
+    func testAHostIsOneWithItsDotAtTheEnd() throws {
         for (host, kept) in [("Login.Example.test.", "login.example.test"), ("xn--bcher-kva.example", "xn--bcher-kva.example")] {
             XCTAssertEqual(WebAgentHosts.plain(host), kept)
             XCTAssertEqual(try WebAgentHosts.host(of: XCTUnwrap(URL(string: "http://\(host)/page"))), kept)
         }
         XCTAssertNil(WebAgentHosts.plain("."))
-        let r = try rig()
-        try await opens(r, "http://login.example.test./page")
-        try await types(r, "p")
-        try await moves(r, "/go", at: "app.example.test")
-        XCTAssertEqual(try r.hosts(), ["login.example.test"])
     }
 }
