@@ -30,7 +30,7 @@ package protocol DCHControlPort: Sendable {
     @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON
     /// #3287: the answer of `command`, one of these reads, for the Mac args["host"] names. Never a session of this Mac.
     @MainActor func far(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON
-    /// #3341: the change of `command` (sessions.rename, stop, restart) for the Mac args["host"] names. Never a session of this Mac.
+    /// #3341: the change of `command` (sessions.rename, stop, restart; #3354: say) for the Mac args["host"] names. Never a session of this Mac.
     @MainActor func farChange(_ command: String, _ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange
     // #2738 (DCHControlSessions.swift): the session lifecycle and talk commands. `registry` is the calling registry
     // (Prosper's port reads its change log for a failure notice that lands after the reply).

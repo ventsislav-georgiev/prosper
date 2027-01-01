@@ -5,8 +5,8 @@
   {
    "name": "host_allows_prompt",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "guard host == nil || (prompt == nil && images.isEmpty) else",
-   "new": "guard true || host == nil || (prompt == nil && images.isEmpty) else",
+   "old": "guard host == nil || prompt == nil || m.remoteTakesPrompt else",
+   "new": "guard true || host == nil || prompt == nil || m.remoteTakesPrompt else",
    "expect": "killed"
   },
   {

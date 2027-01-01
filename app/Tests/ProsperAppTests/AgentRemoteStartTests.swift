@@ -328,7 +328,7 @@ final class AgentRemoteStartTests: XCTestCase {
         XCTAssertTrue(r.m.newSessionTakesPrompt && !r.m.newSessionTakesImages)
         r.m.setNewSessionCommand("")
         XCTAssertFalse(r.m.newSessionTakesPrompt)
-        XCTAssertEqual(AgentNewSessionView.promptOff(command: "", host: "studio.local", sends: true), AgentNewSessionView.notClaude(command: "", host: nil))
+        XCTAssertEqual(AgentNewSessionView.promptOff(command: "", host: "studio.local", sends: true), AgentNewSessionView.notClaude(command: ""))
     }
 
     func testStartSendsTheFormAndNoPromptIsTheOldCall() throws {

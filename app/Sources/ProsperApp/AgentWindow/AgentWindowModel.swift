@@ -4535,6 +4535,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
                                            newGroup: newSessionNewGroup, prompt: asked, images: images,
                                            codex: AgentIsland.isInteractiveCodex(argv))
             guard startThere(job, key, request: request, raw: prompt) else { return no("\(name) is busy: try again") }
+            if unseen { unseenThere.insert(key) }   // #3354
             newSession?.starting = key
             newSession?.request = request
             newSession?.status = nil
@@ -4572,6 +4573,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// #3293: nothing was started: the form again with all it holds; closed meanwhile, the line under the list.
     func remoteStartRefused(_ key: AgentSessionKey, request: Int, _ why: String) {
+        unseenThere.remove(key)
         if newSession?.request == request, newSession?.starting == key {
             newSession?.starting = nil
             newSession?.status = why
@@ -4586,6 +4588,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             if !raw.isEmpty, raw == lastPrompt { lastPrompt = "" }
             pendingSpawn = (key, now(), now())
         }
+        if unseenThere.remove(key) != nil { unseenStarts.append(UnseenStart(key: key, at: now(), asked: now())) }
         remotes.askAgain()
         refresh()
     }
@@ -4888,6 +4891,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// Inside `unseen` only: the New session form is filled and started, and nobody sees it.
     private(set) var isUnseen = false
+    /// #3354: those of `unseen` on another Mac whose start with a first prompt has not ended.
+    private var unseenThere: Set<AgentSessionKey> = []
 
     /// #2852: an agent starts a session while the person types in a page or a terminal of the window (ControlSessions.new). The
     /// form, and the started terminal under it, would cover the focused pane, the one they type in. So `body` fills and starts
@@ -5205,8 +5210,9 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// v1.74.0). Never `--all`. Its text is the island's: resumingText, then rowText; the resumed session shows in
     /// "Other machines" on the next list, never attached or selected by this.
     /// #3289: `noMessage`: Resume (no message), on its local gate. False: nothing ran.
+    /// #3354: `then`: how it ended, once.
     @discardableResult
-    func resumeRemote(_ r: DchHistoryRecord, noMessage: Bool = false) -> Bool {
+    func resumeRemote(_ r: DchHistoryRecord, noMessage: Bool = false, then: (@MainActor @Sendable (ControlFar.Resumed) -> Void)? = nil) -> Bool {
         guard Self.isRemote(r), let store, case .ok(let dch) = noMessage ? store.reviveNoMessageGate : store.resumeGate
         else { return false }
         let host = String(r.key.dir.dropFirst()), key = r.id, name = r.name
@@ -5216,7 +5222,12 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         guard AgentSidebar.remoteOK(host), let args = AgentIsland.reviveArgs(r, live: live, records: records, noMessage: noMessage, exact: true)
         else { return false }
         let started = remoteVerb(key, dch, ["--host", host] + args) { [weak self] res in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.remoteResumed(key, name: name, arg: arg, res, noMessage: noMessage) } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let end = self?.remoteResumed(key, name: name, arg: arg, res, noMessage: noMessage)
+                    then?(end ?? .init(text: "Agent Sessions was closed"))
+                }
+            }
         }
         guard started else { return false }   // busy: nothing ran, nothing shown (the island's rule)
         remoteResumeText[key] = AgentIsland.resumingText
@@ -5225,13 +5236,16 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     }
 
     /// #1324 (c): the result in the island's words; then the list and History are read again at once.
-    func remoteResumed(_ key: AgentSessionKey, name: String, arg: String, _ res: DchActionResult, noMessage: Bool = false) {
+    @discardableResult
+    func remoteResumed(_ key: AgentSessionKey, name: String, arg: String, _ res: DchActionResult, noMessage: Bool = false) -> ControlFar.Resumed {
         let named = DchControlOps.renamed(res, arg, to: name)
         let text = AgentIsland.rowText(named, name: name, noMessage ? .resumeNoMessage : .resume)
         remoteResumeText[key] = OutsideText.shown(text)   // R1330-s1: the other machine's text
-        farResumed(key, as: text.hasPrefix("Resumed") ? AgentRemoteActions.resumedName(named) : nil)   // #3289
+        let up = text.hasPrefix("Resumed"), other = up ? AgentRemoteActions.resumedName(named) : nil
+        farResumed(key, as: other)   // #3289
         remotes.askAgain(history: true)
         refresh()
+        return .init(name: up ? other ?? name : nil, text: text)
     }
 
     /// The asked session as it is now (nil: it ended).

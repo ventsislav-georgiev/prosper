@@ -249,8 +249,9 @@ enum ControlSessions {
 
     /// The New session form, filled and started: what ⌘N, typing and Start do. A refusal closes the form (Cancel) and
     /// is the reply's error. Undo stops the new session once it is listed.
-    /// #1863: `host` picks another Mac in the form's host picker (its remote start; no prompt or images there, no undo:
-    /// its session is that Mac's). `images` go through the prompt's image paste path (written as PNGs, their paths
+    /// #1863: `host` picks another Mac in the form's host picker (its remote start; no undo: its session is that Mac's).
+    /// #3354: the prompt and its images go there by AgentRemoteStart, and only there `model` and `effort` are taken, as launch
+    /// flags of its claude. How the prompt ended is that session's row to say. `images` go through the prompt's image paste path (written as PNGs, their paths
     /// after the prompt), then Start; that write runs off main, so a failure after the reply is a notice and the form
     /// is cancelled.
     /// #2852: while the person types in a page, a terminal or a field of the window the form is not shown, and the session gets a pane
@@ -268,15 +269,21 @@ enum ControlSessions {
         let agent = try required(args, "agent"), prompt = string(args, "prompt"), host = string(args, "host")
         // An agent's first message is outside text: the same cap and refusals as sessions.say, before anything opens.
         if prompt != nil { _ = try ControlSessionsTalk.text(args, key: "prompt") }
-        let images = try imagePaths(args)
+        let images = try imagePaths(args), launch = try Self.launch(args)
         guard agent == "claude" || agent == "codex" || prompt == nil else { throw ControlError("a prompt needs agent claude or codex") }
         // #1992: a Codex's first prompt is text only (the form pastes no images for it).
         guard agent == "claude" || images.isEmpty else { throw ControlError("images need agent claude") }
-        guard host == nil || (prompt == nil && images.isEmpty) else { throw ControlError(AgentNewSessionView.notClaude(command: "", host: host)) }
+        if !launch.args.isEmpty {
+            guard host != nil else { throw ControlError(launchThere) }
+            guard agent == "claude" else { throw ControlError("model and effort are Claude Code launch flags: they need agent claude") }
+        }
         // The paths follow the prompt: alone, a leading "/" would read as a slash command.
         guard images.isEmpty || prompt != nil else { throw ControlError("images need a prompt") }
         if let host, !m.newSessionHosts.contains(host) {
             throw ControlError("no host \(OutsideText.shown(host, max: 80)) to start on (remote.list lists them)")
+        }
+        guard host == nil || prompt == nil || m.remoteTakesPrompt else {
+            throw ControlError(AgentNewSessionView.promptOff(command: "", host: host, sends: false))
         }
         // n173 (d): another Mac's folder is argv there; the form checks only C0 and DEL (remoteFolderError), an agent's gets every unseen scalar refused.
         if host != nil, let cwd = string(args, "cwd"), ControlSessionsTalk.hasUnseen(cwd) {
@@ -301,7 +308,7 @@ enum ControlSessions {
         switch agent {
         case "codex": m.pickNewSessionAgent(.codex); if !m.newSessionCodex { m.setNewSessionCommand("codex") }   // #1997: the Codex command setting, else codex
         case "shell": m.pickNewSessionAgent(.shell)
-        default: if !m.newSessionClaude { m.setNewSessionCommand("claude") }
+        default: if !m.newSessionClaude { m.setNewSessionCommand((["claude"] + launch.args).joined(separator: " ")) }   // flags: with host only
         }
         let folder = AgentNewSession.expand(m.newSession?.folder ?? f.folder, home: m.home)
         // Another Mac's free name: from the names its list and History hold (the form's remoteTaken).
@@ -316,6 +323,14 @@ enum ControlSessions {
             throw refuse(e.name ?? e.folder ?? m.newSessionStatus)
         }
         let name = m.newSessionName
+        func begun(_ verb: String) -> ControlChange {
+            guard let host else {
+                return ControlChange(summary: name, result: .string(name), verb: verb, object: name, undo: undo(name, m), target: name, body: prompt)
+            }
+            // No undo with images either: it would stop a session of this Mac with that name.
+            return ControlChange(summary: "\(name) on \(host) (no undo on another Mac)", result: .string(name), verb: verb,
+                                 object: "\(name) on \(host)", note: "No Undo on another Mac", target: "\(name) on \(host)", body: prompt, session: name, host: host)
+        }
         if let dir = m.promptImagesDir, !images.isEmpty {
             m.beginNewSessionPromptPaste()   // Start waits for it, as for a paste
             let form = m.isUnseen ? m.newSession : nil   // #2852: no one sees it, so it waits here
@@ -323,16 +338,13 @@ enum ControlSessions {
                 guard let m else { return }
                 if let form { m.unseen(form) { add(out, of: images, to: name, in: m, changes) } } else { add(out, of: images, to: name, in: m, changes) }
             }
-            return ControlChange(summary: name, result: .string(name), verb: "starting", object: name, undo: undo(name, m),
-                                 target: name, body: prompt)
+            return begun("starting")
         }
         guard m.startNewSession(persist: false) else { throw refuse(m.newSession?.status) }
-        guard let host else {
-            return ControlChange(summary: name, result: .string(name), verb: "started", object: name, undo: undo(name, m), target: name, body: prompt)
-        }
-        return ControlChange(summary: "\(name) on \(host) (no undo on another Mac)", result: .string(name), verb: "started",
-                             object: "\(name) on \(host)", note: "No Undo on another Mac", target: "\(name) on \(host)", body: prompt, session: name, host: host)
+        return begun("started")
     }
+
+    static let launchThere = "model and effort go only to a new session on another Mac: give host"
 
     /// The images are written: their paths into the prompt, then Start.
     private static func add(_ out: AgentPromptImages.Outcome, of images: [URL], to name: String, in m: AgentWindowModel, _ changes: ControlChanges) {
@@ -478,21 +490,22 @@ enum ControlSessions {
 
     /// A History row's Resume, or its Resume (no message): the History menu's gate, then the controller's resume (this
     /// Mac) or the window's resumeRemote (another Mac). `message`: resumed as Resume (no message), then the New session
-    /// first prompt's path (sayFirst: it waits for the revived Claude's prompt); refused for a non-Claude record or another Mac's.
+    /// first prompt's path (sayFirst: it waits for the revived Claude's prompt); refused for a record that is no agent's. Another Mac's: #3354 below.
     /// #1992: a Codex record too (dch 1.173.0+ revives it with `codex resume`, then types the message like Claude's).
+    /// #3354: a record of another Mac takes a message too, without its model or effort: dch relays neither. `far` gets the end
+    /// of that resume; the message is the caller's to send then (ControlFar.firstMessage).
     /// No undo: a resume is not reversible. #1877: `said` gets the message's outcome on main, only when one was sent:
     /// nil when delivered, else the error naming the resume (ControlSessionsTalk.resume awaits it).
-    static func resume(_ args: [String: ControlJSON], said: (@MainActor (_ failure: String?) -> Void)? = nil) throws -> ControlChange {
+    static func resume(_ args: [String: ControlJSON], far: (@MainActor @Sendable (ControlFar.Resumed) -> Void)? = nil, said: (@MainActor (_ failure: String?) -> Void)? = nil) throws -> ControlChange {
         let launch = try Self.launch(args)   // #2786: before anything runs
         let st = try store(), id = try required(args, "id")
         let hits = records(st).filter { recordID($0) == id }
         guard hits.count < 2 else { throw ControlError("\(hits.count) History records are \(id): resume it from Agent Sessions") }
         guard let r = hits.first else { throw ControlError("no History record \(id) (sessions.history lists them)") }
         let message = string(args, "message"), remote = AgentWindowModel.isRemote(r)
-        if message != nil { _ = try ControlSessionsTalk.text(args, key: "message") }   // outside text, before anything resumes
+        if message != nil { _ = try remote ? ControlFar.message(args, key: "message") : ControlSessionsTalk.text(args, key: "message") }   // outside text, before anything resumes
         if message != nil {
-            // The New session form's rule (newSessionTakesPrompt): a first message only to an interactive Claude or Codex on this Mac.
-            guard !remote else { throw ControlError("a message goes only to a session on this Mac") }
+            // The New session form's rule (newSessionTakesPrompt): a first message only to an interactive Claude or Codex.
             guard AgentIsland.isInteractiveClaude(r.argv) || AgentIsland.isInteractiveCodex(r.argv) else {
                 throw ControlError("a message needs a Claude Code or Codex session")
             }
@@ -500,9 +513,13 @@ enum ControlSessions {
             guard args["noMessage"] != .bool(false) else { throw ControlError("message already resumes without dch's carry-on message") }
         }
         let noMessage = message != nil || args["noMessage"] == .bool(true)
-        if let why = historyRefusal(r, noMessage ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }
+        if let why = historyRefusal(r, noMessage && !(remote && message != nil) ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }
+        if remote, message != nil {   // #3354: dch here relays --no-message, and the list tells when the session is up
+            if let why = st.reviveNoMessageGate.refusal { throw ControlError("Not run: " + AgentIsland.label(AgentIsland.resumeNoMessageLabel, needs: why)) }
+            guard ControlFar.remotes().remoteFollows != false else { throw ControlError(ControlFar.messageNeeds) }
+        }
         if !launch.args.isEmpty {   // #2786
-            guard !remote else { throw ControlError("model and effort go only to a session on this Mac") }
+            guard !remote else { throw ControlError("model and effort go only to a session on this Mac: dch sends neither to another Mac with a resume") }
             if let why = launchRefusal(r.title, codex: AgentIsland.recordRunsCodex(r), claude: AgentIsland.recordResumesClaude(r),
                                        without: "has no saved Claude Code conversation", in: st) {
                 throw ControlError(why)
@@ -513,7 +530,7 @@ enum ControlSessions {
         if remote {
             guard let m = model() else { throw ControlError(islandOff) }   // its record came from this model's rows
             guard m.remoteResumeText[r.id] != AgentIsland.resumingText else { throw ControlError(busy) }
-            m.resumeRemote(r)
+            m.resumeRemote(r, noMessage: message != nil, then: far)
             // resumeRemote shows its running text only when the job started (busy: nothing ran, nothing shown).
             guard m.remoteResumeText[r.id] == AgentIsland.resumingText else { throw ControlError(busy) }
         } else {
@@ -559,10 +576,10 @@ extension ControlRegistry {
         })
         // #1833: the History rows' Resume (#2738: sessions.history is DCHControlSessions').
         // #1877: awaited (reply(to:) calls runAsync) when it carries a message; ControlSessionsTalk.resume records the change.
-        r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. \(DCHControlSessions.launchNote)", args: [
+        r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. A message for a record of another Mac goes out once that Mac lists the session as waiting; one that is not out within the 60 s is never sent later, and the error says so. \(DCHControlSessions.launchNote)", args: [
             "id": ControlArg(type: "string", required: true, summary: "the record's id from sessions.history"),
             "noMessage": ControlArg(type: "boolean", summary: "Resume (no message): dch types no carry-on message"),
-            "message": ControlArg(type: "string", summary: "your first message once it is up, instead of dch's (a Claude or Codex session on this Mac only)"),
+            "message": ControlArg(type: "string", summary: "your first message once it is up, instead of dch's (a Claude or Codex session, on this Mac or another)"),
             "model": DCHControlSessions.launchModel, "effort": DCHControlSessions.launchEffort,
         ], mutates: true, run: { _, _ in throw ControlError("sessions.resume waits for its outcome: send it through the control channel") },
            runAsync: { reg, a in try await ControlSessionsTalk.resume(a, changes: reg.changes, sender: reg.sender) }))

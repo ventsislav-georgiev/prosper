@@ -33,7 +33,7 @@
   {
    "name": "no-resume-message-check",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "if message != nil { _ = try ControlSessionsTalk.text(args, key: \"message\") }",
+   "old": "if message != nil { _ = try remote ? ControlFar.message(args, key: \"message\") : ControlSessionsTalk.text(args, key: \"message\") }",
    "new": "",
    "expect": "killed"
   },

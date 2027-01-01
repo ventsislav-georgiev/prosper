@@ -5,8 +5,8 @@
   {
    "name": "gate_skipped",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "if let why = historyRefusal(r, noMessage ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }",
-   "new": "if false, let why = historyRefusal(r, noMessage ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }",
+   "old": "if let why = historyRefusal(r, noMessage && !(remote && message != nil) ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }",
+   "new": "if false, let why = historyRefusal(r, noMessage && !(remote && message != nil) ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }",
    "expect": "killed"
   },
   {
@@ -35,13 +35,6 @@
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
    "old": "if verb == .resumeNoMessage, AgentWindowModel.isRemote(r) {",
    "new": "if false, verb == .resumeNoMessage, AgentWindowModel.isRemote(r) {",
-   "expect": "killed"
-  },
-  {
-   "name": "message_to_remote",
-   "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "guard !remote else { throw ControlError(\"a message goes only to a session on this Mac\") }",
-   "new": "_ = remote",
    "expect": "killed"
   },
   {

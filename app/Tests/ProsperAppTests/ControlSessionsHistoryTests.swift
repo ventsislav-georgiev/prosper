@@ -201,7 +201,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
     // MARK: - sessions.resume (another Mac)
 
     /// Another Mac's record (the window's History rows with a host): listed as "host:id", resumed through resumeRemote
-    /// once; a second while it runs, Resume (no message) and a message are refused and run nothing.
+    /// once; a second while it runs, Resume (no message) and a message for a record that is no agent's are refused and run nothing.
     @MainActor
     func testSessionsResumeOfAnotherMacsRecordGoesThroughResumeRemote() throws {
         let verbs = AgentWindowRemoteHistoryTests.Verbs()
@@ -216,7 +216,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
             XCTAssertEqual(r["old"]?["host"], .null, "this Mac's record first")
             refused(try ControlSessions.resume(args(["id": "host-a:api"], noMessage: true)),
                     "Not run: Resume (no message) (this Mac's records only)")
-            refused(try ControlSessions.resume(args(["id": "host-a:api", "message": "hi"])), "a message goes only to a session on this Mac")
+            refused(try ControlSessions.resume(args(["id": "host-a:api", "message": "hi"])), "a message needs a Claude Code or Codex session")   // #3354: its record names none
             XCTAssertEqual(verbs.calls.count, 0)
             XCTAssertEqual(calls, [], "another Mac's record never takes this Mac's resume")
             let ch = try ControlSessions.resume(args(["id": "host-a:api"]))
@@ -227,7 +227,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
             XCTAssertEqual(verbs.calls.count, 1, "running: not run again")
             for extra in [["model": "opus"], ["effort": "high"]] {   // #2786: dch refuses both for host:name
                 refused(try ControlSessions.resume(args(["id": "host-a:docs"].merging(extra) { x, _ in x })),
-                        "model and effort go only to a session on this Mac")
+                        "model and effort go only to a session on this Mac: dch sends neither to another Mac with a resume")
             }
             XCTAssertEqual(verbs.calls.count, 1, "refused: nothing ran")
             verbs.answer = false

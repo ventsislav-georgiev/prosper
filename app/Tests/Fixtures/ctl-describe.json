@@ -1592,13 +1592,28 @@
             "description" : "its folder; the form's default when absent",
             "type" : "string"
           },
+          "effort" : {
+            "description" : "with host: the effort its claude starts at",
+            "enum" : [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "type" : "string"
+          },
           "host" : {
             "description" : "another Mac from remote.list (canStart) to start it on; this Mac when absent",
             "type" : "string"
           },
           "images" : {
-            "description" : "image file paths (absolute) added to the prompt, as a paste adds them (claude on this Mac, with a prompt)",
+            "description" : "image file paths (absolute) added to the prompt, as a paste adds them (claude, with a prompt)",
             "type" : "array"
+          },
+          "model" : {
+            "description" : "with host: the model its claude starts on, an alias or a full id; that Mac's default when absent",
+            "type" : "string"
           },
           "name" : {
             "description" : "its name; a free one from the folder when absent",
@@ -1616,7 +1631,7 @@
       },
       "mutates" : true,
       "name" : "sessions.new",
-      "summary" : "Start a new agent session from Agent Sessions' New session form."
+      "summary" : "Start a new agent session from Agent Sessions' New session form. With host, the prompt and its images go to that Mac once the session runs there; the answer does not wait for them, and that session's row in Agent Sessions says when they did not arrive."
     },
     {
       "args" : {
@@ -1716,7 +1731,7 @@
             "type" : "string"
           },
           "message" : {
-            "description" : "your first message once it is up, instead of dch's (a Claude or Codex session on this Mac only)",
+            "description" : "your first message once it is up, instead of dch's (a Claude or Codex session, on this Mac or another)",
             "type" : "string"
           },
           "model" : {
@@ -1735,11 +1750,15 @@
       },
       "mutates" : true,
       "name" : "sessions.resume",
-      "summary" : "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.296.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
+      "summary" : "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. A message for a record of another Mac goes out once that Mac lists the session as waiting; one that is not out within the 60 s is never sent later, and the error says so. The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.296.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
     },
     {
       "args" : {
         "properties" : {
+          "host" : {
+            "description" : "another Mac, exactly as remote.list names it; this Mac when absent",
+            "type" : "string"
+          },
           "name" : {
             "description" : "the session's dch name or shown title",
             "type" : "string"
@@ -1757,7 +1776,7 @@
       },
       "mutates" : true,
       "name" : "sessions.say",
-      "summary" : "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo)."
+      "summary" : "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo). A refusal can carry code: working, blocked (a question waits for the person), relaunching, busy or not_in_front. With host, what that Mac does not tell of the session is a refusal too, and a text over 60 KB is refused."
     },
     {
       "args" : {

@@ -1,0 +1,14 @@
+{
+ "entry": 3354,
+ "filter": "ControlFarTalkTests",
+ "mutants": [
+  {"name": "the-text-is-not-checked-as-here", "file": "app/Sources/ProsperApp/Control/ControlFarTalk.swift", "old": "try ControlSessionsTalk.text(args, key: key)", "new": "ControlSessions.string(args, key) ?? \"\"", "expect": "killed", "filter": "ControlFarTalkTests/testTheTextIsCheckedBeforeAnythingIsAsked"},
+  {"name": "a-blocked-session-is-typed-into", "file": "app/Sources/ProsperApp/Control/ControlFarTalk.swift", "old": "case .idle?, .done?: break", "new": "case .idle?, .done?, .blocked?: break", "expect": "killed", "filter": "ControlFarTalkTests/testOnlyAnAgentThatWaitsInFrontIsTypedInto"},
+  {"name": "no-answer-is-told-as-delivered", "file": "app/Sources/ProsperApp/Control/ControlFarTalk.swift", "old": "max: 200))) : .success(.unknown)", "new": "max: 200))) : .success(.delivered)", "expect": "killed", "filter": "ControlFarTalkTests/testWhatTheOtherMacSaysIsReadAndNeverPassedOn"},
+  {"name": "the-host-goes-after-the-text", "file": "app/Sources/ProsperApp/Control/ControlFarTalk.swift", "old": "args: [\"--host\", call.host] + args", "new": "args: args + [\"--host\", call.host]", "expect": "killed", "filter": "ControlFarTalkTests/testASayIsOneCallWithTheHostFirstAndTheTextLast"},
+  {"name": "the-other-macs-words-are-not-cleaned", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift", "old": "OutsideText.shown(why ?? r, max: 80)", "new": "why ?? r", "expect": "killed", "filter": "ControlFarTalkTests/testWhatTheOtherMacSaysIsReadAndNeverPassedOn"},
+  {"name": "the-switch-is-not-read-before-the-message", "file": "app/Sources/ProsperApp/Control/ControlFarTalk.swift", "old": "        guard EngineSettings.current.agentControlEnabled else { throw ControlError(ControlChanges.offError) }\n", "new": "", "expect": "killed", "filter": "ControlFarTalkTests/testTheSwitchTurnedOffDuringTheResumeSendsNothing"},
+  {"name": "a-lost-message-is-not-told", "file": "app/Sources/ProsperApp/Control/ControlFarTalk.swift", "old": "case (.failure(let e)?, let name?): throw resumed(name, e.message, code: e.code)", "new": "case (.failure?, let name?): return .object([\"name\": .string(name)])", "expect": "killed", "filter": "ControlFarTalkTests/testAResumeWhoseMessageFailsSaysBoth"},
+  {"name": "a-message-goes-out-after-the-deadline", "file": "app/Sources/ProsperApp/Control/ControlFarTalk.swift", "old": "        if !step.asked { work.cancel() }\n", "new": "", "expect": "killed", "filter": "ControlFarTalkTests/testAMessageNotSentInTimeIsNeverSentLater"}
+ ]
+}

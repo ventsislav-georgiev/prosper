@@ -27,7 +27,7 @@ extension ControlFar {
         return "\(shown(title)) on \(shown(AgentSidebar.hostNames(all)[host] ?? host))"
     }
 
-    private static func window() -> AgentWindowModel? { ControlSessions.model().flatMap { $0.closed ? nil : $0 } }
+    static func window() -> AgentWindowModel? { ControlSessions.model().flatMap { $0.closed ? nil : $0 } }
 
     // MARK: The commands
 
@@ -37,6 +37,7 @@ extension ControlFar {
         _ = try ControlSessions.store()
         let name = try ControlSessions.required(args, "name")
         switch command {
+        case "sessions.say": return try await say(args, name, host, changes)   // #3354
         case "sessions.stop":
             let r = try await found(command, name, host)
             try send(.stop, r, changes)
@@ -56,7 +57,7 @@ extension ControlFar {
     }
 
     /// The session under the deadline of a read, so a late list changes nothing. The switch is read again after the wait.
-    private static func found(_ command: String, _ name: String, _ host: String, exactly: Bool = false) async throws -> Remote {
+    static func found(_ command: String, _ name: String, _ host: String, exactly: Bool = false) async throws -> Remote {
         final class Box { var r: Remote? }
         let box = Box()
         _ = try await within(DCHControl.readTimeout, command) {

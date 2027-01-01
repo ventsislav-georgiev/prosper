@@ -713,20 +713,18 @@ struct AgentNewSessionView: View {
     }
 
     /// #847 D6.1: why the prompt is dimmed (newSessionTakesPrompt false); #1822: shown under it. #1992: or Codex.
-    static func notClaude(command: String, host: String?) -> String {
-        if host != nil { return "A first prompt starts on this Mac only" }
+    static func notClaude(command: String) -> String {
         return command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "The login shell has no Claude or Codex to prompt"
             : "Needs a claude or codex command (or a wrapper that runs one)"
     }
 
-    /// #3293: the same line in the form: another Mac is no reason any more, an older dch here is. (notClaude's own word on a
-    /// host is sessions.new's, whose prompts still stay on this Mac.)
+    /// #3293: the same line in the form: another Mac is no reason any more, an older dch here is. #3354: and of sessions.new.
     static func promptOff(command: String, host: String?, sends: Bool) -> String {
         if host != nil, !sends {
             return "A first prompt there needs dch \(DchCommand.versionString(AgentRemoteStart.promptMinimum)) or later on this Mac"
         }
-        return notClaude(command: command, host: nil)
+        return notClaude(command: command)
     }
 
     /// #847 D5.1-D5.3: the editor at a fixed sz(96). #1822: always shown (no disclosure), the line under it says it is

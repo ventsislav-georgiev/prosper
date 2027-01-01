@@ -224,7 +224,7 @@ extension AgentWindowD1Tests {
                                    ("/bin/zsh -l", "Needs a claude or codex command (or a wrapper that runs one)")] {
                 m.setNewSessionCommand(command)
                 XCTAssertFalse(m.newSessionClaude, command)
-                XCTAssertEqual(AgentNewSessionView.notClaude(command: command, host: nil), why)
+                XCTAssertEqual(AgentNewSessionView.notClaude(command: command), why)
                 settle(host)
                 let tree = formRows(host).tree
                 XCTAssertTrue(tree.contains { $0.reads(why) }, "#1822: the reason is a line under the dimmed prompt: \(command): \(tree.map(\.name))")

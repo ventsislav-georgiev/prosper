@@ -174,10 +174,13 @@ enum ControlSessionsTalk {
     /// Without a message the reply is the name, at once. With one it waits (at most `resumeBound`) for sayFirst:
     /// {"name", "delivered": true}; a failure throws naming the resume and why; no outcome in time is "unknown".
     static func resume(_ args: [String: ControlJSON], changes: ControlChanges, sender: String? = nil) async throws -> ControlJSON {
-        let once = Once<String?>()
-        let c = try ControlSessions.resume(args) { once.give(.some($0)) }
+        let once = Once<String?>(), up = Once<ControlFar.Resumed>()
+        let c = try ControlSessions.resume(args, far: { up.give($0) }) { once.give(.some($0)) }
         changes.record(command: "sessions.resume", change: c, sender: sender)
         guard ControlSessions.string(args, "message") != nil else { return c.result }
+        if let host = c.host, !host.isEmpty {   // #3354
+            return try await ControlFar.firstMessage(try ControlFar.message(args, key: "message"), title: c.target ?? c.object ?? "", host: host, up: up, changes)
+        }
         let sleep = Self.sleep, bound = Self.resumeBound
         let timer = Task { @MainActor in await sleep(bound); once.give(nil) }
         let outcome = await withCheckedContinuation { once.wait($0) }

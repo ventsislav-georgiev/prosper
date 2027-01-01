@@ -37,13 +37,15 @@ package enum DCHControlSessions {
         let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
         // #2738 r2: new and stop are awaited too (the engine's port runs its dch call off main); `awaited` records the
         // change once with the sender, as ControlCommand.change does, and the log keeps sessions.new's undo.
-        r.register(awaited(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form.", args: [
+        r.register(awaited(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form. With host, the prompt and its images go to that Mac once the session runs there; the answer does not wait for them, and that session's row in Agent Sessions says when they did not arrive.", args: [
             "agent": ControlArg(type: "string", required: true, allowed: DCHControlSessions.agents, summary: "what runs in it"),
             "name": ControlArg(type: "string", summary: "its name; a free one from the folder when absent"),
             "cwd": ControlArg(type: "string", summary: "its folder; the form's default when absent"),
             "prompt": ControlArg(type: "string", summary: "the first message (claude or codex)"),
             "host": ControlArg(type: "string", summary: "another Mac from remote.list (canStart) to start it on; this Mac when absent"),
-            "images": ControlArg(type: "array", summary: "image file paths (absolute) added to the prompt, as a paste adds them (claude on this Mac, with a prompt)"),
+            "images": ControlArg(type: "array", summary: "image file paths (absolute) added to the prompt, as a paste adds them (claude, with a prompt)"),
+            "model": ControlArg(type: "string", summary: "with host: the model its claude starts on, an alias or a full id; that Mac's default when absent"),
+            "effort": ControlArg(type: "string", allowed: effortLevels, summary: "with host: the effort its claude starts at"),
         ]) { reg, a in try await port.new(a, reg) })
         // #3341: these two and rename take a host.
         r.register(hosted(awaited(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo). With host, the answer comes when the stop has started: sessions.list with host tells when it is gone.",
@@ -57,7 +59,8 @@ package enum DCHControlSessions {
                                   summary: "List History records: id, name, cwd, ended, status, age, pinned, host, codex thread, and whether Resume runs.",
                                   args: [:], mutates: false) { _, _ in try port.history() })
         // #1875: awaited (reply(to:) calls runAsync); the record is made here once delivered or unknown, with the sender.
-        r.register(ControlCommand(name: "sessions.say", summary: "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo).", args: [
+        // #3354: with host ControlFar.say.
+        r.register(hosted(ControlCommand(name: "sessions.say", summary: "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo). A refusal can carry code: working, blocked (a question waits for the person), relaunching, busy or not_in_front. With host, what that Mac does not tell of the session is a refusal too, and a text over 60 KB is refused.", args: [
             "name": name,
             "text": ControlArg(type: "string", required: true, summary: "the message; line breaks and tabs allowed, no other control characters"),
         ], mutates: true, run: { _, _ in throw ControlError("sessions.say waits for its outcome: send it through the control channel") },
@@ -65,7 +68,7 @@ package enum DCHControlSessions {
             let c = try await port.say(a, reg)
             reg.changeLog?.record(command: "sessions.say", change: c, sender: reg.sender)
             return c.result
-        }))
+        })) { reg, a in try await port.farChange("sessions.say", a, reg) })
         r.register(.change(name: "sessions.interrupt", summary: "Press Esc in a working session, as its Interrupt does (no undo).",
                            args: ["name": name]) { reg, a in try port.interrupt(a, reg) })
         r.register(ControlCommand(name: "sessions.prompt",
@@ -216,6 +219,9 @@ extension EngineDCHControlPort {
         let all = try live()
         guard DCHControl.string(args, "prompt") == nil, args["images"] == nil, DCHControl.string(args, "host") == nil else {
             throw DCHControlSessions.notInEngine("sessions.new with a prompt, images or a host", "the New session form is Prosper's")
+        }
+        guard args["model"] == nil, args["effort"] == nil else {
+            throw DCHControlSessions.notInEngine("sessions.new with a model or an effort", "they go with a host")
         }
         guard let name = DCHControl.string(args, "name") else {
             throw DCHControlSessions.notInEngine("sessions.new without a name", "picking a free name is Prosper's form's")

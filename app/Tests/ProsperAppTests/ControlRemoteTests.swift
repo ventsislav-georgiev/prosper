@@ -128,7 +128,8 @@ final class ControlRemoteTests: XCTestCase {
     // MARK: - sessions.new {host}
 
     /// The form's host picker, then its remote start on the verb seam (`--host H --spawn name --cwd`); a free name from
-    /// that host's names; a host not listed, a prompt or images for another Mac are refused before the form opens.
+    /// that host's names; a host not listed, and a prompt or images with a dch here
+    /// that cannot send them (#3354: ControlFarTalkTests has one that can), are refused before the form opens.
     @MainActor
     func testSessionsNewOnAHostTakesTheFormsRemoteStart() throws {
         try spawn.withPrefs {
@@ -139,9 +140,9 @@ final class ControlRemoteTests: XCTestCase {
                 refused(try ControlSessions.new(args(["agent": "shell", "host": "host-z"]), changes: changes),
                         "no host host-z to start on (remote.list lists them)")
                 refused(try ControlSessions.new(args(["agent": "claude", "host": "host-a", "prompt": "hi"]), changes: changes),
-                        "A first prompt starts on this Mac only")
+                        "A first prompt there needs dch 1.308.0 or later on this Mac")
                 refused(try ControlSessions.new(args(["agent": "claude", "host": "host-a", "prompt": "hi"], images: ["/Users/example/a.png"]),
-                                                changes: changes), "A first prompt starts on this Mac only")
+                                                changes: changes), "A first prompt there needs dch 1.308.0 or later on this Mac")
                 // n173 (d): the form's remote folder check passes a bidi override (only C0 and DEL); the agent's cwd is refused.
                 XCTAssertNil(AgentNewSession.remoteFolderError("/Users/example/\u{202E}site"))
                 refused(try ControlSessions.new(args(["agent": "shell", "host": "host-a", "cwd": "/Users/example/\u{202E}site"]), changes: changes),
