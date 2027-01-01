@@ -36,7 +36,7 @@ struct ProcessApps {
     }
 }
 
-/// The steps of the original that macOS has for a person: only downwards.
+/// The steps of the original that macOS has for a person: only downwards. Up again is for the helper (#3671), and never above normal.
 struct ProcessLevel {
     let name: String, nice: Int32
 
@@ -141,7 +141,8 @@ extension ProcessActions {
     func priorityObstacle(_ ids: [ProcessIdentity]) -> String? {
         let rows = known(ids).filter { $0.state != .zombie }
         guard let first = rows.first else { return "it has ended" }
-        return rows.contains { refusal(.lower(0), $0) == nil } ? nil : refusal(.lower(0), first)
+        if rows.contains(where: { refusal(.lower(0), $0) == nil || isForHelper(.lower(0), $0) }) { return nil }
+        return refusal(.lower(0), first).map { others?.words($0, .lower(0)) ?? $0 }
     }
 
     func lower(_ asked: EndQuestion, to nice: Int32) {
@@ -161,37 +162,50 @@ extension ProcessActions {
         /// nil: some of them.
         var isOn: Bool? = false
         var why: String?
+        /// #3671: one of them needs the helper, so there is a question first.
+        var isAsked = false
     }
 
     /// About those that can be changed: one that is refused would keep the mark from ever being whole.
     private func changeable(_ ids: [ProcessIdentity]) -> [(row: ProcessRow, isOn: Bool)] {
         known(ids).compactMap { row in
-            guard row.state != .zombie, let isOn = signals.isInBackground(row.id.pid), refusal(.background(!isOn), row) == nil else { return nil }
+            guard row.state != .zombie, let isOn = signals.isInBackground(row.id.pid),
+                  refusal(.background(!isOn), row) == nil || isForHelper(.background(!isOn), row) else { return nil }
             return (row, isOn)
         }
     }
 
+    /// #3671: whether that turn of `rows` is also about a program the helper has to do it for.
+    private func needsHelper(_ rows: [(row: ProcessRow, isOn: Bool)], toBe on: Bool) -> Bool { rows.contains { $0.isOn != on && isForHelper(.background(on), $0.row) } }
+
     func background(_ ids: [ProcessIdentity]) -> Background {
         let rows = changeable(ids), on = rows.filter(\.isOn).count
-        guard rows.isEmpty else { return Background(isOn: on == 0 ? false : on == rows.count ? true : nil) }
-        let left = known(ids).first { $0.state != .zombie }
-        return Background(why: left.flatMap { refusal(.background(true), $0) } ?? "it has ended")
+        guard rows.isEmpty else { return Background(isOn: on == 0 ? false : on == rows.count ? true : nil, isAsked: needsHelper(rows, toBe: on < rows.count)) }
+        guard let left = known(ids).first(where: { $0.state != .zombie }), let why = refusal(.background(true), left) else { return Background(why: "it has ended") }
+        // Nothing else is in its way, so its state could not be read.
+        if isForHelper(.background(true), left) { return Background(why: "macOS does not tell whether it is in the background") }
+        return Background(why: others?.words(why, .background(true)) ?? why)
     }
 
     /// #3168: makes the change and, where rules are kept, remembers that the person chose it for this one process.
     static var changeByHand: (_ id: ProcessIdentity, _ isOn: Bool, _ set: () -> String?) -> String? = { _, _, set in set() }
 
-    /// Asks nothing: it can be undone. On for all, unless all have it.
+    /// Asks nothing: it can be undone. On for all, unless all have it. #3671: with one of another user among them there is one question for all.
     func toggleBackground(_ ids: [ProcessIdentity]) {
         guard question == nil, !isStopped else { return }
-        let rows = changeable(ids), on = rows.contains { !$0.isOn }, action = ProcessAction.background(on)
+        let rows = changeable(ids), on = rows.contains { !$0.isOn }
+        if needsHelper(rows, toBe: on) { ask(.background(on), ids) } else { setBackground(on, ids) }
+    }
+
+    func setBackground(_ on: Bool, _ ids: [ProcessIdentity]) {
+        let action = ProcessAction.background(on)
         var refused: [EndNote] = [], done = 0
         notes.removeAll { ids.contains($0.id) }
         // Also those that were refused; one that has ended is left out, as it has no row of its own any more.
         for row in known(ids) where row.state != .zombie && signals.isInBackground(row.id.pid) == !on {
             let target = EndTarget(id: row.id, name: row.shownName)
             if let why = Self.changeByHand(row.id, on, { signals.setBackground(on, row.id.pid, row.id.startedMicroseconds ?? 0) }) {
-                refused.append(.refused(target, why))
+                refused.append(.refused(target, others?.words(why, action) ?? why))
             } else if signals.isInBackground(row.id.pid) == !on {
                 refused.append(.refused(target, "macOS did not change it"))
             } else {

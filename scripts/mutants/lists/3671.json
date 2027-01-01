@@ -1,0 +1,78 @@
+{
+ "entry": 3671,
+ "filter": "ProcessOthersPriorityTests",
+ "mutants": [
+  {
+   "name": "m1_own_up_without_the_helper",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "            } else if raises(action, row) {",
+   "new": "            } else if false {",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testOwnUp$",
+   "note": "made-up helper and programs: no priority is set"
+  },
+  {
+   "name": "m2_the_level_it_has",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "nice == self.nice(row) || raises(action, row)",
+   "new": "raises(action, row)",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testTheSameLevelAndAboveNormal",
+   "note": "made-up helper and programs: no priority is set"
+  },
+  {
+   "name": "m3_above_normal",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "(0...20).contains(nice)",
+   "new": "nice <= 20",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testTheSameLevelAndAboveNormal",
+   "note": "made-up helper and programs: no priority is set"
+  },
+  {
+   "name": "m4_up_with_the_switch_off",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "client.isOn && Self.knows(.lower(nice))",
+   "new": "Self.knows(.lower(nice))",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testTheSwitchIsOff",
+   "note": "made-up helper and programs: no priority is set"
+  },
+  {
+   "name": "m5_the_background_the_wrong_way",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "return make(.background(on))",
+   "new": "return make(.background(!on))",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testBackgroundOfOthers",
+   "note": "made-up helper and programs: no priority is set"
+  },
+  {
+   "name": "m6_own_ones_called_another_users",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "if own == others.ones.count {",
+   "new": "if own > others.ones.count {",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testOwnUp$",
+   "note": "made-up helper and programs: no priority is set"
+  },
+  {
+   "name": "m7_background_without_a_question",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "if needsHelper(rows, toBe: on) {",
+   "new": "if false {",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testBackgroundOfOthers",
+   "note": "made-up helper and programs: no priority is set"
+  },
+  {
+   "name": "m8_where_the_switch_is",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": " || why == KillProcessSupport.cannotRaise",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessOthersPriorityTests/testTheSwitchIsOff",
+   "note": "made-up helper and programs: no priority is set"
+  }
+ ]
+}

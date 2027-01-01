@@ -39,7 +39,8 @@ extension ProcessRow {
 /// What is done to a program.
 enum ProcessAction: Equatable {
     case end, forceEnd, suspend, resume
-    /// #3136, in ProcessAppActions.swift: quit an app and open it again; a higher nice value; macOS's background state.
+    /// #3136, in ProcessAppActions.swift: quit an app and open it again; a nice value, a smaller one than it has by the helper only (#3671);
+    /// macOS's background state.
     case restart, lower(Int32), background(Bool)
 
     var verb: String {
@@ -191,17 +192,16 @@ struct EndQuestion: Equatable {
     var apps = 0
     /// #3670: programs of root and of other users, in ProcessOthersEnd.swift.
     var others = OthersAsked()
+    /// #3671: the helper is on, so a lower priority need not stay.
+    var canRaise = false
 
     var force: Bool { action == .forceEnd }
-    var verb: String { root == nil ? action.verb : "\(action.verb) Tree" }
+    var verb: String { root == nil ? ownVerb ?? action.verb : "\(action.verb) Tree" }
     var title: String {
         if let root {
             return "\(action.verb) the tree of \(root.label), \(targets.count == 1 ? "1 program" : "\(targets.count) programs")?"
         }
-        if case .lower(let nice) = action {
-            let whose = targets.count == 1 ? targets.first?.label ?? "" : "\(targets.count) programs"
-            return "Lower the priority of \(whose) to \(ProcessLevel.name(nice))?"
-        }
+        if let ownTitle { return ownTitle }
         if count == 1, let only = targets.first?.label ?? others.labels.first { return "\(verb) \(only)?" }
         return "\(verb) \(count) programs?"
     }
@@ -221,9 +221,7 @@ struct EndQuestion: Equatable {
             : "They stop until you resume them. Their windows do not answer."
         case .resume: return one ? "It goes on." : "They go on."
         case .restart: return "It is asked to quit and opened again. Unsaved work may be lost. Keep this window open until it is back."
-        case .lower:
-            return "\(one ? "It gives" : "They give") way to other programs. macOS allows only an administrator to raise it again, "
-                + "so it stays until \(one ? "the program is" : "the programs are") started again."
+        case .lower: return priorityWarning
         case .background(let on): return on ? "Slower, so that other programs go first." : "At full speed again."
         }
     }
@@ -403,9 +401,15 @@ final class ProcessActions: ObservableObject {
     }
 
     func concerns(_ action: ProcessAction, _ row: ProcessRow, inTree tree: Bool) -> Bool {
-        if case .lower(let nice) = action, nice <= self.nice(row) { return false }
+        if case .lower(let nice) = action, nice == self.nice(row) || raises(action, row) && others?.raises(to: nice) != true { return false }
         return action.concerns(row, inTree: tree)
     }
+
+    /// #3671: a higher priority than it has, which only an administrator may give.
+    private func raises(_ action: ProcessAction, _ row: ProcessRow) -> Bool { if case .lower(let nice) = action { nice < self.nice(row) } else { false } }
+
+    /// Refused only because of the user, and the helper can do it.
+    func isForHelper(_ action: ProcessAction, _ row: ProcessRow) -> Bool { refusal(action, row).map { others?.takes($0, action) == true } ?? false }
 
     /// In the order of `ids`; one that has ended, and its row is gone, is left out.
     func known(_ ids: [ProcessIdentity]) -> [ProcessRow] {
@@ -429,13 +433,13 @@ final class ProcessActions: ObservableObject {
         let concerned = rows.filter { concerns(action, $0, inTree: tree) }
         var first: String?
         for row in concerned {
-            guard let why = refusal(action, row) else { return nil }
-            first = first ?? why
+            guard let why = refusal(action, row), tree || others?.takes(why, action) != true else { return nil }
+            first = first ?? (tree ? why : others?.words(why, action) ?? why)
         }
         if let first { return first }
         if case .lower(let nice) = action, rows.contains(where: { $0.state != .zombie }) {
             return rows.allSatisfy { self.nice($0) == nice } ? "\(rows.count == 1 ? "it has" : "they have") this priority already"
-                : KillProcessSupport.cannotRaise
+                : others?.words(KillProcessSupport.cannotRaise, action) ?? KillProcessSupport.cannotRaise
         }
         if action != .resume, !rows.contains(where: { $0.state == .stopped }) { return "it has ended" }
         return "\(rows.count == 1 ? "it is" : "they are") \(action == .resume ? "not suspended" : "already suspended")"
@@ -456,23 +460,28 @@ final class ProcessActions: ObservableObject {
             root = target
             rows = FlatTree.branch(of: wanted, in: reading)
         }
-        var targets: [EndTarget] = [], refused: [EndNote] = [], stay: [String] = [], foreign: [ProcessRow] = []
+        var targets: [EndTarget] = [], refused: [EndNote] = [], stay: [String] = [], foreign: [ProcessRow] = [], own: Set<ProcessIdentity> = []
         func leave(_ target: EndTarget, _ why: String) {
             refused.append(.refused(target, why))
             stay.append("\(target.label) is left alone: \(why)")
         }
         for row in rows where concerns(action, row, inTree: tree) {
+            if case .background(let on) = action, signals.isInBackground(row.id.pid) == on { continue }
             let target = EndTarget(id: row.id, name: row.shownName)
             if let why = refusal(action, row) {
                 if tree, KillProcessSupport.goneReasons.contains(why) { continue }      // since the reading
-                if !tree, action.ends, others?.takes(why) == true { foreign.append(row); continue }
-                leave(target, !tree && action.ends ? others?.words(why) ?? why : why)
+                if !tree, others?.takes(why, action) == true { foreign.append(row); continue }
+                leave(target, !tree ? others?.words(why, action) ?? why : why)
+            } else if raises(action, row) {
+                foreign.append(row)
+                own.insert(row.id)
             } else {
                 targets.append(target)
             }
         }
+        let raised = Set(foreign.filter { raises(action, $0) }.map(\.id))
         // #3670: their numbers are read now and never again, so the card, the run and the person speak about the same programs.
-        let (asked, not) = foreign.isEmpty ? (OthersAsked(), []) : others?.asked(foreign) ?? (OthersAsked(), [])
+        let (asked, not) = foreign.isEmpty ? (OthersAsked(), []) : others?.asked(foreign, own: own, raised: raised) ?? (OthersAsked(), [])
         for (target, why) in not { leave(target, why) }
         if targets.isEmpty, asked.ones.isEmpty {                    // by a key; the entry and the buttons are dimmed
             // #3156: it has ended for a Restart, and the person does not want it back.
@@ -492,6 +501,7 @@ final class ProcessActions: ObservableObject {
         }
         var new = EndQuestion(action: action, targets: targets, refused: stay, below: below)
         new.others = asked
+        if case .lower = action { new.canRaise = others?.raises(to: 0) == true }
         if let root { (new.root, new.known) = (root, Set(rows.map(\.id))) }
         if action == .end { new.apps = targets.filter { isAskedAsApp($0, root) }.count }
         if asked.ones.isEmpty, whyAsked(action, tree: tree, ids, in: reading) == nil { return readsBelow ? decide(new, ids) : atOnce(new) }      // #3543
@@ -567,10 +577,11 @@ final class ProcessActions: ObservableObject {
 
     private func begin(_ asked: EndQuestion, _ refused: [EndNote] = []) {
         if asked.action == .restart { return asked.targets.forEach { restart($0) } }
-        if case .lower(let nice) = asked.action { return lower(asked, to: nice) }
         let ids = Set(asked.targets.map(\.id) + asked.others.ids)
         // The line that asked goes too, also when its first program has ended meanwhile.
         notes.removeAll { ids.contains($0.id) || !ids.isDisjoint(with: $0.more?.ids ?? []) }
+        if case .lower(let nice) = asked.action { return lower(asked, to: nice) }
+        if case .background(let on) = asked.action { return setBackground(on, asked.targets.map(\.id)) }
         round += 1
         guard asked.root != nil, asked.action != .resume else { return send(asked, round, refused) }
         // Before the first signal: a child whose parent has ended is launchd's, and no longer found below it.

@@ -25,6 +25,8 @@ final class FakeSignals {
     var openError: String?, isOpenHeld = false
     /// `stuck`: macOS says yes to Background and nothing changes.
     var nices: [pid_t: Int32] = [:], background: Set<pid_t> = [], stuck: Set<pid_t> = []
+    /// #3671: macOS does not tell whether these are in the background.
+    var unread: Set<pid_t> = []
 
     init(_ rows: [ProcessRow]) { rows.forEach(add) }
 
@@ -88,7 +90,7 @@ final class FakeSignals {
                                                return 0
                                            })
             },
-            isInBackground: { self.names[$0] == nil ? nil : self.background.contains($0) },
+            isInBackground: { self.names[$0] == nil || self.unread.contains($0) ? nil : self.background.contains($0) },
             setBackground: { on, pid, start in
                 KillProcessSupport.setBackground(on, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { self.parents[$0] },
                                                  name: { self.names[$0] }, owner: owner, own: 4242, start: { self.starts[$0] },

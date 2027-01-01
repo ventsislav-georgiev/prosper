@@ -5,8 +5,8 @@
   {
    "name": "m1_the_list_is_not_what_is_sent",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
-   "old": "asked.others.ones.map(\\.program)), asked: asked)",
-   "new": "asked.others.ones.reversed().map(\\.program)), asked: asked)",
+   "old": "asked.others.ones.map(\\.program)) }",
+   "new": "asked.others.ones.reversed().map(\\.program)) }",
    "expect": "killed",
    "filter": "ProcessOthersEndTests/testOneQuestionForOwnAndOthers",
    "note": "made-up helper and programs: nothing is signalled"
@@ -41,8 +41,8 @@
   {
    "name": "m5_others_in_a_tree",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
-   "old": "                if !tree, action.ends, others?.takes(why) == true",
-   "new": "                if action.ends, others?.takes(why) == true",
+   "old": "                if !tree, others?.takes(why, action) == true",
+   "new": "                if others?.takes(why, action) == true",
    "expect": "killed",
    "filter": "ProcessOthersEndTests/testWhatLeavesOthersAlone",
    "note": "made-up helper and programs: nothing is signalled"
@@ -77,7 +77,7 @@
   {
    "name": "m9_no_look_after_the_end",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
-   "old": "            actions.wasSent(asked.action, to: all.filter { $1.what == .done }.map(\\.0.target))\n",
+   "old": "            if asked.action.ends { actions.wasSent(asked.action, to: done.map(\\.target)) }\n",
    "new": "",
    "expect": "killed",
    "filter": "ProcessOthersEndTests/testOneOfRootFromTheQuestionToForceEnd",
@@ -86,8 +86,8 @@
   {
    "name": "m10_any_reason_will_do",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
-   "old": "{ client.isOn && KillProcessSupport.othersReasons.contains(why) }",
-   "new": "{ client.isOn }",
+   "old": "{ client.isOn && Self.knows(action) && KillProcessSupport.othersReasons.contains(why) }",
+   "new": "{ client.isOn && Self.knows(action) }",
    "expect": "killed",
    "filter": "ProcessOthersEndTests/testWhatLeavesOthersAlone",
    "note": "made-up helper and programs: nothing is signalled"

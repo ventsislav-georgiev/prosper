@@ -325,6 +325,9 @@ tag from the now-released section and put it on the new top draft.
 - Known issue in the browser pane: a sign-in that goes over your company's own sign-in page, such as ADFS or Ping, can fail and ask again. (#3675)
 - Process Inspector: End and Force End now also work for programs of macOS and of other users while "Show Facts of All
   Programs" is on, with one administrator's password for all the programs you chose. (#3670)
+- Process Inspector: with "Show Facts of All Programs" on, the menu Priority can raise a program's priority again, and
+  Priority and Background work for programs of macOS and other users too, after a question and an administrator's
+  password. (#3671)
 
 ## v2.215.0
 

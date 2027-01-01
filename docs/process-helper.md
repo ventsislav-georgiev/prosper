@@ -110,12 +110,16 @@ eight programs, one password.
 `ProcessOthersEnd.swift` in the app is the only file that starts one. The main window of Process Inspector and the windows of single programs
 have it (`ProcessDetailWindows.lendOthers`); ctl, extensions, notifications, the small windows, the menu bar and agents do not.
 
-1. End or Force End on programs that are refused only because of their user, with the switch on. The three numbers are read when the question
-   is made and never again.
+1. End, Force End, Priority or Background on programs that are refused only because of their user, and a higher priority for the person's own
+   programs too, since macOS lets only an administrator raise one; all with the switch on. Never above normal: the helper knows no nice value
+   under 0. The three numbers are read when the question is made and never again. One press is one run with one action: own programs that go
+   down, or whose background changes, are done by the app after the same yes.
 2. The question of the window lists the person's own programs and, below a line of their own, those of others: what is listed is what is sent.
    It is asked also with "Ask before Ending a Program" off.
 3. After the yes one run starts. Its card has Cancel, and after `busy` "Ask Again". A run that stays `busy` is given up 120 s after its start.
-4. Each program that was not done gets a line. Nothing is sent again without a new question and a new password.
+4. Each program that was not done gets a line. Nothing is sent again without a new question and a new password. After a priority or a
+   background the list is read at once; only End has the look after 5 s.
+5. "Always in Background", Restart and "Try Again" never start a run by themselves.
 
 ## The disk trace (calls 10 and 11, from version 4 on)
 

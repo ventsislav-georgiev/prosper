@@ -11,7 +11,8 @@ import XCTest
 /// down and goes nowhere.
 @MainActor
 final class ProcessOthersEndTests: XCTestCase {
-    @MainActor private final class Rig {
+    /// ProcessOthersPriorityTests has it too.
+    @MainActor final class Rig {
         let wire: HelperActingTests.Wire, fake: FakeSignals, clock = HandClock(), long = HandClock()
         var actions: ProcessActions!
         var said: [String] = [], looks = 0, reads = 0, version: Int32 = 1, untold: Set<Int32> = [], keys = 0
@@ -222,7 +223,7 @@ final class ProcessOthersEndTests: XCTestCase {
         XCTAssertEqual(r.actions.question?.leftOut, ["below (18) is left alone: belongs to root"])
         XCTAssertEqual(r.actions.question?.others, OthersAsked())
         r.actions.answer(false)
-        for action in [ProcessAction.suspend, .resume, .restart, .lower(5)] {
+        for action in [ProcessAction.suspend, .resume, .restart] {
             r.ask(action, [16])
             XCTAssertTrue(r.actions.question == nil, "\(action)")
         }
@@ -576,6 +577,8 @@ final class ProcessOthersEndTests: XCTestCase {
             }
             try await take("mixed") { $0.ask(.forceEnd, [13, 15, 16, 17]) }
             try await take("many") { $0.ask([13] + Array(60_020..<60_030)) }
+            try await take("raise") { $0.fake.nices[13] = 20; $0.ask(.lower(0), [13]) }
+            try await take("priority-mixed") { $0.fake.nices[13] = 20; $0.fake.nices[16] = 20; $0.ask(.lower(10), [13, 15, 16, 17]) }
             try await take("waiting") { await $0.begin([16, 17], holding: "approve") }
             try await take("busy") { r in
                 r.wire.next("approve", .say(.busy))

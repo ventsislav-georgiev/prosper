@@ -765,7 +765,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     private static func backgroundItem(_ ids: [ProcessIdentity], _ actions: ProcessActions) -> NSMenuItem {
         let look = actions.background(ids)
-        let item = ProcessMenuItem(title: "Background") { [weak actions] in actions?.toggleBackground(ids) }
+        let item = ProcessMenuItem(title: look.isAsked ? "Background\u{2026}" : "Background") { [weak actions] in actions?.toggleBackground(ids) }
         item.isEnabled = look.why == nil
         item.toolTip = look.why.map { "Background is not possible: \($0)" } ?? "Slower, so that other programs go first. Choose it again to undo it."
         item.state = look.isOn.map { $0 ? .on : .off } ?? .mixed

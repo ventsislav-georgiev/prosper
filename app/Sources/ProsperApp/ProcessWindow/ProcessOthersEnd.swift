@@ -7,6 +7,10 @@ struct OthersAsked: Equatable {
     struct One: Equatable {
         let target: EndTarget, program: HelperActProgram
         var isOfMacOS = false
+        /// #3671: the person's own, here only because macOS lets nobody else raise its priority.
+        var isOwn = false
+        /// #3671: it gets a higher priority than it has.
+        var raises = false
     }
     /// In the order of the rows: what the card lists is what is sent.
     var ones: [One] = []
@@ -25,6 +29,9 @@ extension EndQuestion {
     var count: Int { targets.count + others.ones.count }
     var othersLine: String? {
         guard !others.ones.isEmpty else { return nil }
+        let own = others.ones.filter(\.isOwn).count
+        if own == others.ones.count { return "macOS lets only an administrator raise it, and asks for the password." }
+        if own > 0 { return "Some of these belong to macOS or another user, and only an administrator may raise the priority of the rest. macOS asks for the password." }
         let whose = count == 1 ? "It belongs" : others.ones.count == 1 ? "This one belongs" : "These belong"
         return "\(whose) to macOS or another user. macOS asks for an administrator's password."
     }
@@ -32,8 +39,39 @@ extension EndQuestion {
     var othersNames: [String] { count == 1 ? [] : others.labels }
     var tooMany: String? { others.tooMany }
     var risk: String? {
-        guard !others.ones.isEmpty, force || others.ones.contains(where: \.isOfMacOS) else { return nil }
+        guard action.ends, !others.ones.isEmpty, force || others.ones.contains(where: \.isOfMacOS) else { return nil }
         return "This Mac may lose work, start a service again by itself, or log you out."
+    }
+
+    // MARK: a priority (#3671)
+
+    private var up: Int { others.ones.filter(\.raises).count }
+    /// The button and the title: what happens to all of them, or "Set" where some go up and some down.
+    private var level: String { up == 0 ? "Lower" : up == count ? "Raise" : "Set" }
+    private func whose(_ programs: String = "programs") -> String { count == 1 ? targets.first?.label ?? others.labels.first ?? "" : "\(count) \(programs)" }
+    /// nil: the name of the action and of the program say it.
+    var ownTitle: String? {
+        switch action {
+        case .lower(let nice): "\(level) the priority of \(whose()) to \(ProcessLevel.name(nice))?"
+        case .background(true): "Put \(whose()) in the background?"
+        case .background(false): "Take \(whose()) out of the background?"
+        default: nil
+        }
+    }
+    var ownVerb: String? {
+        switch action {
+        case .lower: "\(level) Priority"
+        case .background(let on): on ? "Put in Background" : "Take Out"
+        default: nil
+        }
+    }
+    var priorityWarning: String {
+        let one = count == 1
+        if up == count { return "\(one ? "It gets" : "They get") more of the processor again." }
+        if up > 0 { return "Some get more of the processor again, the others give way." }
+        let way = "\(one ? "It gives" : "They give") way to other programs. "
+        if canRaise { return way + "Only an administrator can raise it again." }
+        return way + "macOS allows only an administrator to raise it again, so it stays until \(one ? "the program is" : "the programs are") started again."
     }
 }
 
@@ -52,7 +90,7 @@ struct OthersCard: Equatable, ProcessAsking {
     var also: String? { nil }
 }
 
-/// #3670: End and Force End for programs of root and of other users. THE one place in the app that starts a run of the root helper:
+/// #3670: End and Force End for programs of root and of other users; #3671: their priority and background, and a higher priority for any. THE one place in the app that starts a run of the root helper:
 /// after a yes in the question of a window, one run and one administrator's password for all its programs. `ProcessActions` has one only
 /// in the main window and in the windows of single programs; no ctl command, extension, notification, menu-bar panel or agent gets it.
 @MainActor
@@ -96,12 +134,24 @@ final class ProcessOthersEnd {
 
     // MARK: before the question
 
+    /// What the helper can do. It knows no priority above normal.
+    private static func knows(_ action: ProcessAction) -> Bool {
+        switch action {
+        case .end, .forceEnd, .background: true
+        case .lower(let nice): (0...20).contains(nice)
+        case .suspend, .resume, .restart: false
+        }
+    }
+
     /// Refused only because of the user, and the helper may be asked.
-    func takes(_ why: String) -> Bool { client.isOn && KillProcessSupport.othersReasons.contains(why) }
+    func takes(_ why: String, _ action: ProcessAction = .end) -> Bool { client.isOn && Self.knows(action) && KillProcessSupport.othersReasons.contains(why) }
+    /// #3671: a program may get this priority also when it is higher than the one it has.
+    func raises(to nice: Int32) -> Bool { client.isOn && Self.knows(.lower(nice)) }
 
     /// The reason, and where the switch is when that is all there is in the way.
-    func words(_ why: String) -> String {
-        guard !client.isOn, KillProcessSupport.othersReasons.contains(why), let off = whereOff() else { return why }
+    func words(_ why: String, _ action: ProcessAction = .end) -> String {
+        guard !client.isOn, Self.knows(action), KillProcessSupport.othersReasons.contains(why) || why == KillProcessSupport.cannotRaise,
+              let off = whereOff() else { return why }
         return "\(why); \(off)"
     }
 
@@ -109,7 +159,8 @@ final class ProcessOthersEnd {
     var hasTurned: Bool { wasOn != client.isOn }
     func looked() { wasOn = client.isOn }
 
-    func asked(_ rows: [ProcessRow]) -> (OthersAsked, [(EndTarget, String)]) {
+    /// `own`: those of `rows` that are the person's. `raised`: those that get a higher priority.
+    func asked(_ rows: [ProcessRow], own: Set<ProcessIdentity> = [], raised: Set<ProcessIdentity> = []) -> (OthersAsked, [(EndTarget, String)]) {
         var asked = OthersAsked(), not: [(EndTarget, String)] = []
         for row in rows {
             let target = EndTarget(id: row.id, name: row.shownName)
@@ -122,7 +173,8 @@ final class ProcessOthersEnd {
             guard let started = row.id.startedMicroseconds, start(row.id.pid) == started else { not.append((target, "it has ended")); continue }
             guard let numbers, numbers.pid == row.id.pid else { not.append((target, "macOS does not tell its numbers")); continue }
             let program = HelperActProgram(pid: numbers.pid, uniqueID: numbers.uniqueID, pidVersion: numbers.pidVersion, name: row.name)
-            asked.ones.append(.init(target: target, program: program, isOfMacOS: ProcessRowTraits.isOfMacOS(row)))
+            asked.ones.append(.init(target: target, program: program, isOfMacOS: ProcessRowTraits.isOfMacOS(row),
+                                   isOwn: own.contains(row.id), raises: raised.contains(row.id)))
         }
         return (asked, not)
     }
@@ -130,10 +182,10 @@ final class ProcessOthersEnd {
     // MARK: after the yes
 
     func start(_ asked: EndQuestion) {
-        guard asked.action.ends, !asked.others.ones.isEmpty else { return }
+        guard !asked.others.ones.isEmpty, let run = makeRun(asked) else { return }
         number += 1
         let number = number, pause = pause
-        var one = One(run: HelperActRun(client, asked.force ? .forceEnd : .end, asked.others.ones.map(\.program)), asked: asked)
+        var one = One(run: run, asked: asked)
         one.wait = Task { [weak self] in
             do { try await pause(Self.longest) } catch { return }
             if !Task.isCancelled { self?.isOver(number) }
@@ -141,6 +193,19 @@ final class ProcessOthersEnd {
         runs[number] = one
         show(number)
         follow(number, one) { await $0.start() }
+    }
+
+    /// nil: the helper cannot do it.
+    private func makeRun(_ asked: EndQuestion) -> HelperActRun? {
+        let make = { [client] in HelperActRun(client, $0, asked.others.ones.map(\.program)) }
+        guard Self.knows(asked.action) else { return nil }
+        switch asked.action {
+        case .end: return make(.end)
+        case .forceEnd: return make(.forceEnd)
+        case .lower(let nice): return make(.priority(nice))
+        case .background(let on): return make(.background(on))
+        case .suspend, .resume, .restart: return nil
+        }
     }
 
     /// The button of the card, after `busy`.
@@ -195,7 +260,7 @@ final class ProcessOthersEnd {
             runs[number]?.isBusy = true
             return show(number, busy: outcome.sentence)
         }
-        if case .busy = outcome { one.run.giveUp() } else { tell(outcome, asked) }
+        if case .busy = outcome { one.run.giveUp() } else { tell(outcome, asked, one.run) }
         drop(number)
         actions?.goOn()
     }
@@ -222,9 +287,10 @@ final class ProcessOthersEnd {
     // MARK: what came out
 
     /// A line for each program that was not done. None of them has "Try Again" (#3639): nothing is ever sent a second time without a new question.
-    private func tell(_ outcome: HelperActOutcome, _ asked: EndQuestion) {
+    private func tell(_ outcome: HelperActOutcome, _ asked: EndQuestion, _ run: HelperActRun) {
         guard let actions, let first = asked.others.ones.first else { return }
-        let ones = asked.others.ones, heading = ones.count == 1 ? "" : "\(ones.count) programs of macOS or another user: "
+        let ones = asked.others.ones, whose = ones.contains(where: \.isOwn) ? "" : " of macOS or another user"
+        let heading = ones.count == 1 ? "" : "\(ones.count) programs\(whose): "
         switch outcome {
         case .busy: break
         case .nothing(.program(let program, _)):
@@ -237,10 +303,22 @@ final class ProcessOthersEnd {
             actions.say([EndNote(id: first.target.id, text: (ones.count == 1 ? "\(first.program.label): " : heading) + why)])
             if outcome == .notKnown { actions.onWaited?() }
         case .results(let results):
-            let all = zip(ones, results)
-            actions.wasSent(asked.action, to: all.filter { $1.what == .done }.map(\.0.target))
-            actions.say(all.filter { $1.what != .done }.map { EndNote(id: $0.target.id, text: $1.sentence(asked.force ? .forceEnd : .end)) })
+            let all = zip(ones, results), done = all.filter { $1.what == .done }.map(\.0)
+            // #3671: asked to end is not ended, so that is looked at after 5 seconds; a priority is set when the helper says so.
+            if asked.action.ends { actions.wasSent(asked.action, to: done.map(\.target)) }
+            actions.say(all.filter { $1.what != .done }.map { EndNote(id: $0.target.id, text: $1.sentence(run.action)) }, first: Self.said(asked.action, done))
             actions.onWaited?()
+        }
+    }
+
+    /// What VoiceOver hears of those that were done. nil for End: each has its own look.
+    private static func said(_ action: ProcessAction, _ done: [OthersAsked.One]) -> String? {
+        let many = done.count == 1 ? "1 program" : "\(done.count) programs", up = done.filter(\.raises).count
+        return switch action {
+        case _ where done.isEmpty: nil
+        case .lower: "\(up == 0 ? "Lowered" : up == done.count ? "Raised" : "Changed") the priority of \(many)"
+        case .background(let on): on ? "Put \(many) in the background" : "Took \(many) out of the background"
+        case .end, .forceEnd, .suspend, .resume, .restart: nil
         }
     }
 }
