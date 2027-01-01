@@ -347,7 +347,8 @@ final class ProcessSmallWindowTests: XCTestCase {
         r.mac.tick()
         await eventually("a sample") { r.model?.graphs.newest?.gpu != nil }
         r.model?.turn(to: .gpuMemory)
-        await eventually("read") { r.feed.asked == ["gpuMemory"] }
+        // To its end: turned away from in the middle it has no pause, and `next` counts one for each reading.
+        await eventually("read") { r.feed.asked == ["gpuMemory"] && r.feed.running == 0 && r.feed.waits.count == 1 }
         XCTAssertEqual(r.mac.stops, 1, "the graphs are not shown")
         r.model?.turn(to: .memory)
         await eventually("read") { r.feed.asked.last == "memory" && r.pids == [7, 6, 5] }
