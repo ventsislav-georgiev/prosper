@@ -85,14 +85,16 @@ struct ProcessLabView: View {
                         .help("Shows the files this program has loaded and the names in them (\u{2325}\u{2318}L)")
                 }
             }
+            if session.state == .none { ProcessLabPracticeButton(practice: model.practice) }      // #3558
             ProcessButton(title: Self.pick) { [weak model] in model?.open(.picker) }.help("Choose the program to look into")
         }
         .padding(.horizontal, sz(10)).padding(.vertical, sz(6)).frame(minHeight: sz(44))
         .background(Neon.card)
         .contentShape(Rectangle())
-        .stableContextMenu("process-lab-bar", entries: ProcessLabBarMenu(session), run: { [weak model] (verb: ProcessLabBarMenu.Verb) in model?.run(verb) }) { look, run in
+        .stableContextMenu("process-lab-bar", entries: ProcessLabBarMenu(session, model.practice), run: { [weak model] (verb: ProcessLabBarMenu.Verb) in model?.run(verb) }) { look, run in
             if let changing = look.changing { Button(changing.title) { run(.changing) }.disabled(!changing.isOn) }
             Button(Self.pick) { run(.pick) }
+            if look.hasPractice { Button(ProcessLabPracticeWords.title) { run(.practice) } }      // #3558
             Button(Self.files) { run(.files) }.disabled(!look.isOpen)
             Button(Self.bytes) { run(.bytes) }.disabled(!look.isOpen)
             Button(ProcessLabCodeWindow.title) { run(.code) }.disabled(!look.isOpen)

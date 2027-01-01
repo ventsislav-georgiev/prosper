@@ -260,9 +260,11 @@ extension ProcessLabModel {
 
 /// What the menu of the bar offers.
 struct ProcessLabBarMenu: Equatable {
-    enum Verb { case changing, pick, files, bytes, code, regions, picture, structures, ways, names, goTo, hotkeys, smallPanel, openFile, changes, texts, scripts, types }
-    let changing: ProcessLabChanging?, isOpen: Bool
-    @MainActor init(_ session: ProcessLabSession) { (changing, isOpen) = (ProcessLabChanging(session), session.state == .open) }
+    enum Verb { case changing, pick, files, bytes, code, regions, picture, structures, ways, names, goTo, hotkeys, smallPanel, openFile, changes, texts, scripts, types, practice }
+    let changing: ProcessLabChanging?, isOpen: Bool, hasPractice: Bool
+    @MainActor init(_ session: ProcessLabSession, _ practice: ProcessLabPracticeStart) {
+        (changing, isOpen, hasPractice) = (ProcessLabChanging(session), session.state == .open, practice.isOffered && session.state == .none)
+    }
 }
 extension ProcessLabModel {
     func run(_ verb: ProcessLabBarMenu.Verb) {
@@ -285,6 +287,7 @@ extension ProcessLabModel {
         case .texts: showTexts()
         case .scripts: showScripts()
         case .types: showTypes()
+        case .practice: practice.press()
         }
     }
 }

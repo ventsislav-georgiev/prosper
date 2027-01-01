@@ -246,6 +246,7 @@ enum Preferences {
         // #3444: paths of this Mac, so not in SyncedKeys.
         static let processLabRecentLists = "processLabRecentLists"
         static let processLabOwnTypes = "processLabOwnTypes"
+        static let processLabPracticeTold = "processLabPracticeTold"
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
         static let processInspectorColumnWidths = "processInspectorColumnWidths"
@@ -2058,6 +2059,12 @@ enum Preferences {
     static var processLabOwnTypes: String? {
         get { defaults.string(forKey: Keys.processLabOwnTypes) ?? defaults.object(forKey: Keys.processLabOwnTypes).map { String(describing: $0) } }
         set { defaults.set(newValue, forKey: Keys.processLabOwnTypes) }
+    }
+
+    /// #3558: the short text before the first start of the practice program was read. No Settings pane has it.
+    static var processLabPracticeTold: Bool {
+        get { defaults.bool(forKey: Keys.processLabPracticeTold) }
+        set { defaults.set(newValue, forKey: Keys.processLabPracticeTold) }
     }
 
     /// #3025: the Process Inspector's refresh interval, chosen in its window; milliseconds. No Settings pane has it.

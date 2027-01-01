@@ -6,7 +6,11 @@ import SwiftUI
 /// Off, it holds nothing and makes nothing. No command of the control channel comes here (ControlActions.humanOnly).
 @MainActor
 final class ProcessLabGate {
-    static let shared = ProcessLabGate()
+    static let shared: ProcessLabGate = {
+        let gate = ProcessLabGate()
+        gate.dropPractice = { [weak gate] in ProcessLabPracticeStart.takeAway(.live()) { gate?.isOn != true } }
+        return gate
+    }()
     nonisolated static let id = "com.prosper.processlab"
 
     /// Whether this Prosper has the program that Process Lab works with. Asked once, at the start; without it the extension is not
@@ -18,6 +22,8 @@ final class ProcessLabGate {
     /// The extension is on and trusted; AppDelegate sets it at launch and at each change.
     var isOn = false {
         didSet {
+            // #3558: after the window, which may be at it.
+            defer { if oldValue, !isOn { dropPractice() } }
             guard !isOn, let old = lab else { return }
             lab = nil
             // As the person closes it: the session, the tool, a search, the picker and a sheet end with the window.
@@ -26,6 +32,8 @@ final class ProcessLabGate {
     }
     private(set) var lab: ProcessLabWindow?
     var make: () -> ProcessLabWindow = { ProcessLabWindow() }
+    /// #3558: takes the copy of the practice program away, unless it runs.
+    var dropPractice: () -> Void = {}
 
     /// Opens the window, or brings the open one to the front. false: the extension is off, nothing is built (a press may still
     /// arrive after it was turned off).
@@ -68,7 +76,7 @@ extension ProcessLabModel {
     /// Chooses this start of a program in the list, and opens nothing: Open is the person's. One that is not in the list any more
     /// is not chosen, whoever has its pid. false: the other sheet is open, and what is typed there stays.
     func choose(_ id: ProcessIdentity, isMine: Bool) -> Bool {
-        guard sheet != .add else { return false }
+        guard sheet != .add, sheet != .practice else { return false }
         if !isMine { picker.show(onlyMine: false) }
         open(.picker)
         picker.search = ""

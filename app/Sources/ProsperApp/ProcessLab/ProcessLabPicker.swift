@@ -234,7 +234,8 @@ final class ProcessLabPicker: ObservableObject {
         hand(choice)
     }
 
-    private func hand(_ choice: ProcessLabChoice) {
+    /// #3558: the practice program comes here too, which was not chosen in the list.
+    func hand(_ choice: ProcessLabChoice) {
         recents = ProcessLabRecent.adding(choice, to: recents)
         recentStore.save(recents)
         arrange()

@@ -1,0 +1,62 @@
+{
+ "entry": 3558,
+ "filter": "ProcessLabPracticeTests",
+ "mutants": [
+  {
+   "name": "the-shipped-file-is-not-checked",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "guard !Task.isCancelled, check(shipped), let bytes",
+   "new": "guard !Task.isCancelled, let bytes",
+   "filter": "ProcessLabPracticeTests/testAShippedFileThatIsNotOursIsNotCopied",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hardened-copy-is-taken",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "isValid && isAdHoc && !isHardened && team == nil",
+   "new": "isValid && isAdHoc && team == nil",
+   "filter": "ProcessLabPracticeTests/testAHardenedCopyIsNotTaken",
+   "expect": "killed"
+  },
+  {
+   "name": "one-that-runs-at-another-place-is-opened",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "if let ours = paths.first(where: { $0.path == program }) { return open(ours.pid, program) }",
+   "new": "if let ours = paths.first { return open(ours.pid, ours.path) }",
+   "filter": "ProcessLabPracticeTests/testOneThatRunsAtAnotherPlaceIsNotOpened",
+   "expect": "killed"
+  },
+  {
+   "name": "the-pid-that-came-back-is-opened-at-any-path",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "        guard path == program else { return ProcessLabPracticeWords.other }\n",
+   "new": "",
+   "filter": "ProcessLabPracticeTests/testThePidThatCameBackIsOpenedOnlyAtThePathOfTheCopy",
+   "expect": "killed"
+  },
+  {
+   "name": "a-link-in-the-way-is-followed",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)",
+   "new": "openat(folder, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC)",
+   "filter": "ProcessLabPracticeTests/testALinkInTheWayIsNotFollowed",
+   "expect": "killed"
+  },
+  {
+   "name": "a-second-press-starts-again",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "        guard isOffered, !isOver, !isAtWork, mayStart() else { return }\n        if hands.isTold()",
+   "new": "        guard isOffered, !isOver, mayStart() else { return }\n        if hands.isTold()",
+   "filter": "ProcessLabPracticeTests/testASecondPressDoesNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "a-closed-window-starts-it-all-the-same",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPractice.swift",
+   "old": "        guard goesOn else { return nil }\n        let pid: Int32\n",
+   "new": "        let pid: Int32\n",
+   "filter": "ProcessLabPracticeTests/testTheWindowClosedInBetweenStartsNothing",
+   "expect": "killed"
+  }
+ ]
+}

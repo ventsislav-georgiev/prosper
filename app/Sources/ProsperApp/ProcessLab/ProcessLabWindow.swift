@@ -85,7 +85,7 @@ final class ProcessLabWindow {
         let model = ProcessLabModel(session: session,
                         picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 }), declined: declined),
                         keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 },
-                        saved: .live(), keys: .live, types: .live)
+                        saved: .live(), keys: .live, types: .live, practice: ProcessLabPracticeStart(.live()))
         // #3594: the Mac may still go to sleep.
         model.hand.beginWork = {
             let work = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Process Lab holds values")
@@ -435,6 +435,7 @@ final class ProcessLabWindow {
         switch kind {
         case .picker: (controller, size) = (Self.host { ProcessLabPickerSheet(model: model) }, ProcessLabPickerView.usualSize(scale: s))
         case .saved: (controller, size) = (Self.host { ProcessLabSavedSheet(saved: model.saved) }, ProcessLabSavedSheet.size(model.saved.sheet, scale: s))
+        case .practice: (controller, size) = (Self.host { ProcessLabPracticeSheet(model: model) }, ProcessLabPracticeSheet.size(scale: s))
         case .add: (controller, size) = (Self.host { ProcessLabAddSheet(add: ProcessLabAdd(model)) }, ProcessLabAddSheet.size(scale: s))
         }
         let sheet = NSWindow(contentViewController: controller)

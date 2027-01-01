@@ -7,7 +7,7 @@ import StatsCore
 /// anywhere but the height of the kept list.
 @MainActor
 final class ProcessLabModel: ObservableObject {
-    enum Sheet { case picker, add, saved }
+    enum Sheet { case picker, add, saved, practice }
     typealias Libraries = @Sendable (ProcessLabChoice, _ number: UInt64) async -> PlaceLibraries?
     struct Field {
         weak var view: NSTextField?
@@ -77,6 +77,9 @@ final class ProcessLabModel: ObservableObject {
     /// #3453: opens the window of structures, at these addresses or with them added.
     var showStructures: (_ addresses: [UInt64], _ adds: Bool) -> Void = { _, _ in }
 
+    /// #3558
+    let practice: ProcessLabPracticeStart
+
     private let readLibraries: Libraries, keepHeight: (Double) -> Void
     private var watches: Set<AnyCancellable> = [], reading: Task<Void, Never>?, copying: Task<Void, Never>?, libraryNumber: UInt64 = 0
     private var last = ProcessLabSession.State.none
@@ -84,7 +87,8 @@ final class ProcessLabModel: ObservableObject {
     init(session: ProcessLabSession, picker: ProcessLabPicker, kept: KeptTableModel? = nil, icons: ProcessIcons = ProcessIcons(),
          libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in },
          saved: ProcessLabSavedHands = ProcessLabSavedHands(), own: ProcessLabOwnNames? = nil,
-         keys: ProcessLabKeyHands = .none, types: ProcessLabOwnTypes? = nil) {
+         keys: ProcessLabKeyHands = .none, types: ProcessLabOwnTypes? = nil, practice: ProcessLabPracticeStart? = nil) {
+        self.practice = practice ?? ProcessLabPracticeStart()
         (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
         self.kept = kept ?? KeptTableModel(locale: session.locale)
         hand = ProcessLabHand(session, self.kept)
@@ -113,6 +117,7 @@ final class ProcessLabModel: ObservableObject {
         Self.ends(session).sink { [weak self] _ in
             DispatchQueue.main.async { self?.giveKeys() }        // the panel is drawn first
         }.store(in: &watches)
+        joinPractice()      // #3558
         beginOwnNames()
         self.saved.own = self.own       // #3454
         self.own.onEdit = { [weak saved = self.saved] in saved?.changed() }
@@ -176,6 +181,7 @@ final class ProcessLabModel: ObservableObject {
     /// The window is closed, or Prosper quits: then what the person changed stays as it is, and nothing waits.
     func close(isQuitting: Bool = false) {
         saved.leave()
+        practice.stop()
         if let sheet { close(sheet) }
         own.close()
         uses.close()
