@@ -37,7 +37,7 @@ package enum DCHControlSessions {
         let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
         // #2738 r2: new and stop are awaited too (the engine's port runs its dch call off main); `awaited` records the
         // change once with the sender, as ControlCommand.change does, and the log keeps sessions.new's undo.
-        r.register(awaited(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form. With host, the prompt and its images go to that Mac once the session runs there; the answer does not wait for them, and that session's row in Agent Sessions says when they did not arrive.", args: [
+        r.register(awaited(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form. With host, the prompt and its images go to that Mac once the session runs there; the answer does not wait for them, and that session's row in Agent Sessions says when they did not arrive. That Mac can still refuse the start after the answer: sessions.list with host tells whether the session is there.", args: [
             "agent": ControlArg(type: "string", required: true, allowed: DCHControlSessions.agents, summary: "what runs in it"),
             "name": ControlArg(type: "string", summary: "its name; a free one from the folder when absent"),
             "cwd": ControlArg(type: "string", summary: "its folder; the form's default when absent"),

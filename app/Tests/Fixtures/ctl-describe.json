@@ -1631,7 +1631,7 @@
       },
       "mutates" : true,
       "name" : "sessions.new",
-      "summary" : "Start a new agent session from Agent Sessions' New session form. With host, the prompt and its images go to that Mac once the session runs there; the answer does not wait for them, and that session's row in Agent Sessions says when they did not arrive."
+      "summary" : "Start a new agent session from Agent Sessions' New session form. With host, the prompt and its images go to that Mac once the session runs there; the answer does not wait for them, and that session's row in Agent Sessions says when they did not arrive. That Mac can still refuse the start after the answer: sessions.list with host tells whether the session is there."
     },
     {
       "args" : {
