@@ -1,0 +1,18 @@
+{
+  "entry": 3640,
+  "filter": "WebFragmentTests",
+  "mutants": [
+    {"name": "m1_the_stop_ends_what_the_app_loads_for_the_page", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        leavesStop()\n        asks(request)\n", "new": "        asks(request)\n",
+     "expect": "killed", "filter": "WebFragmentTests/testWhatIsPressedBeforeTheStoppedLoadStartsIsNotStopped", "note": "as before #3640: a link to another host or to a new window is stopped at its start"},
+    {"name": "m2_the_forgotten_load_loads_for_good", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if view.isLoading { view.loadsNothing() }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testWhatIsPressedBeforeTheStoppedLoadStartsIsNotStopped", "note": "as before #3640: after a download the bar and Stop stay"},
+    {"name": "m3_the_stop_waits_on_after_a_move_of_the_page", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            leavesStop()\n            isAsking = false\n", "new": "            isAsking = false\n",
+     "expect": "killed", "filter": "WebFragmentTests/testALinkAfterAStoppedStepLoads", "note": "a link after a stopped step back is taken for that step, and stopped"},
+    {"name": "m4_the_stopped_load_is_let_go_too_early", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        halted = isAsking || reloading != nil ? asked : step\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testWhatIsPressedBeforeTheStoppedLoadStartsIsNotStopped", "note": "the stopped load would show its page if it came after a download or a link all the same"}
+  ]
+}

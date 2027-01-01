@@ -1103,8 +1103,7 @@ private final class FragmentGate: @unchecked Sendable {
         let link = { (to: String, more: String) in
             "(()=>{const a=document.createElement('a');a.href='\(to)';\(more);a.textContent='x';document.body.append(a);a.click();return 1})()"
         }
-        for isLost in [true, false] { for way in ["open", "link", "window", "download", "reload", "back"] {
-            if !isLost, way == "window" { continue }
+        for isLost in [true, false] { for way in ["open", "link", "host", "window", "download", "reload", "back"] {
             let (r, id, block, one, two) = try await shows(.far), what = "\(way) \(isLost)", root = Self.internet + "/"
             let there = try await r.goes(id, root, "person"), address = try XCTUnwrap(URL(string: two))
             XCTAssertEqual(there, "loaded", what)
@@ -1119,6 +1118,9 @@ private final class FragmentGate: @unchecked Sendable {
                 let next = try await r.goes(id, two, "person")
                 XCTAssertEqual(next, "loaded", what)
             case "link": _ = await js(block.view, link(two, ""))
+            case "host":
+                want = "http://other.example.test/two"
+                _ = await js(block.view, link(want, ""))
             case "window": _ = await js(block.view, link(two, "a.target='_blank'"))
             case "download":
                 (want, stays) = (root, true)
@@ -1131,16 +1133,75 @@ private final class FragmentGate: @unchecked Sendable {
                 XCTAssertTrue(r.commands.back(id), what)
             }
             if way != "link", way != "download" { XCTAssertTrue(block.halted == nil, "\(what): the stopped load is kept") }
-            // A download that takes the place of a load leaves WebKit saying that it loads, with a stop and without.
             let came = await until {
-                guard r.shown(id) == want, stays || !block.view.isLoading else { return false }
+                guard r.shown(id) == want, !block.view.isLoading else { return false }
                 return await self.js(block.view, "window.mark") == (stays ? "1" : "undefined")
             }
             XCTAssertTrue(came, "\(what): \(r.shown(id)), loading \(block.view.isLoading)")
             await settle()
             XCTAssertEqual(r.shown(id), want, what)
-            XCTAssertTrue(stays || !block.view.isLoading, what)
+            XCTAssertTrue(isStill(block), "\(what): asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
         } }
+    }
+
+    // MARK: #3640: what is pressed before the stopped load starts
+
+    private func link(_ to: String, _ more: String = "") -> String {
+        "(()=>{const a=document.createElement('a');a.href='\(to)';\(more);a.textContent='x';document.body.append(a);a.click();return 1})()"
+    }
+
+    /// The guard has not been asked about the stopped load yet, so each press surely comes before its start.
+    func testWhatIsPressedBeforeTheStoppedLoadStartsIsNotStopped() async throws {
+        let root = Self.internet + "/", other = "http://other.example.test/two"
+        for (way, again) in [("link", false), ("host", false), ("window", false), ("download", false), ("refused", false), ("link", true), ("download", true)] {
+            let (r, id, block, one, two) = try await shows(.far), what = "\(way) after a \(again ? "reload" : "load")"
+            _ = await js(block.view, "(window.mark=1)")
+            let mover = FragmentMover(block, .before, "1"), address = try XCTUnwrap(URL(string: two))
+            mover.holds = true
+            let going = Task { again ? await block.reload(within: .seconds(15), toEnd: true) : await block.load(address, within: .seconds(15)) }
+            let asked = await until { mover.held.count == 1 }
+            XCTAssertTrue(asked, "\(what): the guard was not asked, so this shows nothing")
+            block.stop()
+            XCTAssertTrue(block.isStopping, what)
+            let answer = await going.value
+            XCTAssertEqual(answer, WebBlock.stopped, what)
+            mover.holds = false
+            let want = ["link": root, "host": other, "window": root][way] ?? one, stays = want == one
+            switch way {
+            case "window": _ = await js(block.view, link(want, "a.target='_blank'"))
+            case "download": _ = await js(block.view, link(two, "a.download='x'"))
+            case "refused": _ = await js(block.view, link(r.near.url("/two")))   // an address of the other kind
+            default: _ = await js(block.view, link(want))
+            }
+            if way != "host", way != "window" { XCTAssertTrue(block.halted != nil, "\(what): the stopped load would show its page if it came late") }
+            let came = await until { r.shown(id) == want && self.isStill(block) }
+            XCTAssertTrue(came, "\(what): \(r.shown(id)), asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
+            mover.lets()
+            await settle()
+            XCTAssertEqual(r.shown(id), want, what)
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, stays ? "1" : "undefined", what)
+            XCTAssertTrue(isStill(block), "\(what): at the end, loading \(block.view.isLoading)")
+        }
+    }
+
+    /// A step within the page leaves one behind that never starts; the guard's yes to it is told by hand.
+    func testALinkAfterAStoppedStepLoads() async throws {
+        for want in [Self.internet + "/two", "http://other.example.test/two"] {
+            let (r, id, block, one, _) = try await shows(.far)
+            _ = await js(block.view, "(history.pushState(0,'','/one?moved'),1)")
+            let moved = await until { r.shown(id) == one + "?moved" }
+            XCTAssertTrue(moved && r.commands.back(id), want)
+            let within = await until { r.shown(id) == one && !block.view.isLoading }
+            XCTAssertTrue(within, want)
+            block.steps()
+            block.stop()
+            XCTAssertTrue(block.isStopping, want)
+            _ = await js(block.view, link(want))
+            if want.hasPrefix(Self.internet) { XCTAssertTrue(block.halted != nil, "the stopped step would show its page if it came late") }
+            let came = await until { r.shown(id) == want && self.isStill(block) }
+            XCTAssertTrue(came, "\(want): \(r.shown(id)), moving \(block.isMoving), loading \(block.view.isLoading)")
+        }
     }
 
     /// The stop at the start is lost too: the answer of the server is turned down, and a page that gets in all the same loads nothing more.

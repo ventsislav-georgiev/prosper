@@ -123,6 +123,14 @@ import WebKit
         return super.load(marked)
     }
 
+    /// #3640: WebKit says that it loads until the load it forgot is followed by another one. This one the guard turns down, so the page stays.
+    func loadsNothing() {
+        guard let blank = URL(string: "about:blank") else { return }
+        var marked = URLRequest(url: blank)
+        marked.timeoutInterval = WebBlockGuard.appsTimeout
+        super.load(marked)   // past the lists of a sign-in: nothing is connected to
+    }
+
     // MARK: Screen Time (#2843)
 
     private var wasInWindow = false, hasCommitted = false, isObserved = false
@@ -611,6 +619,20 @@ import WebKit
         view.stopLoading()
     }
 
+    /// #3640: something else takes the place of the load that is stopped at its start. The stop is for that load alone, whenever it starts.
+    private func leavesStop() {
+        guard isStopping else { return }
+        halted = isAsking || reloading != nil ? asked : step
+        (isAsking, isStopping, isStepping, reloading, step) = (false, false, false, nil, nil)
+    }
+
+    /// #3640: the guard turned down a move of the page (a download, another kind of address). WebKit forgets a load that had not started for it.
+    func pageStays() {
+        guard isStopping || halted != nil && (newest == nil || newest === halted) else { return }
+        leavesStop()
+        if view.isLoading { view.loadsNothing() }
+    }
+
     private func isHalted(_ navigation: WKNavigation?) -> Bool { navigation != nil && navigation === halted }
     /// An answer of a server now is one to the halted load: it started, and nothing has since.
     var repliesToHalted: Bool { isHalted(newest) }
@@ -933,6 +955,7 @@ import WebKit
     /// The app loads what the page asked for; the page's cancelled navigation answers nothing. Until that load starts
     /// view.url is its address, not that of what the old page commits.
     func replaced(by navigation: WKNavigation?, for request: URLRequest) {
+        leavesStop()
         asks(request)
         (asked, reloading) = (navigation, nil)
         isAsking = navigation != nil
@@ -946,6 +969,7 @@ import WebKit
     func pageMoves(to url: URL, loadsAnew: Bool = false) {
         stopsUntil = nil
         if loadsAnew || url.fragment == nil || view.backForwardList.currentItem.map({ Self.page($0.url) != Self.page(url) }) ?? true {
+            leavesStop()
             isAsking = false
         } else {
             partMayStart = isAsking
@@ -1021,6 +1045,7 @@ import WebKit
             if inMainFrame, !allowed { WebEndedViews.endPage(webView) }
             return
         }
+        if isAppsLoad(action), url?.absoluteString == "about:blank" { return decisionHandler(.cancel) }   // #3640: `loadsNothing`
         // #2921: before every branch below, so also for a step back, which WebKit may answer from its page cache without a request, a
         // reload, a POST and each redirect. What wants a new window would become this page.
         if let block, !block.allows(url, inMainFrame: action.targetFrame?.isMainFrame != false) {
@@ -1030,6 +1055,7 @@ import WebKit
             decisionHandler(.cancel)
             if isAppsLoad(action) { block.neverStarts() }
             if action.targetFrame?.isMainFrame == true { block.neverMoves(action.navigationType) }
+            pageStays(action)
             if action.targetFrame == nil { opensHere(action, in: webView) }
             return
         }
@@ -1037,6 +1063,7 @@ import WebKit
         if action.shouldPerformDownload {
             decisionHandler(.cancel)
             block?.downloads(url, .link)
+            pageStays(action)
             return
         }
         if action.targetFrame?.isMainFrame != false, !isWithinPage(url, in: webView) { block?.console()?.moves() }   // #3224
@@ -1051,6 +1078,7 @@ import WebKit
             block?.blocked(url)
             decisionHandler(.cancel)
             if isAppsLoad(action) { block?.neverStarts() }
+            pageStays(action)
             if action.targetFrame == nil { opensHere(action, in: webView) }
             return
         }
@@ -1106,6 +1134,11 @@ import WebKit
     private func isAppsLoad(_ action: WKNavigationAction) -> Bool {
         if action.navigationType == .reload { return action.targetFrame?.isMainFrame == true && block?.reloading != nil }
         return action.navigationType == .other && action.request.timeoutInterval == Self.appsTimeout
+    }
+
+    /// #3640: a move of the page in the main frame was turned down.
+    private func pageStays(_ action: WKNavigationAction) {
+        if action.targetFrame?.isMainFrame == true, !isAppsLoad(action) { block?.pageStays() }
     }
 
     /// A move to a fragment of the page on screen, which mostly has no start.
