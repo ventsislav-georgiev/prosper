@@ -42,7 +42,7 @@ final class ProcessLoginItemsTests: XCTestCase {
         let (r, _, _) = try await stage(usual), list = r.s.list
         XCTAssertEqual(r.s.labels, ["com.example.backup", "com.example.old", "com.example.sync", "Example", "Helper", "Strange"], "what is a job has no second row, and Apple's is hidden")
         XCTAssertEqual(["Example", "Helper", "Strange"].map { cell(r, $0, .type)?.text }, ["App in the background", "Login item", "Not known"])
-        XCTAssertEqual(["Example", "Helper", "Of Apple", "Strange"].map { cell(r, $0, .start)?.text }, ["Off", "Needs your approval", "On", "Not known"])
+        XCTAssertEqual(["Example", "Helper", "Of Apple", "Strange"].map { cell(r, $0, .start)?.text }, ["Off", "Not allowed", "On", "Not known"])
         XCTAssertEqual(cell(r, "Example", .signer)?.text, "Example Ltd")
         XCTAssertEqual(cell(r, "Helper", .program)?.text, "/Applications/Example.app/Contents/Library/LoginItems/Helper.app")
         XCTAssertTrue(cell(r, "Example", .name)?.hint?.contains("Last used: ") == true)
@@ -103,10 +103,46 @@ final class ProcessLoginItemsTests: XCTestCase {
         await eventually("on") { line(sync) == "On" }
         XCTAssertTrue(sync.hasItem)
         XCTAssertTrue(line(old) == nil)
-        try Data("x".utf8).write(to: folder.appendingPathComponent(LoginItemList.name(18)))
+        // A folder in its place cannot be read.
+        let file = folder.appendingPathComponent(LoginItemList.name(18))
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         sync.refresh()
         await eventually("not told") { sync.refresh(); return line(sync)?.hasPrefix("Not told: ") == true }
         XCTAssertFalse(sync.hasItem)
+        try FileManager.default.removeItem(at: file)
+        try Data("x".utf8).write(to: file)
+        await eventually("no line") { sync.refresh(); return line(sync) == nil }
+    }
+
+    /// #3664: it would stand in the Properties of every service there is.
+    func testAFormThatIsNotKnownIsNoLineOfAService() {
+        var reading = LoginItemReading()
+        XCTAssertTrue(reading.line(nil) == nil)
+        reading.problem = .unknownForm
+        XCTAssertTrue(reading.line(nil) == nil)
+        for problem in [LoginItemReading.Problem.noList, .unreadable, .tooLarge, .tooMany, .late] {
+            reading.problem = problem
+            XCTAssertEqual(reading.line(nil)?.text, "Not told: \(problem.line)")
+        }
+    }
+
+    /// #3664: the one list of macOS before 27, with the items of three persons.
+    func testTheListBeforeMacOS27IsShownToo() async throws {
+        let (r, folder, _) = try await stage(usual), list = LoginItemList()
+        list.put("2.com.example.other", 2, name: "Of another")
+        list.end("00000000-1111-2222-3333-555555555555")
+        list.put("2.com.example.all", 2, 9, name: "Of all")
+        list.end(LoginItemSource.everybody)
+        list.put("2.com.example.mine", 2, name: "Mine")
+        list.end(LoginItemList.person)
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(LoginItemList.name(18)))
+        try list.older().write(to: folder.appendingPathComponent(LoginItemList.name(16, nil)))
+        r.feed.go()
+        await eventually("the older list") { r.s.labels == ["com.example.backup", "com.example.old", "com.example.sync", "Mine", "Of all"] }
+        XCTAssertEqual(["Mine", "Of all"].map { cell(r, $0, .start)?.text }, ["On", "Not allowed"])
+        XCTAssertTrue(r.s.live.totals.hint.contains("2 login items and background items"))
+        XCTAssertFalse((r.s.list.rows.map { "\($0.cells) \($0.words) \($0.spoken)" }.joined() + r.s.live.totals.hint).contains("another"))
     }
 
     func testAListThatCannotBeReadBreaksNothingElse() async throws {

@@ -1,0 +1,21 @@
+{
+  "entry": 3664,
+  "filter": "LoginItemsTests|ProcessLoginItemsTests",
+  "mutants": [
+    {"name": "m1_the_items_of_another_person_are_taken", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "let found = resolved(places.map { lists[$0] }).map(records)", "new": "let found = resolved(places.map { lists[$0] } + lists).map(records)",
+     "expect": "killed", "filter": "LoginItemsTests/testTheOneFileForAllGivesOnlyThisPersonsAndEverybodys", "note": "one person of a Mac sees what another has installed"},
+    {"name": "m2_only_the_first_list_is_read", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "let found = resolved(places.map { lists[$0] }).map(records)", "new": "let found = resolved(places.prefix(1).map { lists[$0] }).map(records)",
+     "expect": "killed", "filter": "LoginItemsTests/testTheOneFileForAllGivesOnlyThisPersonsAndEverybodys", "note": "the daemons of the whole Mac are missing"},
+    {"name": "m3_each_list_has_a_limit_of_its_own", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "Self.numbers(Array(references.prefix(Self.mostRecords)))", "new": "Self.numbers(Array(references.prefix(Self.mostRecords * (isOfAll ? 2 : 1))))",
+     "expect": "killed", "filter": "LoginItemsTests/testBothListsTogetherAreCut", "note": "twice as many rows as the tab is made for"},
+    {"name": "m4_keys_and_lists_of_different_length", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "keys.count == lists.count, keys.count <= Self.mostRecords", "new": "keys.count <= lists.count, keys.count <= Self.mostRecords",
+     "expect": "killed", "filter": "LoginItemsTests/testKeysAndListsOfDifferentLengthGiveNothing", "note": "the list of another person is taken for this one's"},
+    {"name": "m5_a_line_in_every_service", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLoginItems.swift",
+     "old": "        guard problem != .unknownForm else { return nil }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLoginItemsTests/testAFormThatIsNotKnownIsNoLineOfAService", "note": "the Properties of all services say the same that is of no use"}
+  ]
+}

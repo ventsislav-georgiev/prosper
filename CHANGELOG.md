@@ -312,6 +312,8 @@ tag from the now-released section and put it on the new top draft.
 - Browser pane: a download that a page starts just as you load, reload or go back no longer leaves the pane loading
   for good. (#3653)
 - Agents can see which apps open at login and whether each login item is on. (#3658)
+- Services: login items and background items are now listed on macOS 26 too. One that you switched off, or have not
+  allowed yet, in System Settings now says "Not allowed". (#3664)
 
 ## v2.215.0
 

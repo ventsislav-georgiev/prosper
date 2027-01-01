@@ -46,7 +46,7 @@ extension LoginItem {
     var stateCell: PlainListCell {
         switch state {
         case .on: PlainListCell("On", 5, hint: "macOS may start it.")
-        case .needsApproval: PlainListCell("Needs your approval", 6, hint: "It wants to start by itself, and is not allowed to in System Settings.")
+        case .notAllowed: PlainListCell("Not allowed", 6, hint: "It wants to start by itself, and is not allowed to in System Settings.")
         case .off: PlainListCell("Off", 7, hint: "macOS does not start it by itself." + (parts > 0 ? " What belongs to it is switched apart from it." : ""))
         case .notKnown: PlainListCell("Not known", unknown: "macOS says something of it that Prosper does not know, so it is not told whether it is on.")
         }
@@ -95,8 +95,10 @@ extension LoginItem {
 
 extension LoginItemReading {
     /// For the properties of a job: it is none, and that is known. nil: there is nothing to say.
+    /// A list in a form that is not known is the same for every service: the status bar says it once.
     func line(_ item: LoginItem?) -> ServiceContent.Line? {
         if let item { return ServiceContent.Line(title: "Login item", text: item.stateCell.text, hint: item.stateCell.hint) }
+        guard problem != .unknownForm else { return nil }
         return problem.map { ServiceContent.Line(title: "Login item", text: "Not told: \($0.line)") }
     }
 }

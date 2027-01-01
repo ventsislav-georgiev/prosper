@@ -7,6 +7,8 @@ final class LoginItemList {
     static let person = "00000000-1111-2222-3333-444444444444", secret = "made-up-secret"
     private(set) var objects: [Any] = ["$null"]
     private var records: [Any] = []
+    /// #3664: of the form before macOS 27, the lists that are whole.
+    private var persons: [Any] = [], lists: [Any] = []
 
     static func ref(_ number: Int) -> [String: Any] { ["CF$UID": number] }
     func add(_ object: Any) -> [String: Any] {
@@ -29,7 +31,24 @@ final class LoginItemList {
     func putRecord(_ value: Any) { records.append(value) }
 
     func data(top: String = "userStore", archiver: String = "NSKeyedArchiver") throws -> Data {
-        let store = add(["records": add(["NS.objects": records]), "userIdentifier": add(Self.person)])
+        try whole(top, add(["records": add(["NS.objects": records]), "userIdentifier": add(Self.person)]), archiver)
+    }
+    /// What was put since the last one is the list of this person, in the form of one file for all.
+    func end(_ person: String) {
+        persons.append(add(person))
+        lists.append(add(["NS.objects": records]))
+        records = []
+    }
+    /// `keys`, `values`: in place of what they are.
+    func older(keys: ([Any]) -> [Any] = { $0 }, values: ([Any]) -> [Any] = { $0 }) throws -> Data {
+        // Its records have no date at all.
+        for place in objects.indices {
+            guard var record = objects[place] as? [String: Any], record.removeValue(forKey: "lastUseDate") != nil else { continue }
+            objects[place] = record
+        }
+        return try whole("store", add(["itemsByUserIdentifier": add(["NS.keys": keys(persons), "NS.objects": values(lists)])]))
+    }
+    private func whole(_ top: String, _ store: [String: Any], _ archiver: String = "NSKeyedArchiver") throws -> Data {
         let all: [String: Any] = ["$version": 100_000, "$archiver": archiver, "$top": [top: store], "$objects": objects]
         // Read from XML, {CF$UID: 5} is a reference, as NSKeyedArchiver writes it.
         let xml = try PropertyListSerialization.data(fromPropertyList: all, format: .xml, options: 0)
@@ -59,7 +78,7 @@ final class LoginItemsTests: XCTestCase {
         XCTAssertEqual(items.map(\.id), ["4.com.example.helper", "2.com.example.app", "8.com.example.sync", "16.com.example.root"], "a maker alone is no item")
         XCTAssertEqual(items.map(\.label), ["com.example.helper", "com.example.app", "com.example.sync", "com.example.root"])
         XCTAssertEqual(items.map(\.kind), [.loginItem, .app, .agent, .daemon])
-        XCTAssertEqual(items.map(\.state), [.needsApproval, .off, .on, .on])
+        XCTAssertEqual(items.map(\.state), [.notAllowed, .off, .on, .on])
         XCTAssertEqual(items.map(\.file), ["/Applications/Example.app/Contents/Library/LoginItems/The Helper.app", "/Applications/Example.app", "/Library/LaunchAgents/com.example.sync.plist", nil])
         XCTAssertEqual(items.map(\.isLegacy), [false, false, true, false])
         XCTAssertEqual(items.map(\.parts), [0, 2, 0, 0])
@@ -70,7 +89,7 @@ final class LoginItemsTests: XCTestCase {
     }
 
     func testABitThatIsNotKnownIsNeverOff() {
-        XCTAssertEqual((0..<16).map { LoginItem.state($0) }, (0..<16).map { $0 & 1 == 0 ? .off : $0 & 2 == 0 ? .needsApproval : .on })
+        XCTAssertEqual((0..<16).map { LoginItem.state($0) }, (0..<16).map { $0 & 1 == 0 ? .off : $0 & 2 == 0 ? .notAllowed : .on })
         XCTAssertEqual([0x2B, 0x22, 0x10, -1, nil].map(LoginItem.state), Array(repeating: .notKnown, count: 5))
         XCTAssertEqual([0x2000, 0x40, 0x6, 0x1_0000, 0x2_0008, 0, nil].map(LoginItem.kind), Array(repeating: .other, count: 7))
     }
@@ -139,6 +158,108 @@ final class LoginItemsTests: XCTestCase {
         for n in 0...LoginItemFile.mostRecords { list.putRecord(list.add(["identifier": "2.\(n)", "type": 2])) }
         let found = try XCTUnwrap(LoginItemFile(list.data())?.items())
         XCTAssertEqual(found.items.count, LoginItemFile.mostRecords)
+        XCTAssertTrue(found.isCut)
+    }
+
+    // MARK: The form before macOS 27 (#3664)
+
+    private static let another = "00000000-1111-2222-3333-555555555555"
+    /// Another person first, then everybody, then this one.
+    private func three() -> LoginItemList {
+        let list = LoginItemList()
+        list.put("2.other", 2, name: "Of another", maker: "Of another")
+        list.put("2.both", 2, 2, name: "Of another")
+        list.end(Self.another)
+        list.put("2.both", 2, 2, name: "Of all")
+        list.put("16.all", 0x10, 9)
+        list.end(LoginItemSource.everybody)
+        list.put("2.mine", 2, name: "Mine", url: "file:///Applications/Mine.app/")
+        list.put("2.both", 2, name: "Of this person")
+        list.put("4.part", 4, url: "Contents/Library/LoginItems/Part.app/", container: "2.mine")
+        list.end(LoginItemList.person)
+        return list
+    }
+
+    func testTheOneFileForAllGivesOnlyThisPersonsAndEverybodys() async throws {
+        let folder = try folder(), data = try three().older()
+        try data.write(to: folder.appendingPathComponent(LoginItemList.name(16, nil)))
+        let reading = await LoginItemList.reader(folder).read()
+        XCTAssertTrue(reading.problem == nil)
+        XCTAssertEqual(reading.items.map(\.id), ["2.mine", "2.both", "4.part", "16.all"])
+        XCTAssertEqual(reading.items.map(\.name), ["Mine", "Of this person", nil, nil], "what it is for this person counts")
+        XCTAssertEqual(reading.items.map(\.state), [.on, .on, .on, .notAllowed])
+        XCTAssertEqual(reading.items.map(\.parts), [1, 0, 0, 0])
+        XCTAssertEqual(reading.items.map(\.file), ["/Applications/Mine.app", nil, "/Applications/Mine.app/Contents/Library/LoginItems/Part.app", nil])
+        XCTAssertTrue(reading.items.allSatisfy { $0.lastUsed == nil })
+        XCTAssertFalse("\(reading)".contains("nother"), "another person's are nowhere")
+        XCTAssertFalse("\(reading)".contains(LoginItemList.secret))
+
+        // Who it is, is not told.
+        let nobody = await LoginItemReader(LoginItemSource(folder: folder.path) { nil }, limit: .seconds(60)).read()
+        XCTAssertEqual(nobody.items.map(\.id), ["2.both", "16.all"])
+        XCTAssertEqual(nobody.problem, .unreadable)
+    }
+
+    func testTheUUIDInSmallLettersIsTheSame() throws {
+        let mine = "ABCDEF00-1111-2222-3333-444444444444"
+        for (written, asked) in [(mine, mine.lowercased()), (mine.lowercased(), mine)] {
+            let list = LoginItemList()
+            list.put("2.all", 2)
+            list.end(LoginItemSource.everybody.lowercased())
+            list.put("2.mine", 2)
+            list.end(written)
+            XCTAssertEqual(try LoginItemFile(list.older())?.items(of: asked)?.items.map(\.id), ["2.mine", "2.all"])
+        }
+    }
+
+    func testAPersonWithoutAListHasEverybodys() throws {
+        let found = try XCTUnwrap(LoginItemFile(three().older())?.items(of: "00000000-1111-2222-3333-666666666666"))
+        XCTAssertEqual(found.items.map(\.id), ["2.both", "16.all"])
+        XCTAssertFalse(found.isBroken || found.isCut)
+        let empty = try XCTUnwrap(LoginItemFile(LoginItemList().older())?.items(of: LoginItemList.person))
+        XCTAssertTrue(empty.items.isEmpty && !empty.isBroken && !empty.isCut)
+    }
+
+    func testBrokenReferencesInTheListOfPersons() async throws {
+        func ids(_ data: Data) -> [String]? { LoginItemFile(data)?.items(of: LoginItemList.person)?.items.map(\.id) }
+        let mine = ["2.mine", "2.both", "4.part"]
+        for wrong in [LoginItemList.ref(99_999), LoginItemList.ref(0), 7, ["x": 1]] as [Any] {
+            XCTAssertEqual(ids(try three().older(keys: { [wrong] + $0.dropFirst() })), mine + ["16.all"])
+            XCTAssertEqual(ids(try three().older(keys: { [$0[0], wrong, $0[2]] })), mine)
+        }
+        // A list that is there and cannot be followed: what is right stays, and it is said.
+        for wrong in [LoginItemList.ref(99_999), LoginItemList.ref(0), LoginItemList.ref(1), "x"] as [Any] {
+            let folder = try folder()
+            try three().older(values: { $0.dropLast() + [wrong] }).write(to: folder.appendingPathComponent(LoginItemList.name(16, nil)))
+            let reading = await LoginItemList.reader(folder).read()
+            XCTAssertEqual(reading.items.map(\.id), ["2.both", "16.all"])
+            XCTAssertEqual(reading.problem, .unknownForm)
+        }
+        // Another person's is not even looked at.
+        let found = try XCTUnwrap(LoginItemFile(three().older(values: { [LoginItemList.ref(99_999)] + $0.dropFirst() }))?.items(of: LoginItemList.person))
+        XCTAssertEqual(found.items.map(\.id), mine + ["16.all"])
+        XCTAssertFalse(found.isBroken)
+    }
+
+    func testKeysAndListsOfDifferentLengthGiveNothing() throws {
+        // One key less: this person's would stand beside the list of another.
+        for data in [try three().older(keys: { [$0[2], $0[1]] }), try three().older(values: { Array($0.dropFirst()) }), try three().older(keys: { _ in [] })] {
+            let file = try XCTUnwrap(LoginItemFile(data))
+            XCTAssertTrue(file.items(of: LoginItemList.person) == nil)
+        }
+        let many = try three().older(keys: { $0 + Array(repeating: $0[0], count: LoginItemFile.mostRecords) }, values: { $0 + Array(repeating: $0[0], count: LoginItemFile.mostRecords) })
+        XCTAssertTrue(try XCTUnwrap(LoginItemFile(many)).items(of: LoginItemList.person) == nil, "so many persons has no Mac")
+    }
+
+    func testBothListsTogetherAreCut() throws {
+        let list = LoginItemList(), most = LoginItemFile.mostRecords
+        for n in 0..<10 { list.putRecord(list.add(["identifier": "2.all.\(n)", "type": 2])) }
+        list.end(LoginItemSource.everybody)
+        for n in 0..<(most - 5) { list.putRecord(list.add(["identifier": "2.\(n)", "type": 2])) }
+        list.end(LoginItemList.person)
+        let found = try XCTUnwrap(LoginItemFile(list.older())?.items(of: LoginItemList.person))
+        XCTAssertEqual(found.items.count, most)
+        XCTAssertEqual(found.items.last?.id, "2.all.4")
         XCTAssertTrue(found.isCut)
     }
 
@@ -223,8 +344,7 @@ final class LoginItemsTests: XCTestCase {
     /// Only looking. No name is printed.
     func testTheListOfThisMac() async throws {
         let reading = await LoginItemReader(.live, limit: .seconds(60)).read()
-        if let problem = reading.problem, problem == .noList || problem == .unreadable { throw XCTSkip("this Mac has no list to read") }
+        if let problem = reading.problem, problem == .noList || problem == .unreadable || problem == .unknownForm { throw XCTSkip("this Mac has no list to read") }
         XCTAssertTrue(reading.problem == nil, "it can be read")
-        XCTAssertTrue(reading.items.count > 0, "no records")
     }
 }

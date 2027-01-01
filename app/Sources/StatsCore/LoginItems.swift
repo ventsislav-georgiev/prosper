@@ -2,8 +2,12 @@
 // of another app.
 //
 // The list is a file that everybody may read, written by NSKeyedArchiver. It is read as a property list and by the numbers of
-// its objects; no class that it names is ever made. Seen on macOS 27 (v18): BackgroundItems-v18-<UUID>.btm for each person,
-// one more for the whole Mac under the UUID of the user -2, and BackgroundItems-v18.btm, which holds no items.
+// its objects; no class that it names is ever made. It has two forms:
+// - macOS 27 (v18), a file for each: BackgroundItems-v18-<UUID>.btm for each person, one more for the whole Mac under the UUID of
+//   the user -2, and BackgroundItems-v18.btm, which holds no items. $top > "userStore" > "records".
+// - Before it (seen: v16), one file for everybody, BackgroundItems-v16.btm: $top > "store" > "itemsByUserIdentifier", a dictionary
+//   from the UUID of each person to a list of records (#3664). The records have no date of last use. Only the lists of this
+//   person and of the whole Mac are followed: what other people of this Mac have is never taken out.
 // A record also has the arguments of its program, a bookmark and a requirement: none of them is taken out of the file.
 
 import Darwin.membership
@@ -12,7 +16,7 @@ import Foundation
 public struct LoginItem: Sendable, Equatable, Identifiable {
     /// `other`: a kind that is not known.
     public enum Kind: Sendable, Equatable { case app, loginItem, agent, daemon, other }
-    public enum State: Sendable, Equatable { case on, off, needsApproval, notKnown }
+    public enum State: Sendable, Equatable { case on, off, notAllowed, notKnown }
 
     /// As macOS has it: "8.com.example.sync".
     public let id: String
@@ -55,7 +59,7 @@ public struct LoginItem: Sendable, Equatable, Identifiable {
     /// 1 enabled, 2 allowed by the person, 4 hidden, 8 the person was told. With any other bit nobody knows what it means.
     static func state(_ bits: Int?) -> State {
         guard let bits, bits & ~0xF == 0 else { return .notKnown }
-        return bits & 1 == 0 ? .off : bits & 2 == 0 ? .needsApproval : .on
+        return bits & 1 == 0 ? .off : bits & 2 == 0 ? .notAllowed : .on
     }
 }
 
@@ -96,14 +100,16 @@ public struct LoginItemReading: Sendable, Equatable {
 struct LoginItemFile {
     static let largest = 8 << 20, mostRecords = 5_000, longest = 4_096
     private let objects: [Any], store: [String: Any]
+    /// The form before macOS 27: one file with the lists of all persons.
+    private let isOfAll: Bool
 
     /// nil: it is no such list.
     init?(_ data: Data) {
         guard data.count <= Self.largest, data.starts(with: Data("bplist00".utf8)),
               let all = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               all["$archiver"] as? String == "NSKeyedArchiver", let objects = all["$objects"] as? [Any], let top = all["$top"] as? [String: Any],
-              let place = top["userStore"].flatMap({ Self.numbers([$0])[0] }), objects.indices.contains(place), let store = objects[place] as? [String: Any] else { return nil }
-        (self.objects, self.store) = (objects, store)
+              let place = (top["userStore"] ?? top["store"]).flatMap({ Self.numbers([$0])[0] }), objects.indices.contains(place), let store = objects[place] as? [String: Any] else { return nil }
+        (self.objects, self.store, isOfAll) = (objects, store, top["userStore"] == nil)
     }
 
     /// The numbers of references. Foundation has no call for it; as XML each is <dict><key>CF$UID</key><integer>5</integer></dict>.
@@ -121,14 +127,18 @@ struct LoginItemFile {
         return all
     }
 
-    /// What these fields of an object are, one step further and no more: so no ring can hold it up. Number 0 stands for nothing.
-    private func fields(_ object: [String: Any], _ names: [String]) -> [String: Any] {
-        let given = names.compactMap { name in object[name].map { (name, $0) } }, numbers = Self.numbers(given.map(\.1))
-        var all: [String: Any] = [:]
-        for ((name, value), number) in zip(given, numbers) {
-            guard let number else { all[name] = value; continue }
-            if number > 0, objects.indices.contains(number) { all[name] = objects[number] }
+    /// What these values are, one step further and no more: so no ring can hold it up. Number 0 stands for nothing.
+    private func resolved(_ values: [Any]) -> [Any?] {
+        zip(values, Self.numbers(values)).map { value, number in
+            guard let number else { return value }
+            return number > 0 && objects.indices.contains(number) ? objects[number] : nil
         }
+    }
+
+    private func fields(_ object: [String: Any], _ names: [String]) -> [String: Any] {
+        let given = names.compactMap { name in object[name].map { (name, $0) } }
+        var all: [String: Any] = [:]
+        for ((name, _), value) in zip(given, resolved(given.map(\.1))) { if let value { all[name] = value } }
         return all
     }
 
@@ -161,9 +171,24 @@ struct LoginItemFile {
         return whole(app + "/" + part)
     }
 
-    /// nil: it has no records. `isCut`: there are more.
-    func items() -> (items: [LoginItem], isCut: Bool)? {
-        guard let list = fields(store, ["records"])["records"] as? [String: Any], let references = list["NS.objects"] as? [Any] else { return nil }
+    /// The references to the records: in the form for all this person's, then everybody's. nil: there is no such list.
+    /// `isBroken`: one of the two is there and cannot be followed.
+    private func references(of user: String?) -> (all: [Any], isBroken: Bool)? {
+        func records(_ list: Any?) -> [Any]? { (list as? [String: Any])?["NS.objects"] as? [Any] }
+        guard isOfAll else { return records(fields(store, ["records"])["records"]).map { ($0, false) } }
+        // Of different length, nobody knows whose list is whose: another person's could be taken for this one's.
+        guard let persons = fields(store, ["itemsByUserIdentifier"])["itemsByUserIdentifier"] as? [String: Any],
+              let keys = persons["NS.keys"] as? [Any], let lists = persons["NS.objects"] as? [Any],
+              keys.count == lists.count, keys.count <= Self.mostRecords else { return nil }
+        let names = resolved(keys).map { text($0)?.uppercased() }
+        let places = [user?.uppercased(), LoginItemSource.everybody].compactMap { person in person.flatMap { names.firstIndex(of: $0) } }
+        let found = resolved(places.map { lists[$0] }).map(records)
+        return (found.compactMap { $0 }.flatMap { $0 }, found.contains { $0 == nil })
+    }
+
+    /// nil: it has no records. `isCut`: there are more. `user`: whose, in the form for all; nil: only everybody's.
+    func items(of user: String? = nil) -> (items: [LoginItem], isCut: Bool, isBroken: Bool)? {
+        guard let (references, isBroken) = references(of: user) else { return nil }
         var all: [LoginItem] = [], seen = Set<Int>(), ids = Set<String>(), parts: [String: Int] = [:]
         var files: [String: String] = [:], inside: [(place: Int, part: String, owner: String)] = []
         for case let number? in Self.numbers(Array(references.prefix(Self.mostRecords))) where objects.indices.contains(number) && seen.insert(number).inserted {
@@ -186,7 +211,7 @@ struct LoginItemFile {
         }
         for (place, part, owner) in inside { all[place].file = files[owner].flatMap { Self.path(part, in: $0) } }
         for place in all.indices { all[place].parts = parts[all[place].id] ?? 0 }
-        return (all, references.count > Self.mostRecords)
+        return (all, references.count > Self.mostRecords, isBroken)
     }
 }
 
@@ -277,7 +302,8 @@ public actor LoginItemReader {
                 switch data(source.folder + "/" + name) {
                 case .failure(let why): reading.problem = reading.problem ?? why.problem
                 case .success(let data):
-                    guard let found = LoginItemFile(data)?.items() else { return reading.problem = reading.problem ?? .unknownForm }
+                    guard let found = LoginItemFile(data)?.items(of: user) else { return reading.problem = reading.problem ?? .unknownForm }
+                    if found.isBroken { reading.problem = reading.problem ?? .unknownForm }
                     if found.isCut { reading.problem = reading.problem ?? .tooMany }
                     // An app can be in both: what it is for this person counts.
                     reading.items += found.items.filter { seen.insert($0.id).inserted }

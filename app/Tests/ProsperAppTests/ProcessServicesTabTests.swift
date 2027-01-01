@@ -463,7 +463,7 @@ final class ProcessServicesTabTests: XCTestCase {
                 XCTAssertLessThanOrEqual(title, (sz(column.width) - sz(12)).rounded(.down), "\(column.title) \(size)")
             }
             let look = PlainListLook(generation: 1, isMain: true)
-            for (column, text) in [("start", "Always kept running"), ("status", "Not loaded"), ("status", "Restarting"), ("type", "Daemon (all)"), ("type", "App in the background"), ("start", "Needs your approval"), ("pid", "99999")] {
+            for (column, text) in [("start", "Always kept running"), ("status", "Not loaded"), ("status", "Restarting"), ("type", "Daemon (all)"), ("type", "App in the background"), ("start", "Not allowed"), ("pid", "99999")] {
                 let width = ServiceColumn.all.first { $0.id == column }?.width ?? 0
                 XCTAssertLessThanOrEqual(wide(text, look.digits) + 4, sz(width) - 2 * look.gap, "\(text) \(size)")     // a label has 2 points at each side
             }
