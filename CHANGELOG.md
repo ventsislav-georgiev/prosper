@@ -258,6 +258,9 @@ tag from the now-released section and put it on the new top draft.
   rules, snippets, `host.config`) is refused with an error a script can catch when it is over 1 MB or nests too deep
   (flat maps such as headers: 16 levels; the rest: what the thread holds, at most 512), and a table that holds itself
   says so at once. (#3576)
+- Extensions: a line of an extension's helper, or a request of its app, that nests deeper than 64 levels is dropped
+  instead of being read, so it can no longer end Prosper; the extension log says "nested too deep" for a helper's
+  line. (#3596)
 
 ## v2.215.0
 

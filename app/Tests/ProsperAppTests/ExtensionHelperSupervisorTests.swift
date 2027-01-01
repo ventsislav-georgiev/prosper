@@ -1279,6 +1279,94 @@ final class ExtensionHelperRelayTests: XCTestCase {
         XCTAssertEqual(r.lines("helper.line").count, 2, "a good line ends the burst")
     }
 
+    // MARK: #3596, how deep a line nests
+
+    private static func lists(_ n: Int) -> String { String(repeating: "[", count: n) + String(repeating: "]", count: n) }
+    private static func maps(_ n: Int) -> String { String(repeating: #"{"a":"#, count: n) + "1" + String(repeating: "}", count: n) }
+
+    func testALineNestsSixtyFourLevelsAndNoMore() throws {
+        for (name, text) in [("lists", Self.lists), ("maps", Self.maps)] {
+            let r = try HelperRig(self)
+            let p = try running(r)
+            p.io.stdout(Data("\(text(64))\n".utf8))
+            XCTAssertEqual(r.relay.got.count, 1, name)
+            XCTAssertEqual(r.lines("helper.line").count, 0, name)
+            p.io.stdout(Data("\(text(65))\n".utf8))
+            XCTAssertEqual(r.relay.got.count, 1, name)
+            XCTAssertEqual(r.lines("helper.line").map(\.detail), ["nested too deep"], name)
+            XCTAssertEqual(r.lines("helper.line").map(\.outcome), ["dropped"], name)
+        }
+        // brackets inside a text are no levels
+        let r = try HelperRig(self)
+        try running(r).io.stdout(Data("\"\(String(repeating: "[", count: 600))\"\n".utf8))
+        XCTAssertEqual(r.relay.got.count, 1)
+    }
+
+    /// On a thread as a file handle's callback has it. 65 levels go first: a reader without the look takes those, and the
+    /// 512, which may not fit, are then never sent.
+    func testADeepLineOnASmallThreadIsDroppedAndTheNextOneArrives() throws {
+        let r = try HelperRig(self)
+        let p = try running(r)
+        let relay = r.relay, done = expectation(description: "thread")
+        let thread = Thread {
+            defer { done.fulfill() }
+            p.io.stdout(Data("\(Self.maps(65))\n".utf8))
+            guard relay.got.isEmpty else { return }
+            p.io.stdout(Data("\(Self.maps(512))\n\(Self.lists(512))\n{\"n\":1}\n".utf8))
+        }
+        thread.stackSize = 512 << 10
+        thread.start()
+        wait(for: [done], timeout: 120)
+        XCTAssertEqual(r.relay.got.map(\.1), [.object(["n": .int(1)])])
+        XCTAssertEqual(r.lines("helper.line").map(\.detail), ["nested too deep"])
+    }
+
+    func testABurstOfDeepLinesWritesOneAuditLine() throws {
+        let r = try HelperRig(self)
+        let p = try running(r)
+        let deep = "\(Self.lists(65))\n"
+        for _ in 0..<5 { p.io.stdout(Data((deep + deep).utf8)) }
+        XCTAssertEqual(r.lines("helper.line").count, 1)
+        p.io.stdout(Data("1\n\(deep)".utf8))
+        XCTAssertEqual(r.relay.got.map(\.1), [.int(1)])
+        XCTAssertEqual(r.lines("helper.line").map(\.detail), ["nested too deep", "nested too deep"], "a good line ends the burst")
+        // a NUL is no JSON, however deep the rest
+        p.io.stdout(Data("2\n\"a\0\"\n".utf8))
+        XCTAssertEqual(r.lines("helper.line").filter { $0.detail == "not JSON" }.count, 1)
+        XCTAssertEqual(r.relay.got.count, 2)
+    }
+
+    /// Lines held until the running code is checked go through the same look.
+    func testADeepLineThatWasHeldIsDroppedToo() throws {
+        let r = try HelperRig(self)
+        let launcher = r.launcher, deep = Self.maps(65), good = Self.maps(64)
+        r.child.onCheck = { _ in launcher.processes.last?.io.stdout(Data("\(deep)\n\(deep)\n\(good)\n".utf8)) }
+        _ = try running(r)
+        XCTAssertEqual(r.relay.got.count, 1)
+        XCTAssertEqual(r.lines("helper.line").map(\.detail), ["nested too deep"])
+    }
+
+    /// The other way: a message as deep as a helper's line may be goes to it, a deeper request is no envelope.
+    func testAMessageToAHelperNestsNoDeeperThanItsLines() async throws {
+        let r = try HelperRig(self)
+        let store = ExtensionGrantStore(defaults: scratchDefaults("helper-deep"), center: NotificationCenter())
+        let dispatch = ExtensionXPCDispatch(grants: store, audit: nil, handlers: [.helperSend: r.supervisor.handler()])
+        let holder = GrantHolder(id: HelperRig.ext, trusted: true, isSystem: false, requested: [.systemHelper])
+        XCTAssertTrue(store.setGrant(holder, .systemHelper, true))
+        let p = try running(r)
+        func send(_ message: String) async throws -> Reply.Outcome? {
+            let bytes = Data(#"{"v":2,"id":"7","op":"helper.send","args":{"message":\#(message)}}"#.utf8)
+            guard case .reply(let reply) = try Envelope.decode(await dispatch.handle(bytes, holder: holder)) else { return nil }
+            return reply.outcome
+        }
+        guard case .success? = try await send(Self.maps(64)) else { return XCTFail("64 levels were refused") }
+        XCTAssertEqual(p.writes.last.map { String(decoding: $0, as: UTF8.self) }, Self.maps(64) + "\n")
+        guard case .failure(let e)? = try await send(Self.maps(65)) else { return XCTFail("65 levels were taken") }
+        XCTAssertEqual(e.code, .failed)
+        XCTAssertEqual(e.message, "not a request envelope")
+        XCTAssertEqual(p.writes.count, 1)
+    }
+
     func testALineOverOneMiBIsDroppedAndOneOfExactlyOneMiBGoesOut() throws {
         let r = try HelperRig(self)
         let p = try running(r)

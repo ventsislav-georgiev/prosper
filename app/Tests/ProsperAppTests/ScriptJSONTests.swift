@@ -1,5 +1,6 @@
 import Foundation
 import ProsperEngineKernel
+import ProsperExtensionKit
 import XCTest
 @testable import LuaRuntime
 @testable import ProsperApp
@@ -195,7 +196,7 @@ final class ScriptJSONTests: XCTestCase {
     func testNoReaderOfAScriptsJSONGoesAround() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources", isDirectory: true)
-        let own = ["ExtensionAuditLog.swift": 1, "ExtensionGrants.swift": 1, "TimerScheduler.swift": 1, "ScriptJSON.swift": 2,
+        let own = ["ExtensionAuditLog.swift": 1, "ExtensionGrants.swift": 1, "TimerScheduler.swift": 1, "ScriptJSON.swift": 3,
                    "FallbackSearchStore.swift": 1]   // its own file
         var files = try ["ProsperExtensions", "ProsperExtensionsMac"].flatMap { folder in
             try FileManager.default.contentsOfDirectory(at: sources.appendingPathComponent(folder), includingPropertiesForKeys: nil)
@@ -212,5 +213,41 @@ final class ScriptJSONTests: XCTestCase {
         // FileSearchEngine is below ProsperExtensions: its one caller looks for it.
         let mac = try String(contentsOf: sources.appendingPathComponent("ProsperExtensionsMac/MacExtensionHostServices.swift"), encoding: .utf8)
         XCTAssertTrue(mac.contains(".decode(json: ScriptJSON.refusal(of: optsJSON) == nil ? optsJSON"))
+    }
+
+    /// #3596: bytes from outside become a JSONValue in ScriptJSON.read only. The one Envelope.decode left reads the push the
+    /// app itself made (ExtensionLuaFeeds).
+    func testNoJSONValueFromOutsideGoesAround() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources", isDirectory: true)
+        var found: [String] = [], seen = 0
+        for case let file as URL in try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            guard text.contains("import ProsperExtensionKit") else { continue }
+            seen += 1
+            if text.contains(/\.decode\(\s*\[?(JSONValue|Envelope|Request|Reply|Push|SessionRow)\]?\.self/) || text.contains("Envelope.decode(") {
+                found.append(file.lastPathComponent)
+            }
+        }
+        XCTAssertGreaterThan(seen, 15)
+        XCTAssertEqual(found, ["ExtensionLuaFeeds.swift"])
+    }
+
+    func testBytesFromOutsideAreLookedAtBeforeTheyAreRead() {
+        func why(_ text: String, deepest: Int = ScriptJSON.outside) -> String {
+            do { _ = try ScriptJSON.read(JSONValue.self, Data(text.utf8), deepest: deepest); return "read" } catch { return "\(error)" }
+        }
+        func nest(_ n: Int) -> String { String(repeating: "[", count: n) + String(repeating: "]", count: n) }
+        for (text, want) in [("1", "read"), (nest(64), "read"), (nest(65), "tooDeep"), ("", "malformed"), ("[", "malformed"),
+                             ("\0", "malformed"), (nest(65) + "\0", "malformed")] {
+            XCTAssertEqual(why(text), want, text)
+        }
+        XCTAssertEqual(why(nest(66), deepest: ScriptJSON.envelope), "read")
+        XCTAssertEqual(why(nest(67), deepest: ScriptJSON.envelope), "tooDeep")
+        // Foundation reads these as UTF-16, where the count says too little
+        let wide = Data("[[1]]".utf16.flatMap { [UInt8($0 & 0xFF), 0] })
+        XCTAssertTrue((try? JSONDecoder().decode(JSONValue.self, from: wide)) != nil, "Foundation reads it")
+        XCTAssertTrue((try? ScriptJSON.read(JSONValue.self, wide)) == nil)
     }
 }

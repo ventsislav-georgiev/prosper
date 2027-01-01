@@ -1,6 +1,7 @@
 import Foundation
 import ProsperDCH
 import ProsperExtensionKit
+import ProsperExtensions
 
 // #2669 (Atrium port GAP-3): questions.list, questions.changed and questions.answer cover every live session the
 // sessions feed lists, not only the sessions whose X-ray Questions tab was read. The trigger is the island's `--ls-json`
@@ -59,7 +60,7 @@ final class ExtensionQuestionsWatch: @unchecked Sendable {
         guard w() else { return [] }
         var seen: [String: (dir: String, count: Int?)] = [:]
         for (dir, json) in byDir {
-            guard let rows = try? JSONDecoder().decode([JSONValue].self, from: json) else { continue }
+            guard let rows = try? ScriptJSON.read([JSONValue].self, json) else { continue }
             for r in rows {
                 guard let name = r["name"]?.stringValue, Self.readable(name), seen[name] == nil else { continue }
                 seen[name] = (dir, Self.count(r["questions"]))

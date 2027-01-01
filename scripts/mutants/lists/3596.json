@@ -1,0 +1,21 @@
+{
+  "entry": 3596,
+  "filter": "ScriptJSONTests",
+  "mutants": [
+    {"name": "m1_one_level_more_is_read", "file": "app/Sources/ProsperExtensions/ScriptJSON.swift",
+     "old": "guard depth <= deepest else { throw .tooDeep }", "new": "guard depth <= deepest + 1 else { throw .tooDeep }",
+     "expect": "killed", "filter": "ScriptJSONTests/testBytesFromOutsideAreLookedAtBeforeTheyAreRead", "note": "67 levels at most are read, which fit"},
+    {"name": "m2_bytes_with_a_nul_are_read", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "bytes.contains(0) ? nil : clua_json_depth(", "new": "clua_json_depth(",
+     "expect": "killed", "filter": "ScriptJSONTests/testBytesFromOutsideAreLookedAtBeforeTheyAreRead"},
+    {"name": "m3_a_deep_line_has_the_wrong_reason", "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+     "old": "error == .tooDeep ? \"nested too deep\" : \"not JSON\"", "new": "\"not JSON\"",
+     "expect": "killed", "filter": "ExtensionHelperRelayTests/testALineNestsSixtyFourLevelsAndNoMore"},
+    {"name": "m4_a_request_has_no_room_for_a_helpers_value", "file": "app/Sources/ProsperExtensions/ScriptJSON.swift",
+     "old": "envelope = outside + 2", "new": "envelope = outside",
+     "expect": "killed", "filter": "ExtensionHelperRelayTests/testAMessageToAHelperNestsNoDeeperThanItsLines"},
+    {"name": "m5_the_rows_of_a_dir_go_around", "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+     "old": "try? ScriptJSON.read([JSONValue].self, json)", "new": "try? JSONDecoder().decode([JSONValue].self, from: json)",
+     "expect": "killed", "filter": "ExtensionQuestionsWatchTests/testADirWithRowsNestedTooDeepIsLeftOut", "note": "65 levels at most"}
+  ]
+}

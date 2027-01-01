@@ -540,10 +540,17 @@ public final class LuaRuntime {
         }
     }
 
+    /// #3596: the same for bytes, without a copy.
+    package static func depth(ofJSON data: Data) -> Int? {
+        data.withUnsafeBytes { bytes in
+            bytes.contains(0) ? nil : clua_json_depth(bytes.bindMemory(to: CChar.self).baseAddress, bytes.count)
+        }
+    }
+
     /// The levels of JSON the running thread's stack holds, a quarter of it kept free.
     package static var levelsLeftForJSON: Int { clua_stack_left() / Int(CLUA_STACK_JSON_LEVEL) }
 
-    package enum JSONRefusal: Sendable { case tooLong, tooDeep, malformed }
+    package enum JSONRefusal: Error { case tooLong, tooDeep, malformed }
 
     /// For a host function that does not read the JSON text it was given: the call fails with an error when it returns.
     package func refuseJSON(_ why: JSONRefusal) {

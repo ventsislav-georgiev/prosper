@@ -926,10 +926,11 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
   ExtensionXPCService.start and refresh).
 - **Relay.** Each stdout line that is JSON goes out as a `helper.message` push (its `data` the value) to every live
   connection of the extension (ExtensionFeedHub.connections, mode (b) XPC and Lua sinks alike; there is no mode (a)
-  hosted-scene path yet). A line over 1 MiB or not JSON is dropped; the first drop of a burst (drops with no good line
-  between) writes one `helper.line` audit line. stderr goes to Prosper's log (category `extensions-helper`) only. The
+  hosted-scene path yet). A line over 1 MiB, not JSON or nested deeper than 64 levels is dropped; the first drop of a
+  burst (drops with no good line between) writes one `helper.line` audit line. stderr goes to Prosper's log (category `extensions-helper`) only. The
   extension sends `helper.send{message}`; the message goes to the helper's stdin as one JSON line (over 1 MiB:
-  `too_large`; no helper running: `failed`). Without `system.helper` both are refused by the dispatch (`not_granted`)
+  `too_large`; no helper running: `failed`; a message deeper than 64 levels, or any request deeper than 66, is no
+  request envelope: `failed`). Without `system.helper` both are refused by the dispatch (`not_granted`)
   before any handler, and nothing is spawned (ExtensionXPCDispatch.requiredGrants, grant(for:)).
 - **Audit.** `helper.start` (`pid N, <path>`), `helper.stop` (`exit N`, `signal N`, `revoke`, `disable`, `untrust`,
   `uninstall`, `quit`, `restart`), in the extension audit log (`ctl extensions.audit`), grant `system.helper`.

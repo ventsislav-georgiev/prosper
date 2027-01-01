@@ -38,6 +38,21 @@ package enum ScriptJSON {
         return try decoder.decode(type, from: Data(text.utf8))
     }
 
+    /// #3596: the levels of a JSONValue from outside: a helper's line, the message sent to it, a session's row. One level
+    /// takes two to three times the stack of CLUA_STACK_JSON_LEVEL; 512 KB hold these from any thread (LuaStackTests measures it).
+    package static let outside = 64
+    /// A request holds `args`, and those a message of `outside` levels: what a helper sent may go back to it.
+    package static let envelope = outside + 2
+
+    /// Bytes from outside that hold a JSONValue, looked at where they lie before anything decodes them. How long they may be
+    /// is their reader's to say.
+    package static func read<T: Decodable>(_ type: T.Type, _ data: Data,
+                                           deepest: Int = outside) throws(LuaRuntime.JSONRefusal) -> T {
+        guard let depth = LuaRuntime.depth(ofJSON: data) else { throw .malformed }
+        guard depth <= deepest else { throw .tooDeep }
+        do { return try JSONDecoder().decode(type, from: data) } catch { throw .malformed }
+    }
+
     /// The host functions that take a JSON text: which argument, and how many levels. A text over the limits fails the call
     /// with an error before the function runs (`ExtensionHost.RetiredGate`); its reader looks again, on its own thread.
     package static let arguments: [String: (index: Int32, deepest: Int)] = [

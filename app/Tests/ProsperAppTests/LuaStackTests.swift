@@ -1,5 +1,6 @@
 import CLua
 import Foundation
+import ProsperExtensionKit
 import ProsperExtensions
 import XCTest
 @testable import LuaRuntime
@@ -315,6 +316,37 @@ final class LuaStackTests: XCTestCase {
         print("STACK json encode 256 \(whole / 1024) KB, decode 250 \(back / 1024) KB")
         XCTAssertLessThanOrEqual(whole, 256 * Int(CLUA_STACK_JSON_LEVEL), "encodeJSON")
         XCTAssertLessThanOrEqual(back, 250 * Int(CLUA_STACK_JSON_LEVEL), "pushJSON")
+    }
+
+    /// #3596: what a JSONValue takes of the stack for each level, and that the deepest one read from outside leaves a
+    /// quarter of a 512 KB thread free. Measured on 8 MB, never at the edge.
+    func testAJSONValueFromOutsideFitsEveryThread() {
+        let list: @Sendable (Int) -> Data = { Data((String(repeating: "[", count: $0) + "1" + String(repeating: "]", count: $0)).utf8) }
+        let map: @Sendable (Int) -> Data = { Data((String(repeating: #"{"a":"#, count: $0) + "1" + String(repeating: "}", count: $0)).utf8) }
+        let lists: @Sendable (Int) -> JSONValue = { n in (0..<n).reduce(.int(1)) { v, _ in .array([v]) } }
+        let maps: @Sendable (Int) -> JSONValue = { n in (0..<n).reduce(.int(1)) { v, _ in .object(["a": v]) } }
+        let uses: [(String, @Sendable (Int) -> Void)] = [
+            ("decode a list", { _ = try? JSONDecoder().decode(JSONValue.self, from: list($0)) }),
+            ("decode a map", { _ = try? JSONDecoder().decode(JSONValue.self, from: map($0)) }),
+            ("encode a list", { _ = try? JSONEncoder().encode(lists($0)) }),
+            ("encode a map", { _ = try? JSONEncoder().encode(maps($0)) }),
+            ("free a list", { _ = lists($0) }),
+            ("free a map", { _ = maps($0) }),
+            ("compare lists", { _ = lists($0) == lists($0) }),
+            ("compare maps", { _ = maps($0) == maps($0) }),
+            ("decode a request", { n in
+                _ = try? Envelope.decode(Data(#"{"v":2,"id":"1","op":"helper.send","args":"#.utf8) + map(n - 1) + Data("}".utf8))
+            }),
+        ]
+        for (name, use) in uses {
+            // `used` leaves out its first 64 KB: what takes little is measured where it is past them
+            let small = name.hasPrefix("free") || name.hasPrefix("compare")
+            let (few, many) = small ? (1_000, 2_000) : (50, 200)
+            let level = (used { use(many) } - used { use(few) }) / (many - few)
+            let whole = used { use(ScriptJSON.envelope) } + 65_536
+            print("STACK value \(name) \(level) bytes a level, \(ScriptJSON.envelope) levels \(whole / 1024) KB")
+            XCTAssertLessThan(whole, 384 << 10, name)
+        }
     }
 
     func testTheDepthOfAJSONText() {

@@ -699,6 +699,21 @@ final class ExtensionFeedsTests: XCTestCase {
         XCTAssertFalse(ExtensionFeedIslandRows.shared.snapshot().contains(bytes), "a dir the island no longer reads leaves the feeds")
     }
 
+    /// #3596: the live rows of a dir that nest deeper than 64 levels are left out; another dir's are there.
+    func testLiveRowsNestedTooDeepAreLeftOut() {
+        let id = UUID().uuidString, dirs = ["/Users/example/deep-\(id)", "/Users/example/flat-\(id)"]
+        func rows(_ name: String, _ levels: Int) -> Data {
+            let n = levels - 2   // the array and the row
+            return Data(#"[{"name":"\#(name)","meta":\#(String(repeating: "[", count: n) + String(repeating: "]", count: n))}]"#.utf8)
+        }
+        let shared = ExtensionFeedIslandRows.shared
+        shared.prune(keeping: dirs)
+        defer { shared.prune(keeping: []) }
+        shared.record(rows("api-\(id)", 65), dir: dirs[0])
+        shared.record(rows("docs-\(id)", 64), dir: dirs[1])
+        XCTAssertEqual(LiveExtensionFeedSources().sessionRows().compactMap { $0["name"]?.stringValue }, ["docs-\(id)"])
+    }
+
     func testARecordForADirTheIslandDoesNotPollIsIgnoredAndItsListenerStaysQuiet() {
         let rows = ExtensionFeedIslandRows()
         let calls = Count()

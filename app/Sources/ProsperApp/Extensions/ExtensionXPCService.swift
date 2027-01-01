@@ -285,7 +285,7 @@ struct ExtensionXPCDispatch: Sendable {
     /// `connection`: the feed hub's id of the connection the bytes came on (nil: none, so a connection handler's op
     /// answers `unsupported`).
     func handle(_ bytes: Data, holder: GrantHolder?, connection: UInt64? = nil) async -> Data {
-        guard case .request(let request)? = try? Envelope.decode(bytes) else {
+        guard case .request(let request)? = try? ScriptJSON.read(Envelope.self, bytes, deepest: ScriptJSON.envelope) else {
             return Self.encode(.failure(id: "invalid", code: .failed, message: "not a request envelope"))
         }
         return Self.encode(Reply(id: request.id, outcome: await outcome(request, holder: holder, connection: connection)))

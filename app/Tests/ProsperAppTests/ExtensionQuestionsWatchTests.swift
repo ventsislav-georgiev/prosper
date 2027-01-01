@@ -166,6 +166,17 @@ final class ExtensionQuestionsWatchTests: XCTestCase {
         XCTAssertTrue(r.routes.isOpen("api", "OQ-7"))
     }
 
+    /// #3596: a dir whose rows nest deeper than 64 levels is not read; the other dir is.
+    func testADirWithRowsNestedTooDeepIsLeftOut() async {
+        func rows(_ name: String, _ levels: Int) -> Data {
+            let n = levels - 2   // the array and the row
+            return Data(#"[{"name":"\#(name)","questions":1,"meta":\#(String(repeating: "[", count: n) + String(repeating: "]", count: n))}]"#.utf8)
+        }
+        let r = rig()
+        XCTAssertEqual(r.watch.rowsChanged([(dir: dirA, json: rows("api", 65)), (dir: dirA + "-2", json: rows("docs", 64))]), ["docs"])
+        await settled(r)
+    }
+
     /// A count that does not move reads nothing more; a count moving to the same list reads again but pushes nothing; a
     /// new list pushes questions.changed once.
     func testACountChangePushesQuestionsChangedOnce() async {

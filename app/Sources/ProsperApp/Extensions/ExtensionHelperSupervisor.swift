@@ -878,8 +878,9 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
 
     // MARK: relay
 
-    /// stdout bytes: framed into lines; each JSON line goes to the record's connections. A line over `lineMax` or not
-    /// JSON is dropped; the first drop of a burst (drops with no good line between) writes one audit line.
+    /// stdout bytes: framed into lines; each JSON line goes to the record's connections. A line over `lineMax`, not
+    /// JSON or (#3596) nested too deep is dropped; the first drop of a burst (drops with no good line between) writes one
+    /// audit line.
     /// #2666: until the running code's check passes, the framed lines are held (Slot.hold), not relayed.
     private func stdout(_ id: String, token: UInt64, _ chunk: Data) {
         let items: [ExtensionHelperLineFramer.Item]? = lock.withLock {
@@ -897,8 +898,13 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             let why: String
             switch item {
             case .line(let d):
-                value = try? JSONDecoder().decode(JSONValue.self, from: d)
-                why = "not JSON"
+                do {
+                    value = try ScriptJSON.read(JSONValue.self, d)
+                    why = ""
+                } catch {
+                    value = nil
+                    why = error == .tooDeep ? "nested too deep" : "not JSON"
+                }
             case .tooLong:
                 value = nil
                 why = "over 1 MiB"

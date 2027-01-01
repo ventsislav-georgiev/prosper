@@ -174,7 +174,7 @@ extension XrayTasks {
 /// The live sources: the island's rows, X-ray's questions and ExtensionPoolStatus.
 struct LiveExtensionFeedSources: ExtensionFeedSources {
     func sessionRows() -> [JSONValue] {
-        SessionFeed.rowData().flatMap { (try? JSONDecoder().decode([JSONValue].self, from: $0)) ?? [] }
+        SessionFeed.rowData().flatMap { (try? ScriptJSON.read([JSONValue].self, $0)) ?? [] }
     }
 
     func questions() -> [String: [Question]] { ExtensionFeedXrayQuestions.shared.snapshot() }
