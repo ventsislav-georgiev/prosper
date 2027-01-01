@@ -524,10 +524,13 @@ final class WindowsUpdaterTests: XCTestCase {
         XCTAssertTrue(release.contains("CANONICAL_ARGS+=(--canonical canonical-windows.xml)"))
         XCTAssertTrue(release.contains("CANONICAL_ARGS+=(--beta-canonical canonical-windows-beta.xml)"))
         let signed = release.firstIndex(of: "python3 -I -B scripts/windows_appcast.py \\")
-        for fetch in ["-p appcast-windows.xml -O canonical-windows.xml",
-                      "-p appcast-windows-beta.xml -O canonical-windows-beta.xml"] {
-            let fetched = release.firstIndex { $0.contains(fetch) }
-            XCTAssertTrue(fetched != nil && signed != nil && fetched! < signed!, "\(fetch) not before the merge")
+        for fetch in ["/releases/latest/download/appcast-windows.xml\" canonical-windows.xml",
+                      "/releases/latest/download/appcast-windows-beta.xml\" canonical-windows-beta.xml"] {
+            guard let at = release.firstIndex(where: { $0.hasSuffix(fetch) }), at > 0, let signed else {
+                XCTFail("\(fetch) not before the merge"); continue
+            }
+            XCTAssertLessThan(at, signed, "\(fetch) not before the merge")
+            XCTAssertEqual(release[at - 1], "scripts/ci/fetch-feed.sh \\", "\(fetch) without the tries of fetch-feed.sh")
         }
     }
 
