@@ -592,12 +592,14 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         addMenu("Set Value", choiceMenu(ids))
         if let why = model.choiceObstacle { menu.items.last?.toolTip = why }
         add("Change Value\u{2026}", to: menu, isEnabled: !data.isEmpty && model.choiceObstacle == nil) { $0.beginChange(ids) }
+        add(KeptAddressWindow.item, to: menu, isEnabled: ids.count == 1 && !data.isEmpty) { $0.editAddress(ids) }      // #3488
         addMenu("Hold", data.isEmpty || model.choiceObstacle != nil ? nil : holdMenu(ids))
         add("Names for Values\u{2026}", to: menu, isEnabled: !data.isEmpty) { $0.editChoices(ids) }
         // #3445: the address as it was last worked out.
         let address: UInt64? = if ids.count == 1, let id = ids.first, case .at(let at)? = model.list.address(of: id) { at } else { nil }
         add("Show Bytes", to: menu, isEnabled: address != nil && model.onShowBytes != nil && !model.isGone) { if let address { $0.model.onShowBytes?(address) } }
         add(ProcessLabCodeWindow.showTitle, to: menu, isEnabled: address != nil && model.onShowCode != nil && !model.isGone) { if let address { $0.model.onShowCode?(address) } }      // #3481
+        if data.count == 1, ids.count == 1, let id = ids.first, data.first?.path != nil { addMenu("Show Bytes of a Pointer", pointerMenu(id)) }        // #3488
         add("Hotkeys\u{2026}", to: menu, isEnabled: ids.count == 1 && !data.isEmpty && model.hotkeys != nil) { $0.editKeys(ids) }
         menu.items.last?.toolTip = "Keys that change or hold this value while the program is open (\u{2303}H)"
         if let show = model.onStructure {        // #3453

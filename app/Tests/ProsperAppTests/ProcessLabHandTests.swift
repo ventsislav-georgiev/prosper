@@ -7,7 +7,7 @@ import XCTest
 /// #3434: a made-up program behind the made-up tool: it takes, refuses and holds values as the real tool answers.
 @MainActor
 final class LabHandRig {
-    let lab = LabSessionRig(), kept = KeptTableModel(locale: Locale(identifier: "en_US")), hand: ProcessLabHand, undo = UndoManager()
+    let lab = LabSessionRig(), kept: KeptTableModel, hand: ProcessLabHand, undo = UndoManager()
     var memory: [UInt64: [UInt8]] = [:], obstacles: [UInt64: MemoryObstacle] = [:], held: [UInt32: MemoryHold] = [:]
     /// Each question for a change, with its new bytes.
     private(set) var changes: [[MemoryChange]] = [], holds: [[MemoryHold]] = [], letGo: [[UInt32]] = []
@@ -16,7 +16,8 @@ final class LabHandRig {
     var ofResults: String?
     var session: ProcessLabSession { lab.session }
 
-    init() {
+    init(_ kept: KeptTableModel = KeptTableModel(locale: Locale(identifier: "en_US"))) {
+        self.kept = kept
         hand = ProcessLabHand(lab.session, kept)
         kept.hand = hand
         kept.undoManager = { [undo] in undo }

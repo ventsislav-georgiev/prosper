@@ -9,7 +9,7 @@
      "old": "carryOut(plan, in: box, isAllowed: isAllowed)?.changed", "new": "carryOut(plan, in: box, isAllowed: isAllowed, over: { write, now throws(KeptMiss) in write.over(now) })?.changed",
      "expect": "killed", "filter": "ProcessLabHandTests/testAnUndoLeavesWhatTheProgramChangedItselfUntilItIsAskedAgain", "note": "writes over what the program put there itself"},
     {"name": "m3_a_hold_stays_for_another_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-     "old": "        (holds, pressed) = ([:], [])\n", "new": "        pressed = []\n",
+     "old": "        (holds, pressed, moving) = ([:], [], [])\n", "new": "        (pressed, moving) = ([], [])\n",
      "expect": "killed", "filter": "ProcessLabHandTests/testAnotherProgramHoldsNothing", "note": "the row still says held"},
     {"name": "m4_a_saved_hold_opens_switched_on", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
      "old": "    func listChanged() {\n", "new": "    func listChanged() {\n        for id in kept.list.children(of: nil) where !holds.isEmpty && holds[id] == nil {\n            if let kind = kept.list[id]?.data?.kind, case .at(let at)? = kept.list.address(of: id) { holds[id] = Hold(number: 0, address: at, kind: kind, way: .still, isOnItsWay: false) }\n        }\n",

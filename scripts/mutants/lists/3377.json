@@ -6,7 +6,7 @@
      "old": "        guard ask.target == target else { return false }\n", "new": "",
      "expect": "killed", "filter": "KeptTableModelTests/testAHungProgramHoldsUpNoOtherAndItsAnswerCountsNoMore", "note": "the end of the program before ends the new one"},
     {"name": "m2_it_reads_off_screen", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
-     "old": "guard isOnScreen, source != nil, loop == nil else { return }", "new": "guard source != nil, loop == nil else { return }",
+     "old": "guard isNeeded, source != nil, loop == nil else { return }", "new": "guard source != nil, loop == nil else { return }",
      "expect": "killed", "filter": "KeptTableModelTests/testOnlyRowsOnScreenAndOnlyWhileTheTableIs", "note": "a loop without a window"},
     {"name": "m3_every_value_is_marked_as_changed", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
      "old": "kind.own(old) != kind.own(new) { changedAt", "new": "old.count == new.count { changedAt",

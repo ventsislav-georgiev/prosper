@@ -53,6 +53,8 @@ final class KeptTableModel {
     var onValues: (() -> Void)?
     /// #3468: after each of these two, for the small panel.
     var onPanel: ((_ isRows: Bool) -> Void)?
+    /// #3488: the open sheet for an address, which shows where its pointers lead now.
+    var onSheet: (() -> Void)?
     /// The rows on screen now.
     var onScreen: () -> [KeptID] = { [] }
     var undoManager: () -> UndoManager? = { nil }
@@ -136,6 +138,10 @@ final class KeptTableModel {
     /// #3468: the rows that can be seen in the small panel; none while it is hidden.
     private var isTableOn = false, inPanel: [KeptID] = [], isAsking = false
     private var isOnScreen: Bool { isTableOn || !inPanel.isEmpty }
+    /// #3488: held pointer rows are followed also while nobody sees them: the tool holds an address, and they may lead to another one.
+    private var isNeeded: Bool { isOnScreen || hand?.led.isEmpty == false }
+    /// Counts what the hand followed: an answer that was asked for before it is older.
+    private var followings = 0
     private var loop: Task<Void, Never>?
     private var round = 0
     private var changedAt: [KeptID: Int] = [:]
@@ -155,7 +161,7 @@ final class KeptTableModel {
     }
 
     private func follow() {
-        if isOnScreen { return startReading() }
+        if isNeeded { return startReading() }
         // One that is asked for stays: its loop ends with the answer, or goes on when the table is back by then.
         guard !isAsking else { return }
         loop?.cancel()
@@ -163,11 +169,17 @@ final class KeptTableModel {
     }
 
     private func startReading() {
-        guard isOnScreen, source != nil, loop == nil else { return }
+        guard isNeeded, source != nil, loop == nil else { return }
         let wait = wait
         loop = Task { [weak self] in
             while true {
-                guard let ask = self?.nextAsk() else { return }
+                guard let turn = self?.nextTurn() else { return }
+                var round = KeptFollowRound()
+                while let ways = self?.nextWays(turn, &round) {
+                    let end = await ways.run()
+                    guard self?.take(end, for: ways, &round) == true else { return }
+                }
+                guard let ask = self?.nextAsk(turn) else { return }
                 let answer = await ask.run()
                 guard self?.take(answer, for: ask) == true else { return }
                 try? await wait()
@@ -177,8 +189,28 @@ final class KeptTableModel {
         }
     }
 
+    /// #3488: one time around: which rows, and what the pointer rows among them showed before they were followed anew.
+    private struct Turn {
+        let source: any KeptTableSource, target: Int, rows: [KeptID], led: [KeptID], before: [KeptID: (kind: KeptKind, bytes: [UInt8])]
+    }
+
+    /// The pointers of many rows, one page after the other. `run` gives nil when the program has ended.
+    private struct Ways: Sendable {
+        let source: any KeptTableSource, paths: KeptPaths, target: Int, followings: Int
+
+        func run() async -> KeptFollowing? {
+            var following = KeptFollowing(paths)
+            while !following.pieces.isEmpty {
+                let source = source, pieces = following.pieces
+                guard case .values(let values) = await Task.detached(priority: .userInitiated, operation: { await source.read(pieces) }).value else { return nil }
+                following.take(values)
+            }
+            return following
+        }
+    }
+
     private struct Ask: Sendable {
-        let source: any KeptTableSource, reads: KeptReads, target: Int
+        let source: any KeptTableSource, reads: KeptReads, target: Int, before: [KeptID: (kind: KeptKind, bytes: [UInt8])]
 
         func run() async -> KeptTableAnswer {
             guard !reads.pieces.isEmpty else { return .values([]) }
@@ -187,14 +219,55 @@ final class KeptTableModel {
         }
     }
 
-    private func nextAsk() -> Ask? {
-        guard isOnScreen, let source else {
+    private func nextTurn() -> Turn? {
+        guard isNeeded, let source else {
             loop = nil
             return nil
         }
         isAsking = true
-        return Ask(source: source, reads: list.reads(for: rowsToRead), target: target)
+        let rows = rowsToRead, known = Set(rows)
+        var before: [KeptID: (kind: KeptKind, bytes: [UInt8])] = [:]
+        for id in rows where list.way(of: id) != nil { if case .bytes(let bytes)? = list.state(of: id), let kind = list[id]?.data?.kind { before[id] = (kind, bytes) } }
+        return Turn(source: source, target: target, rows: rows, led: hand?.led.filter { !known.contains($0) } ?? [], before: before)
     }
+
+    /// nil: every row of this turn was followed.
+    private func nextWays(_ turn: Turn, _ round: inout KeptFollowRound) -> Ways? {
+        guard turn.target == target else { return nil }
+        return round.next(in: list, for: turn.rows + turn.led).map { Ways(source: turn.source, paths: $0, target: target, followings: followings) }
+    }
+
+    private func nextAsk(_ turn: Turn) -> Ask? {
+        guard turn.target == target else { return nil }
+        hand?.followed(isAll: true)
+        return Ask(source: turn.source, reads: list.reads(for: turn.rows), target: target, before: turn.before)
+    }
+
+    /// false: the loop is over. An answer about another program, or after the end, has let go of the loop already.
+    private func take(_ end: KeptFollowing?, for ways: Ways, _ round: inout KeptFollowRound) -> Bool {
+        guard ways.target == target else { return false }
+        guard isNeeded else {
+            (loop, isAsking) = (nil, false)
+            return false
+        }
+        guard let end else {
+            programEnded()
+            return false
+        }
+        // The hand followed meanwhile, and wrote or held by that: what was read before is not put over it.
+        guard ways.followings == followings else {
+            round.again(ways.paths)
+            return true
+        }
+        list.take(end)
+        hand?.followed(isAll: false)
+        return true
+    }
+
+    /// #3488: the hand has followed rows of this list.
+    func followedElsewhere() { followings += 1 }
+    /// #3488: rows are held or let go.
+    func heldChanged() { follow() }
 
     /// Each once.
     private var rowsToRead: [KeptID] {
@@ -206,7 +279,7 @@ final class KeptTableModel {
     private func take(_ answer: KeptTableAnswer, for ask: Ask) -> Bool {
         guard ask.target == target else { return false }
         isAsking = false
-        guard isOnScreen else {
+        guard isNeeded else {
             loop = nil
             return false
         }
@@ -219,8 +292,10 @@ final class KeptTableModel {
             list.take(values, for: ask.reads)
             round += 1
             for id in ask.reads.ids {
-                if case .bytes(let old)? = before.state(of: id), case .bytes(let new)? = list.state(of: id), let kind = list[id]?.data?.kind,
-                   kind.own(old) != kind.own(new) { changedAt[id] = round }      // #3457: not the neighbors of bits
+                guard case .bytes(let new)? = list.state(of: id), let kind = list[id]?.data?.kind else { continue }
+                // #3488: a row that moved has forgotten its value: it is compared with the one it showed at its old address.
+                let shown: [UInt8]? = if case .bytes(let old)? = before.state(of: id) { old } else { ask.before[id].flatMap { $0.kind == kind ? $0.bytes : nil } }
+                if let old = shown, kind.own(old) != kind.own(new) { changedAt[id] = round }      // #3457: not the neighbors of bits
             }
             changedAt = changedAt.filter { round - $0.value < 2 }
             tellValues()
@@ -277,13 +352,14 @@ final class KeptTableModel {
     }
     private func tellValues() {
         onValues?()
+        onSheet?()
         onPanel?(false)
     }
 
     /// In name, address and type; the values change too often to come and go by them.
     private func fits(_ id: KeptID, _ words: String) -> Bool {
         guard let row = list[id] else { return false }
-        let texts = [KeptWords.name(row)] + (row.data.map { [PlaceText.whole($0.place), KeptWords.kind($0.kind, locale: locale)] } ?? [])
+        let texts = [KeptWords.name(row)] + (row.data.map { [PlaceText.whole($0), KeptWords.kind($0.kind, locale: locale)] } ?? [])
         return texts.contains { $0.range(of: words, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil }
     }
 
@@ -336,6 +412,8 @@ final class KeptTableModel {
     func setKind(_ ids: Set<KeptID>, _ kind: KeptKind) { act { list throws(KeptRefusal) in try list.setKind(ids, kind) } }
     func setKind(_ ids: Set<KeptID>, _ kind: ValueType) { setKind(ids, .number(kind)) }
     func setShow(_ ids: Set<KeptID>, _ show: KeptShow) { act { list throws(KeptRefusal) in try list.setShow(ids, show) } }
+    /// #3488: nil for `path`: a plain row. false: the list says why.
+    func setPlace(_ ids: Set<KeptID>, _ place: KeptPlace, path: KeptPath?) -> Bool { act { list throws(KeptRefusal) in try list.setPlace(ids, place, path: path) } != nil }
     /// #3468: those with a value, and for a group all below it.
     func panelRows(_ ids: Set<KeptID>) -> Set<KeptID> {
         var rows = ids.filter { list[$0]?.data != nil }, open = ids.subtracting(rows).flatMap { list.children(of: $0) }
@@ -459,7 +537,7 @@ extension KeptTableModel: ProcessLabWritten {
     func holdContent(_ id: KeptID) -> KeptHoldContent? {
         guard list[id]?.data != nil else { return nil }
         let hold = hand?.holds[id], isOnItsWay = hold?.isOnItsWay == true || hand?.pressed.contains(id) == true
-        let lost = hand?.lost[id].map { "Not held any more. " + KeptWords.miss(ProcessLabHand.miss($0)) }
+        let lost = hand?.lost[id].map { "Not held any more. " + KeptWords.miss($0) }
         let hint = choiceObstacle ?? (isOnItsWay ? KeptTableWords.onItsWay : lost ?? hold.map { $0.way.title } ?? "Holds this value (Space)")
         return KeptHoldContent(way: hold?.way, isOnItsWay: isOnItsWay, isLost: lost != nil, isOn: choiceObstacle == nil, hint: hint)
     }
@@ -517,13 +595,21 @@ extension KeptTableModel {
             let name = clean(KeptWords.name(row))
             return KeptCellContent(text: name, hint: name, isDim: isDim || row.name.isEmpty)
         case .address:
-            var hint = clean(PlaceText.whole(data.place))
+            // #3488: the way of a pointer row, a line for each of its pointers.
+            var hint = ([clean(PlaceText.whole(data))] + (isGone ? [] : PlaceText.trail(of: id, in: list))).joined(separator: "\n")
             switch list.address(of: id) {
-            case .at(let address)?: if data.place != .address(address) { hint += "\nNow at \(PlaceText.hex(address))" }
+            case .at(let address)?: if data.path != nil || data.place != .address(address) { hint += "\nNow at \(PlaceText.hex(address))" }
             case .nowhere(let fault)?: if !isGone { hint += "\n" + PlaceWords.fault(fault) }
             case nil: break
             }
             if case .at(let address)? = list.address(of: id), let name = ownName?(address) { return KeptCellContent(text: name, hint: name + "\n" + hint, isDim: isDim) }
+            if data.path != nil, !isGone {
+                switch list.address(of: id) {
+                case .at(let address)?: return KeptCellContent(text: PlaceText.hex(address), hint: hint, isDim: isDim)
+                case .nowhere(let fault)?: return KeptCellContent(text: PlaceWords.fault(fault), hint: hint, isDim: true)
+                case nil: break
+                }
+            }
             return KeptCellContent(text: clean(PlaceText.short(data.place)), hint: hint, isDim: isDim)
         case .kind:
             let kind = KeptWords.kind(data.kind, locale: locale)
@@ -560,6 +646,8 @@ extension KeptTableModel {
         } else {
             text = KeptWords.spoken(id, in: list, locale: locale)
         }
+        // #3488: the way to a pointer row in words; the name of a library in it is another program's.
+        if let data = row.data, data.path != nil { text += ", " + PlaceWords.spoken(data) }
         if isChanged(id) { text += ", changed" }
         if let hold = holdContent(id) {
             if let way = hold.way, !hold.isOnItsWay { text += ", " + way.spoken }

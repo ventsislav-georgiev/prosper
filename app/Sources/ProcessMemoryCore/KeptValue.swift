@@ -17,6 +17,8 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case nowhere(PlaceFault)
     /// The row stands at another address than the one that was written.
     case moved
+    /// #3488: directly before the write the pointers led to another address than the one that was shown.
+    case leadsElsewhere
     /// A chosen row above covers one of the same bytes: they are written once.
     case sameBytes
     /// The typed text or bytes are more than the row has.

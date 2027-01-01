@@ -1,0 +1,70 @@
+{
+ "entry": 3488,
+ "filter": "KeptFollowTests|KeptFollowHandTests",
+ "mutants": [
+  {
+   "name": "the-write-goes-to-the-address-of-the-round-before",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+   "old": "        guard await follow(led, in: box) else { return nil }\n",
+   "new": "",
+   "filter": "KeptFollowHandTests/testNothingIsWrittenWhenThePointersLeadElsewhereByThen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-address-seen-when-it-was-typed-does-not-count",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+   "old": "let shown = press == nil ? seen : followedAddresses(ids, in: box)",
+   "new": "let shown = seen.isEmpty ? seen : followedAddresses(ids, in: box)",
+   "filter": "KeptFollowHandTests/testAnAnswerToTheQuestionThatComesLateWritesToNoOtherAddressThanTheOneSeen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-new-hold-begins-before-the-old-one-ends",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+   "old": "        await letGo(old.values.map(\\.number))\n        guard turn == mine, session.changing == .yes,",
+   "new": "        let ends = old.values.map(\\.number)\n        for id in old.keys { holds[id] = nil }\n        defer { enqueue { [weak self] in await self?.session.letGo(ends) } }\n        guard turn == mine, session.changing == .yes,",
+   "filter": "KeptFollowHandTests/testAHoldMovesWithTheWayAndTheOldOneEndsFirst",
+   "expect": "killed"
+  },
+  {
+   "name": "a-broken-way-keeps-its-hold",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+   "old": "            case .nowhere?: true\n            case nil: false",
+   "new": "            case .nowhere?: false\n            case nil: false",
+   "filter": "KeptFollowHandTests/testAHoldWithAWayThatBreaksEnds",
+   "expect": "killed"
+  },
+  {
+   "name": "rows-are-asked-one-by-one",
+   "file": "app/Sources/ProcessMemoryCore/KeptFollowing.swift",
+   "old": "        paths.items.removeAll { done.contains($0) }\n",
+   "new": "        paths.items.removeAll { done.contains($0) }\n        paths.items = Array(paths.items.prefix(1))\n",
+   "filter": "KeptFollowTests/testAHundredRowsWithFourStepsAskFiveTimes",
+   "expect": "killed"
+  },
+  {
+   "name": "a-late-answer-counts",
+   "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+   "old": "        guard ways.target == target else { return false }\n",
+   "new": "",
+   "filter": "KeptFollowTests/testALateAnswerCountsForNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "the-upper-bits-are-not-taken-off",
+   "file": "app/Sources/ProcessMemoryCore/KeptFollowing.swift",
+   "old": "let to = BytePointer.address(read)?.address, to != 0,",
+   "new": "let to = Optional(read.reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }), to != 0,",
+   "filter": "KeptFollowTests/testTheSignatureInTheUpperBitsIsTakenOff",
+   "expect": "killed"
+  },
+  {
+   "name": "covered-held-rows-are-not-followed",
+   "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+   "old": "isOnScreen || hand?.led.isEmpty == false",
+   "new": "isOnScreen",
+   "filter": "KeptFollowHandTests/testCoveredOnlyHeldPointerRowsAreFollowed",
+   "expect": "killed"
+  }
+ ]
+}

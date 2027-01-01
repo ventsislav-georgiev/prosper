@@ -173,7 +173,7 @@ public struct KeptList: Sendable {
     /// What each row with a value was last worked out to.
     private var placed: [KeptID: PlaceState] = [:]
     /// Where the pointer rows led when they were last followed.
-    private var found: [KeptID: KeptFound] = [:]
+    private(set) var found: [KeptID: KeptFound] = [:]
     /// Nil until the caller has handed one in for this program.
     public private(set) var libraries: PlaceLibraries?
     private var notes: [KeptID: KeptNote] = [:]
@@ -483,10 +483,11 @@ public struct KeptList: Sendable {
 
     /// Takes in one answer per item; no act. A row that is at another address than before has forgotten its value. Rows with
     /// another place or other steps by now stay as they are, and so does everything when the program has ended since.
-    public mutating func take(_ answers: [KeptFollowed], for paths: KeptPaths) {
+    /// `trails`: where the pointers of each item lay.
+    public mutating func take(_ answers: [KeptFollowed], for paths: KeptPaths, trails: [[UInt64]] = []) {
         guard paths.run == run, answers.count == paths.items.count else { return }
         var isNew = false
-        for (item, answer) in zip(paths.items, answers) {
+        for (n, (item, answer)) in zip(paths.items, answers).enumerated() {
             guard self[item.row]?.data?.path == item.path, base(of: item.row) == item.base else { continue }
             let state: PlaceState
             switch answer {
@@ -495,8 +496,9 @@ public struct KeptList: Sendable {
                 guard (1...item.path.steps.count).contains(step) else { continue }
                 state = .nowhere(.step(step))
             }
-            let new = KeptFound(base: item.base, path: item.path, state: state)
-            if found.updateValue(new, forKey: item.row) != new { isNew = true }
+            let new = KeptFound(base: item.base, path: item.path, state: state, trail: trails.indices.contains(n) ? trails[n] : [])
+            let old = found.updateValue(new, forKey: item.row)
+            if old?.base != new.base || old?.path != new.path || old?.state != new.state { isNew = true }
         }
         if isNew { workOut() }
     }
@@ -572,7 +574,8 @@ public struct KeptList: Sendable {
             case nil: reason = .noAnswer
             }
             missed.append(KeptMissed(row: write.row, reason: reason))
-            if placed[write.row] == .at(write.address) { note(write.row, reason, plan.way) }
+            // #3488: of a row that moved nothing else is said; that its pointers moved is what is said.
+            if placed[write.row] == .at(write.address) || reason == .leadsElsewhere { note(write.row, reason, plan.way) }
         }
         for miss in plan.missed { note(miss.row, miss.reason, plan.way) }
         if !changes.isEmpty {

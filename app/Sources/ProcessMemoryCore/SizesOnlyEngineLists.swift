@@ -50,6 +50,10 @@ extension KeptPath: SizesOnly { public var sizes: String { "\(steps.count) steps
 extension KeptPaths.Item: SizesOnly { public var sizes: String { path.sizes } }
 extension KeptFollowed: SizesOnly { public var sizes: String { "a way" } }
 extension KeptFound: SizesOnly { public var sizes: String { path.sizes } }
+extension KeptFollowing: SizesOnly { public var sizes: String { "\(paths.items.count) ways, \(pieces.count) to read" } }
+extension KeptFollowRound: SizesOnly { public var sizes: String { "\(passes) times" } }
+extension KeptWay: SizesOnly { public var sizes: String { "\(parts.count) rows" } }
+extension KeptWay.Part: SizesOnly { public var sizes: String { "\(path?.steps.count ?? 0) steps" } }
 extension KeptChoice: SizesOnly { public var sizes: String { "\(value.count) characters, name of \(name.count)" } }
 extension KeptLine: SizesOnly { public var sizes: String { "depth \(depth), \(content.sizes)" } }
 extension KeptData: SizesOnly { public var sizes: String { "\(choices.count) choices" } }

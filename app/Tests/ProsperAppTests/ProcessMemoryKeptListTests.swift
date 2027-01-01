@@ -461,7 +461,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
 
     func testEveryReasonAndActHasItsOwnShortSentence() {
         let misses: [KeptMiss] = TypedValueRefusal.allCases.map { .typed($0) } + [
-            .dividedByZero, .leavesRest, .noNumberThere, .notRead, .cannotBeRead, .group, .sameBytes, .refused,
+            .dividedByZero, .leavesRest, .noNumberThere, .notRead, .cannotBeRead, .group, .sameBytes, .leadsElsewhere, .refused,
             .otherValueThere, .noAnswer, .longerThanRow, .brokenText, .notHex(at: 1), .halfByte(at: 1), .notBit(at: 1), .bitCount(1), .bitCount(64),
             .nothingThere, .readOnly, .stopped, .notConfirmed, .atLimit,
         ]
@@ -483,7 +483,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources/ProcessMemoryCore", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix("Kept") || $0.lastPathComponent.hasPrefix("Place") }
-        XCTAssertEqual(files.count, 16)
+        XCTAssertEqual(files.count, 17)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], file.lastPathComponent)

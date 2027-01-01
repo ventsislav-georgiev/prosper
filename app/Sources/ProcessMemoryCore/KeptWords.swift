@@ -60,6 +60,7 @@ public enum KeptWords {
         case .group: "A group has no value of its own."
         case .nowhere(let fault): PlaceWords.fault(fault)
         case .moved: "The row is at another address now."
+        case .leadsElsewhere: "The pointers lead somewhere else by now. Look at the value and try again."
         case .sameBytes: "Another selected row already changes the same place in memory."
         case .longerThanRow: "This is longer than the row."
         case .brokenText: "The sign \u{FFFD} stands for bytes that are no text. To change them, show the row as bytes."

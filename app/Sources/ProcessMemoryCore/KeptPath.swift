@@ -25,7 +25,7 @@ public struct KeptPath: Hashable, Sendable {
 
 /// The pointer rows to follow. The list reads nothing: the caller does, and hands the answers to `KeptList.take`.
 public struct KeptPaths: Equatable, Sendable {
-    public struct Item: Equatable, Sendable {
+    public struct Item: Hashable, Sendable {
         public let row: KeptID
         /// Where the first pointer lies.
         public let base: UInt64
@@ -49,6 +49,8 @@ struct KeptFound: Equatable, Sendable {
     let base: UInt64
     let path: KeptPath
     let state: PlaceState
+    /// #3488: where each of its pointers lay.
+    var trail: [UInt64] = []
 }
 
 public extension PlaceText {
