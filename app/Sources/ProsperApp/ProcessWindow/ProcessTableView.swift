@@ -130,6 +130,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private var isScrolling = false, isInMenu = false
     /// #3231: where a choice with Shift began and how far it goes now: the programs, so a refresh moves neither. nil: by the choice.
     private var began: ProcessIdentity?, reached: ProcessIdentity?
+    /// #3491: the rows chosen last, those side by side in one run.
+    private var runs: [[ProcessIdentity]] = []
     private var isByKey = false
 
     init(model: ProcessInspectorModel, icons: ProcessIcons = ProcessIcons()) {
@@ -956,14 +958,42 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private func place(of id: ProcessIdentity?) -> Int? { id.flatMap { id in shown.firstIndex { $0.id == id } } }
 
     /// The person chose otherwise, by mouse or with the keys of macOS: one row is a new start, a longer run keeps its own.
+    /// #3491: as in a plain table of macOS, Shift goes on from the run of the row that was added last (with Command), else
+    /// from the lowest one, and the others stay chosen.
     private func noteChoice() {
+        let old = Set(runs.joined()), places = noteRuns()
+        guard let lowest = places.last else { return (began, reached) = (nil, nil) }
+        let came = places.joined().filter { !old.contains(shown[$0].id) }, added = came.count == 1 ? came.first : nil
+        let run = added.flatMap { added in places.first { $0.contains(added) } } ?? lowest, start = place(of: began)
+        guard let first = run.first, let last = run.last else { return }
+        let goesUp = first != last && (start == last || start != first && added == first)
+        (began, reached) = goesUp ? (shown[last].id, shown[first].id) : (shown[first].id, shown[last].id)
+    }
+
+    /// One that has ended and is still shown for its second parts no run.
+    @discardableResult private func noteRuns() -> [[Int]] {
+        var places: [[Int]] = []
+        for place in table.selectedRowIndexes where shown.indices.contains(place) {
+            if let before = places.last?.last, !hasGap(before, place) { places[places.count - 1].append(place) } else { places.append([place]) }
+        }
+        runs = places.map { $0.map { shown[$0].id } }
+        return places
+    }
+
+    /// Between the two is a row that is not chosen.
+    private func hasGap(_ a: Int, _ b: Int) -> Bool {
         let chosen = table.selectedRowIndexes
-        guard let first = chosen.first, let last = chosen.last, shown.indices.contains(last) else { return (began, reached) = (nil, nil) }
-        let start = place(of: began), isRun = chosen.count == last - first + 1
-        if first != last, isRun, start == first || start == last {
-            reached = shown[start == first ? last : first].id
-        } else {
-            (began, reached) = first == last ? (shown[first].id, shown[first].id) : (nil, nil)
+        return (min(a, b)...max(a, b)).contains { !chosen.contains($0) && !isEnded($0) }
+    }
+
+    /// #3491: a refresh has moved rows apart that were chosen side by side.
+    private var areApart: Bool {
+        var places: [ProcessIdentity: Int] = [:]
+        for place in table.selectedRowIndexes where shown.indices.contains(place) { places[shown[place].id] = place }
+        return runs.contains { run in
+            let now = run.compactMap { places[$0] }
+            guard let first = now.min(), let last = now.max() else { return false }
+            return hasGap(first, last)
         }
     }
 
@@ -998,11 +1028,20 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             choose([target], from: target, to: target)
             return true
         }
-        let from = start ?? target, old = now ?? from
-        var new = chosen
+        var from = start ?? target, new = chosen
+        let old = now ?? from
+        if areApart {
+            (from, new) = (old, [])             // #3491: anew, from the row reached last
+        } else if hasGap(from, old) {
+            from = old                          // its start has gone, and this is another run
+        }
         new.subtract(IndexSet(min(from, old)...max(from, old)))
+        // As in a plain table, chosen rows that it comes to are part of the run from then on.
+        let step = target < from ? -1 : 1
+        var end = target
+        while target != from, shown.indices.contains(end + step), new.contains(end + step) { end += step }
         new.formUnion(IndexSet((min(from, target)...max(from, target)).filter { !isEnded($0) || chosen.contains($0) }))
-        choose(new, from: from, to: target)
+        choose(new, from: from, to: end)
         return true
     }
 
@@ -1010,6 +1049,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         isByKey = true
         table.selectRowIndexes(rows, byExtendingSelection: false)
         isByKey = false
+        noteRuns()
         (began, reached) = (shown[start].id, shown[place].id)
         table.scrollRowToVisible(place)
     }

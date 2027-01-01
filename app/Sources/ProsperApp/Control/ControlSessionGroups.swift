@@ -23,6 +23,9 @@ enum ControlSessionGroups {
         (ControlSessions.model()?.island() ?? AgentIslandController.shared).pin($0)
     }
 
+    /// Seam: whether group tabs are on.
+    static var tabsShown: @MainActor () -> Bool = { (ControlSessions.model()?.island() ?? AgentIslandController.shared).groupTabsOn }
+
     static let sessionsTab = "sessions"
     /// The clock for a record's idle days (sessions.history's own "now"). Tests replace it.
     static var now: @MainActor () -> TimeInterval = { ControlSessions.model()?.now() ?? Date().timeIntervalSince1970 }
@@ -35,10 +38,10 @@ enum ControlSessionGroups {
 
     /// {"tabs": Bool, "groups": [{id, name, pattern, color, colorPicked}]} in the stored order. #2061 r2: `color` is the
     /// "#RRGGBB" the island shows (Preferences.sessionGroupColors), `colorPicked` false when it is Automatic. `tabs` false: the list is kept but the island
-    /// shows no group tabs (Settings' toggle). Names and patterns are outside text (a phone or dch's file may have set them).
+    /// shows no group tabs. #3491: as shown: Settings' toggle or, never set, another Mac's groups. The toggle alone is no setting of ctl. Names and patterns are outside text (a phone or dch's file may have set them).
     static func list() -> ControlJSON {
         let colors = Preferences.sessionGroupColors()
-        return .object(["tabs": .bool(EngineSettings.current.agentIslandSidekickTabs),
+        return .object(["tabs": .bool(tabsShown()),
                  "groups": .array(EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.map {   // #2069
                      .object(["id": .string(OutsideText.shown($0.id, max: 64)),
                               "name": .string(OutsideText.shown($0.name, max: ControlSessionsTalk.maxLine)),

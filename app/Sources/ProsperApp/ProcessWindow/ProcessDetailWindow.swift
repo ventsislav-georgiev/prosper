@@ -998,7 +998,7 @@ final class ProcessDetailWindows {
     }
     /// #3369: for the main window too.
     let windowBook: ProcessWindowBook
-    private func askHangs() { Task { [windowBook] in await windowBook.read(titles: false) } }
+    private func askHangs() { windowBook.ask(titles: false) }
     private func takeHangs() { for (id, entry) in entries { entry.model.take(isNotResponding: windowBook.hung.contains(id)) } }
     private var entries: [ProcessIdentity: Entry] = [:]
     private weak var newest: NSWindow?

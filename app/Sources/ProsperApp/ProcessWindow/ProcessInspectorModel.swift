@@ -91,7 +91,7 @@ actor ProcessReader {
         // Who belongs together is one of the facts.
         let isGrouped = groups != nil && !reads.isDisjoint(with: .groups)
         if let book {
-            let hidden = past.isListSeen ? search.hides.hiddenBySigner(in: past.last) : nil
+            let hidden = past.isListSeen ? search.hiddenBySigner(in: past.last, fitting: past.fitting) : nil
             rows = await book.fill(rows, isGrouped ? reads.union(.ids) : reads, first: first, hidden: hidden)
         }
         if let groups { rows = await groups.fill(rows, reads) }
@@ -468,7 +468,7 @@ final class ProcessInspectorModel: ObservableObject {
         let reads = (isCovered ? reads.subtracting([.gpu, .sessions, .services, .windows, .signing]) : reads).union(alsoReads()).union(statusReads.intersection(.coalitions))
         lastStatusReads = statusReads
         return (tree, query, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
-                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff, isListSeen: !isCovered && frame.otherList == nil), noteLook, sessionLook, serviceLook, windowLook, argumentLook, !isCovered, wantsNames ? naming != nil : nil)
+                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff, isListSeen: !isCovered && frame.otherList == nil, fitting: found.fitting), noteLook, sessionLook, serviceLook, windowLook, argumentLook, !isCovered, wantsNames ? naming != nil : nil)
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.

@@ -203,6 +203,12 @@ extension AgentIslandController: AgentRemoteSessionsReader {
         layout()
     }
 
+    /// #3491: "Sessions of other Macs" was turned off: the tabs that they alone turned on go at once.
+    func dropFarGroups() {
+        remotes.dropGroups()
+        farGroupsChanged()
+    }
+
     func remoteSessionsChanged(_ change: AgentRemoteList.Change) {
         if change == .content { farGroupsChanged() }
         if change == .content, !EngineSettings.current.agentIslandOtherMacListed { return followFar() }

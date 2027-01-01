@@ -159,7 +159,7 @@ final class AgentRemoteSessions {
     private(set) var remoteContent = 0
     private(set) var listsTaken = 0   // #3384: a list that did not come is none
     /// #3364: whose groups turn on the tabs of a Mac that never set them. `forget` leaves it: a window opened again would
-    /// lose the groups until its first list.
+    /// lose the groups until its first list. `dropGroups` ends it.
     private var grouped = AgentRemoteGrouped()
     /// A listed session of another Mac is in a group, or was while that Mac is listed.
     var hasGroups: Bool { !grouped.hosts.isEmpty }
@@ -212,6 +212,13 @@ final class AgentRemoteSessions {
         (remoteSessions, remoteHosts, remoteHistory, remoteFlow) = ([], [], [], AgentRemoteFlow())
         askAgain(history: true)
         hostsRefusedBy = nil
+    }
+
+    /// #3491: the person wants no sessions of other Macs in the island: no Mac has turned the tabs on, as at the first start. A
+    /// call that nobody waits for any more must not bring them back.
+    func dropGroups() {
+        grouped = AgentRemoteGrouped()
+        if wants.isEmpty { dropCall() }
     }
 
     private func dropCall() {

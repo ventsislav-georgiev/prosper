@@ -84,6 +84,7 @@ struct AgentIslandPane: View {
     static func otherMacsToggled(_ on: Bool, _ c: AgentIslandController = .shared) {
         Preferences.agentIslandOtherMacs = on
         c.followFar()
+        if !on { c.dropFarGroups() }
     }
 
     /// #751: the Always allow toggle's hook (#754 INFO-R3: a function so a test drives it).

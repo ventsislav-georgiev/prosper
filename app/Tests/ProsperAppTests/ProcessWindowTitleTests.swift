@@ -32,10 +32,25 @@ private final class MadeUpMac: @unchecked Sendable {
         return MacWindow(all)
     }
 
+    /// #3491: the readings, by number, that hang, and say in the end what they saw at first; `isOver`: their time is up.
+    private var _hangs: Set<Int> = [], _isOver = false, _limits = 0
+    var hangs: Set<Int> { get { lock.withLock { _hangs } } set { lock.withLock { _hangs = newValue } } }
+    var isOver: Bool { get { lock.withLock { _isOver } } set { lock.withLock { _isOver = newValue } } }
+    @Sendable func limit(_: Duration) async throws {
+        let number = lock.withLock { _limits += 1; return _limits }
+        // Not before the reading itself has begun.
+        while !isOver || reads < number { try await Task.sleep(for: .milliseconds(1)) }
+    }
+
     @MainActor func book(tellsHangs: Bool = true) -> ProcessWindowBook {
         let isHung: @Sendable (Int32) -> Bool = { [self] pid in lock.withLock { _onMain += Thread.isMainThread ? 1 : 0; return _hung.contains(pid) } }
         return ProcessWindowBook(reader: MacWindowReader(read: { [self] in
             lock.withLock { (_reads, _onMain) = (_reads + 1, _onMain + (Thread.isMainThread ? 1 : 0)) }
+            let (number, seen) = lock.withLock { (_reads, MacWindowReading(windows: _windows, mayHaveTitles: _may, front: _front)) }
+            if hangs.contains(number) {
+                while hangs.contains(number) { usleep(1_000) }
+                return seen
+            }
             while held { usleep(1_000) }
             return lock.withLock { MacWindowReading(windows: _windows, mayHaveTitles: _may, front: _front) }
         }, mayHaveTitles: { [self] in may }), hangs: ProcessHangReader(apps: { [self] in
@@ -43,7 +58,7 @@ private final class MadeUpMac: @unchecked Sendable {
             return apps
         }, isHung: tellsHangs ? isHung : nil, identity: { [self] pid in
             ProcessIdentity(pid: pid, startSeconds: lock.withLock { _starts[pid] ?? 10 }, startMicroseconds: 0)
-        }), now: { [self] in time })
+        }), now: { [self] in time }, pause: limit)
     }
 }
 
@@ -192,6 +207,100 @@ final class ProcessWindowTitleTests: XCTestCase {
         await book.read(titles: true)
         ProcessWindowNews.fill(book.look(titles: true), &rows)
         XCTAssertEqual(rows.map(\.window), [nil, nil, nil])
+    }
+
+    /// #3491: macOS never answers. That reading is given up, the next one goes on, and what is shown is not old.
+    func testAReadingThatHangsIsGivenUp() async {
+        let mac = MadeUpMac(), book = mac.book()
+        defer { mac.hangs = [] }
+        func title() -> ProcessRowWindow? { book.look(titles: true)?.titles?[7] }
+        func at(_ seconds: Int, _ title: String) {
+            mac.time = mac.time.advanced(by: .seconds(seconds))
+            mac.windows = [MadeUpMac.window(1, 7, title)].compactMap { $0 }
+        }
+        var heard = 0
+        book.follow(self, wantsTitles: true) { heard += 1 }
+        mac.hung = [7]
+        at(0, "Orders")
+        await book.read(titles: true)
+        at(2, "Orders")
+        await book.read(titles: true)
+        XCTAssertEqual([title(), book.hung.isEmpty ? nil : .noTitle], [.title("Orders", more: 0), .noTitle])
+        XCTAssertEqual([mac.reads, book.unanswered], [2, 0])
+
+        mac.hangs = [3]
+        at(2, "Letters")
+        for _ in 0..<50 { book.ask(titles: true) }
+        await eventually("it hangs") { mac.reads == 3 }
+        for _ in 0..<50 { book.ask(titles: true) }
+        XCTAssertEqual(book.asking, 2, "the one that reads, and one that waits")
+        XCTAssertEqual(title(), .title("Orders", more: 0), "it still has time")
+        heard = 0
+        mac.isOver = true
+        await eventually("given up") { heard == 1 && book.asking == 0 }
+        XCTAssertTrue(title() == nil && book.hung.isEmpty, "rather nothing than what is old")
+        XCTAssertEqual([mac.reads, book.unanswered], [3, 1])
+        mac.may = false
+        XCTAssertFalse(book.lacksTitles, "it said nothing about the permission")
+        mac.may = true
+        mac.isOver = false
+
+        // Not at once again; then it goes on beside the one that hangs.
+        at(3, "Invoices")
+        await book.read(titles: true)
+        XCTAssertEqual(mac.reads, 3, "too soon")
+        at(1, "Invoices")
+        await book.read(titles: true)
+        XCTAssertEqual([mac.reads, book.unanswered], [4, 1])
+        XCTAssertEqual(title(), .title("Invoices", more: 0))
+        heard = 0
+        mac.hangs = []
+        await eventually("the late answer") { book.unanswered == 0 }
+        XCTAssertEqual(title(), .title("Invoices", more: 0), "it changes nothing")
+        XCTAssertEqual(heard, 0)
+        // Two ask before the next one begins: it reads what either of them wants.
+        at(2, "Offers")
+        book.ask(titles: false)
+        book.ask(titles: true)
+        await eventually("one reading for both") { book.asking == 0 }
+        XCTAssertEqual(title(), .title("Offers", more: 0))
+    }
+
+    func testASystemThatHangsForGoodGathersNoThreads() async {
+        let mac = MadeUpMac(), book = mac.book()
+        defer { mac.hangs = [] }
+        mac.hangs = Set(1...100)
+        mac.isOver = true
+        book.follow(self, wantsTitles: true)
+        for _ in 0..<40 {
+            mac.time = mac.time.advanced(by: .seconds(60))
+            await book.read(titles: true)
+            _ = await book.windows(isAsked: true)
+        }
+        XCTAssertEqual([mac.reads, book.unanswered], [2, 2], "one that was given up, and one beside it")
+        // One of them comes back: there is room for another try, each later than the one before.
+        var tries: [Int] = [], waited = 0
+        for number in 3...7 {
+            mac.hangs.remove(number - 1)
+            await eventually("room") { book.unanswered == 1 }
+            while mac.reads < number, waited < 1_000 {
+                mac.time = mac.time.advanced(by: .seconds(1))
+                waited += 1
+                await book.read(titles: true)
+            }
+            tries.append(waited)
+            waited = 0
+        }
+        XCTAssertEqual(tries.dropFirst(), [16, 32, 60, 60])
+        // Closed and opened, it is asked at once.
+        mac.hangs = []
+        mac.isOver = false
+        await eventually("all came back") { book.unanswered == 0 }
+        book.leave(self)
+        book.follow(self, wantsTitles: true)
+        mac.windows = [MadeUpMac.window(1, 7, "Orders")].compactMap { $0 }
+        await book.read(titles: true)
+        XCTAssertEqual(book.look(titles: true)?.titles?[7], .title("Orders", more: 0))
     }
 
     func testWithNobodyWhoTellsNothingIsSaid() async throws {

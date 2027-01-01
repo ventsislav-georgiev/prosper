@@ -41,15 +41,22 @@ enum ProcessHideRule: String, CaseIterable, Sendable {
 }
 
 extension Set<ProcessHideRule> {
-    /// #3381: those that would come back if their signature broke: no other rule hides them.
-    func hiddenBySigner(in rows: [ProcessRow]) -> Set<ProcessIdentity> {
-        guard contains(.signed) else { return [] }
-        let others = subtracting([.signed])
-        return Set<ProcessIdentity>(rows.lazy.filter { row in ProcessHideRule.signed.hides(row) && !others.contains { $0.hides(row) } }.map(\.id))
-    }
     /// The programs of a reading that at least one of the rules hides.
     func hidden(in rows: [ProcessRow]) -> Set<ProcessIdentity> {
         isEmpty ? [] : Set<ProcessIdentity>(rows.lazy.filter { row in contains { $0.hides(row) } }.map(\.id))
+    }
+}
+
+extension RowSearch {
+    /// #3381: those that another signature could bring back: "Hide Signed Processes" hides them or, #3491, a search for a signer
+    /// does, and no other rule. `fitting`: the rows that the search leaves; nil: nothing is searched.
+    func hiddenBySigner(in rows: [ProcessRow], fitting: Set<ProcessIdentity>?) -> Set<ProcessIdentity> {
+        let byRule = hides.contains(.signed), left = signerWords?.isEmpty == false ? fitting : nil
+        guard byRule || left != nil else { return [] }
+        let others = hides.subtracting([.signed])
+        return Set<ProcessIdentity>(rows.lazy.filter { row in
+            (byRule && ProcessHideRule.signed.hides(row) || left?.contains(row.id) == false) && !others.contains { $0.hides(row) }
+        }.map(\.id))
     }
 }
 

@@ -1,3 +1,4 @@
+import ProsperControl
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -242,6 +243,90 @@ final class AgentFarGroupTabsTests: XCTestCase {
         again()
         try say(x, Far.line([]))
         XCTAssertFalse(x.st.groupTabs, "it answers and has no session, as empty as what was shown")
+    }
+
+    /// #3491: with "Sessions of other Macs" the tabs go that only another Mac turned on, and nothing brings them back by itself.
+    func testTheTabsGoAtOnceWithTheSwitchOfTheOtherMacs() throws {
+        let x = try mac()
+        x.m.close()             // the island alone wants the list
+        try say(x, Self.grouped)
+        XCTAssertTrue(x.st.groupTabs)
+        let stopped = try XCTUnwrap(x.r.f.follows.last)
+        AgentIslandPane.otherMacsToggled(false, x.r.c)
+        XCTAssertFalse(x.st.groupTabs || x.r.l.hasGroups)
+        XCTAssertEqual(x.st.sessionGroups, [])
+        XCTAssertEqual(island(x), ["Sessions: api api-qa"])
+        stopped.send(Self.grouped)
+        XCTAssertFalse(x.st.groupTabs, "a list of before")
+        XCTAssertTrue(stored == nil)
+
+        AgentIslandPane.otherMacsToggled(true, x.r.c)
+        XCTAssertFalse(x.st.groupTabs, "as at the first time: with the first list")
+        try say(x, Self.grouped)
+        XCTAssertTrue(x.st.groupTabs)
+        XCTAssertEqual(island(x), Self.shownInIsland)
+    }
+
+    /// An older dch is asked by calls: one that was under way at the switch has nothing to say afterwards.
+    func testACallOfBeforeDoesNotBringThemBack() async {
+        final class Calls: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _begun = 0, _isHeld = true, _isBack = false
+            var begun: Int { lock.withLock { _begun } }
+            func letGo() { lock.withLock { _isHeld = false } }
+            func run(_ first: Data, _ second: Data) -> Data {
+                let number = lock.withLock { _begun += 1; return _begun }
+                let end = Date().addingTimeInterval(60)
+                while lock.withLock({ number == 1 ? _isHeld : !_isBack }), Date() < end { usleep(1_000) }
+                if number == 1 { lock.withLock { _isBack = true } } else { usleep(50_000) }     // the first one's word reaches the main thread before
+                return number == 1 ? first : second
+            }
+        }
+        let calls = Calls(), l = AgentRemoteSessions(), first = Data(Self.grouped.utf8), second = Data(Self.bare.utf8)
+        var clock = 100.0
+        l.remoteOffMain = true
+        l.remoteClock = { clock }
+        l.remoteFollowVersion = { nil }
+        l.remoteRun = { _, _ in calls.run(first, second) }
+        l.want(.island)
+        await eventually("the call") { calls.begun == 1 }
+        l.unwant(.island)
+        l.dropGroups()
+        clock += 60
+        l.want(.island)
+        await eventually("the next call") { calls.begun == 2 }
+        calls.letGo()
+        await eventually("its answer") { !l.remoteSessions.isEmpty && l.speaks }
+        XCTAssertEqual(l.listsTaken, 1, "the answer of before is not taken")
+        XCTAssertFalse(l.hasGroups)
+        l.unwant(.island)
+    }
+
+    func testTabsThatThePersonSetStayWithoutTheOtherMacs() throws {
+        fresh(true)
+        let x = try mac()
+        try say(x, Self.grouped)
+        AgentIslandPane.otherMacsToggled(false, x.r.c)
+        XCTAssertTrue(x.st.groupTabs)
+        XCTAssertEqual(x.st.sessionGroups.map(\.name), ["Sidekicks", "Ops"])
+    }
+
+    /// #3491: sessions.groups.list says what is shown.
+    func testTheCommandSaysThatTheTabsAreShown() throws {
+        let x = try mac(), was = ControlSessions.model
+        defer { ControlSessions.model = was }
+        ControlSessions.model = { x.m }
+        func tabs() -> ControlJSON? { if case .object(let all) = ControlSessionGroups.list() { all["tabs"] } else { nil } }
+        XCTAssertEqual(tabs(), .bool(false))
+        try say(x, Self.grouped)
+        XCTAssertEqual(tabs(), .bool(true), "shown for another Mac")
+        XCTAssertTrue(stored == nil)
+        Preferences.agentIslandSidekickTabs = false
+        x.r.c.rowDetailsChanged()
+        XCTAssertEqual(tabs(), .bool(false), "off by the person")
+        Preferences.agentIslandSidekickTabs = true
+        x.r.c.rowDetailsChanged()
+        XCTAssertEqual(tabs(), .bool(true))
     }
 
     // MARK: The menus

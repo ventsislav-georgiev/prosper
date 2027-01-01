@@ -24,7 +24,7 @@
      "old": "if answer.value != nil, facts.signing != answer {", "new": "if facts.signing != answer {",
      "expect": "killed", "filter": "ProcessFactBookTests/testASignatureThatBreaksIsSeen", "note": "a program that ends loses its signer"},
     {"name": "m8_a_hidden_program_is_not_asked_about", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-     "old": "past.isListSeen ? search.hides.hiddenBySigner(in: past.last) : nil", "new": "past.isListSeen ? Set<ProcessIdentity>() : nil",
+     "old": "past.isListSeen ? search.hiddenBySigner(in: past.last, fitting: past.fitting) : nil", "new": "past.isListSeen ? Set<ProcessIdentity>() : nil",
      "expect": "killed", "filter": "ProcessShowItTests/testASignatureThatBreaksBringsTheProgramBack", "note": "the rule keeps it out of sight for good"},
     {"name": "m9_the_unit_is_chosen_before_the_rounding", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
      "old": "where value >= size - rounded {", "new": "where value >= size + 0 * rounded {",

@@ -1,0 +1,30 @@
+{
+  "entry": 3491,
+  "filter": "ProcessShowItTests|ProcessWindowTitleTests|AgentFarGroupTabsTests",
+  "mutants": [
+    {"name": "m1_a_row_the_signer_search_hides_is_not_asked", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHideRules.swift",
+     "old": "left = signerWords?.isEmpty == false ? fitting : nil", "new": "left: Set<ProcessIdentity>? = nil",
+     "expect": "killed", "filter": "ProcessShowItTests/testASignatureThatBreaksComesIntoTheSearch", "note": "a program that breaks later never comes into signer:broken"},
+    {"name": "m2_any_word_asks_for_the_hidden_ones", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessHideRules.swift",
+     "old": "left = signerWords?.isEmpty == false ? fitting : nil", "new": "left = fitting",
+     "expect": "killed", "filter": "ProcessShowItTests/testAnOrdinaryWordAsksOnlyForTheRowInSight", "note": "signatures are read that nobody looks for"},
+    {"name": "m3_shift_takes_all_between_rows_moved_apart", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "        if areApart {\n", "new": "        if areApart, false {\n",
+     "expect": "killed", "filter": "ProcessShowItTests/testShiftBeginsAnewWhenARefreshHasMovedTheRowsApart", "note": "rows are chosen that the person never saw side by side"},
+    {"name": "m4_the_row_added_last_is_not_the_start", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+     "old": "added = came.count == 1 ? came.first : nil", "new": "added: Int? = nil",
+     "expect": "killed", "filter": "ProcessShowItTests/testRowsChosenWithCommandStayAsInAPlainTable", "note": "Shift goes on from another row than in a plain table"},
+    {"name": "m5_a_hanging_reading_says_what_was_true", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "        (last, once, hung, hungAt) = (nil, [], [], nil)\n", "new": "",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testAReadingThatHangsIsGivenUp", "note": "old titles and marks stay"},
+    {"name": "m6_each_try_leaves_a_thread", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowBook.swift",
+     "old": "guard unanswered < 2, isAsked", "new": "guard unanswered < 9, isAsked",
+     "expect": "killed", "filter": "ProcessWindowTitleTests/testASystemThatHangsForGoodGathersNoThreads", "note": "a system that hangs gathers threads"},
+    {"name": "m7_the_tabs_outlive_the_switch", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPane.swift",
+     "old": "        if !on { c.dropFarGroups() }\n", "new": "",
+     "expect": "killed", "filter": "AgentFarGroupTabsTests/testTheTabsGoAtOnceWithTheSwitchOfTheOtherMacs", "note": "group tabs of Macs that are switched off"},
+    {"name": "m8_the_command_answers_the_stored_switch", "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
+     "old": "\"tabs\": .bool(tabsShown())", "new": "\"tabs\": .bool(EngineSettings.current.agentIslandSidekickTabs)",
+     "expect": "killed", "filter": "AgentFarGroupTabsTests/testTheCommandSaysThatTheTabsAreShown", "note": "false while the tabs are there"}
+  ]
+}

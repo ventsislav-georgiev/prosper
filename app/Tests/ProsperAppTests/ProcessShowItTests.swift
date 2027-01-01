@@ -96,10 +96,29 @@ private final class SignerStage {
     var lines: [String] { model.actions.notes.map(\.text) }
     var count: String? { ProcessStatusBar.fields(model.frame.numbers, selected: 0, on: [.count]).first?.text }
     func choose(_ pids: Int32...) { table?.selectRowIndexes(IndexSet(model.rows.indices.filter { pids.contains(model.rows[$0].id.pid) }), byExtendingSelection: false) }
+    /// As a click with Command does.
+    func add(_ pid: Int32) { model.rows.firstIndex { $0.id.pid == pid }.map { table?.selectRowIndexes([$0], byExtendingSelection: true) } }
     func shows(_ wanted: [Int32], _ what: String, line: UInt = #line) async {
         await eventually("\(what): \(wanted), not \(pids)", line: line) { pids == wanted }
         await settle()
     }
+}
+
+/// #3491: a table of macOS with nothing of ours, in a window that is never shown.
+@MainActor
+private final class PlainRows: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    let table = NSTableView(frame: NSRect(x: 0, y: 0, width: 300, height: 600)), count: Int
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 600), styleMask: .titled, backing: .buffered, defer: true)
+    init(_ count: Int) {
+        self.count = count
+        super.init()
+        window.isReleasedWhenClosed = false
+        table.addTableColumn(NSTableColumn(identifier: .init("a")))
+        (table.allowsMultipleSelection, table.dataSource, table.delegate) = (true, self, self)
+        window.contentView?.addSubview(table)
+        table.reloadData()
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { count }
 }
 
 final class ProcessShowItTests: XCTestCase {
@@ -188,6 +207,54 @@ final class ProcessShowItTests: XCTestCase {
         s.model.togglePause()
         await eventually("reads again") { s.feed.waits.count > waits + 1 }
         XCTAssertEqual(s.facts.asked.count, asked, "nothing needs it")
+    }
+
+    /// #3491: what a search for a signer hides can come into it.
+    @MainActor func testASignatureThatBreaksComesIntoTheSearch() async throws {
+        let s = try await SignerStage()
+        defer { s.close() }
+        s.model.type("signer:broken")
+        await s.shows([14], "searched")
+        s.facts.signings[12] = .given(FakeSigners.broken)
+        await s.next()
+        XCTAssertEqual(s.facts.asked.count, 6, "not so soon")
+        s.facts.now += .seconds(31)
+        await s.next()
+        await s.shows([12, 14], "it has broken since")
+        XCTAssertEqual(s.facts.asked.count, 11, "each once more, but for the one that never had an answer")
+        await s.next()
+        XCTAssertEqual(s.facts.asked.count, 11, "and not again so soon")
+        s.model.isCovered = true
+        s.facts.now += .seconds(31)
+        await s.next()
+        XCTAssertEqual(s.facts.asked.count, 11, "covered")
+    }
+
+    @MainActor func testAnOrdinaryWordAsksOnlyForTheRowInSight() async throws {
+        let s = try await SignerStage(columns: [.name, .pid, .signer])
+        defer { s.close() }
+        s.model.type("tool")
+        await s.shows([13], "an ordinary word")
+        let asked = s.facts.asked.count
+        s.facts.now += .seconds(31)
+        await s.next()
+        XCTAssertEqual(s.facts.asked.dropFirst(asked), [13])
+    }
+
+    func testWhoseSignatureCouldBringItBack() {
+        func pids(_ text: String, _ fitting: Set<ProcessIdentity>?, _ hides: Set<ProcessHideRule> = []) -> [Int32] {
+            var search = RowSearch(text: text)
+            search.hides = hides
+            return search.hiddenBySigner(in: known, fitting: fitting).map(\.pid).sorted()
+        }
+        let one: Set = [few[3].id]
+        XCTAssertEqual(pids("signer:broken", one), [11, 12, 13, 15, 16])
+        XCTAssertEqual(pids("signer:broken", nil), [], "nothing is searched yet")
+        XCTAssertEqual(pids("signer:", one), [])
+        XCTAssertEqual(pids("tool", one), [])
+        XCTAssertEqual(pids("tool", one, [.signed]), [11, 12], "the rule alone")
+        XCTAssertEqual(pids("signer:broken", one, [.signed]), [11, 12, 13, 15, 16])
+        XCTAssertEqual(pids("signer:broken", one, [.others]), few.filter { !ProcessHideRule.others.hides($0) && $0.id != few[3].id }.map(\.id.pid), "another rule hides it all the same")
     }
 
     @MainActor func testPausedItNeedsNoReading() async throws {
@@ -357,8 +424,11 @@ final class ProcessShowItTests: XCTestCase {
 
     private let fn: NSEvent.ModifierFlags = .function
     @MainActor private func press(_ s: SignerStage, _ code: UInt16, _ text: String, _ held: NSEvent.ModifierFlags = []) throws {
-        try XCTUnwrap(s.table).keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0, windowNumber: 0, context: nil,
-                                                                             characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
+        try XCTUnwrap(s.table).keyDown(with: event(code, text, held))
+    }
+    private func event(_ code: UInt16, _ text: String, _ held: NSEvent.ModifierFlags) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0, windowNumber: 0, context: nil,
+                                       characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }
     @MainActor private func home(_ s: SignerStage, _ held: NSEvent.ModifierFlags = []) throws { try press(s, 115, "\u{F729}", held.union(fn)) }
     @MainActor private func end(_ s: SignerStage, _ held: NSEvent.ModifierFlags = []) throws { try press(s, 119, "\u{F72B}", held.union(fn)) }
@@ -462,6 +532,68 @@ final class ProcessShowItTests: XCTestCase {
         XCTAssertEqual(s.pids, Array((100...119).reversed()))
         try down(s, .shift)
         XCTAssertEqual(s.chosen, [110, 111, 112], "113 was the end and 110 is the start")
+    }
+
+    /// #3491: chosen side by side, and a refresh has put others between them.
+    @MainActor func testShiftBeginsAnewWhenARefreshHasMovedTheRowsApart() async throws {
+        // The busiest ones first.
+        func order(_ pids: [Int32]) -> [ProcessRow] { pids.enumerated().map { fakeProcess($1, name: "p\($1)", cpu: Double(100 - $0) / 100) } }
+        let usual = order(Array(100...119)), moved: [Int32] = [110] + Array(100...109) + Array(112...115) + [111] + Array(116...119), apart = order(moved)
+        let s = try await SignerStage(usual)
+        defer { s.close() }
+        s.model.sort(by: ProcessSort(column: .cpu, ascending: false))
+        for isDown in [true, false] {
+            await s.next(usual)
+            XCTAssertEqual(s.pids, Array(100...119))
+            s.choose(110)
+            try down(s, .shift)
+            await s.next(apart)
+            XCTAssertEqual(s.pids, moved)
+            XCTAssertEqual(s.chosen, [110, 111], "the refresh itself changes nothing")
+            if isDown { try down(s, .shift) } else { try up(s, .shift) }
+            XCTAssertEqual(s.chosen, isDown ? [111, 116] : [111, 115])
+            if isDown { try down(s, .shift) } else { try up(s, .shift) }
+            XCTAssertEqual(s.chosen, isDown ? [111, 116, 117] : [111, 114, 115].sorted(), "and it goes on from there")
+        }
+        // With Command, one by one: the one added last.
+        for isDown in [true, false] {
+            await s.next(usual)
+            s.choose(111)
+            s.add(110)
+            s.add(105)
+            await s.next(apart)
+            if isDown { try down(s, .shift) } else { try up(s, .shift) }
+            XCTAssertEqual(s.chosen, isDown ? [105, 106] : [104, 105])
+        }
+    }
+
+    /// #3491: with Command, and nothing was moved: as a plain table of macOS does it, which is asked here beside ours.
+    @MainActor func testRowsChosenWithCommandStayAsInAPlainTable() async throws {
+        let s = try await SignerStage(many(100...119)), plain = PlainRows(20)
+        defer { s.close() }
+        for (rows, keys) in [([3, 8], "dduuuu"), ([3, 8], "uudd"), ([8, 3], "dduuu"), ([3, 12, 8], "du"), ([3, 5], "uuu"), ([8, 6], "dddu"), ([8, 6], "du"),
+                             ([5, 6, 7], "d"), ([5, 6, 7], "uu"), ([7, 6, 5], "dd"), ([7, 6, 5], "u")] as [([Int], String)] {
+            plain.table.deselectAll(nil)
+            s.table?.deselectAll(nil)
+            for row in rows {
+                plain.table.selectRowIndexes([row], byExtendingSelection: true)
+                s.add(Int32(100 + row))
+            }
+            for (step, key) in keys.enumerated() {
+                let (code, text): (UInt16, String) = key == "u" ? (126, "\u{F700}") : (125, "\u{F701}")
+                try press(s, code, text, [.shift, .function])
+                plain.table.keyDown(with: try event(code, text, [.shift, .function]))
+                XCTAssertEqual(s.chosen, plain.table.selectedRowIndexes.map { Int32(100 + $0) }, "\(rows) \(keys), key \(step + 1)")
+            }
+        }
+        // The one added last has ended: the two others stay two.
+        s.model.setColoursOff([.ended])
+        s.choose(103)
+        s.add(108)
+        s.add(105)
+        await s.next(many(100...104) + many(106...119))
+        try down(s, .shift)
+        XCTAssertEqual(s.chosen, [103, 108, 109])
     }
 
     @MainActor func testNoRowsAndAQuestion() async throws {

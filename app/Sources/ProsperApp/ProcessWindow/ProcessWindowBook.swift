@@ -86,12 +86,15 @@ struct ProcessWindowNews: Sendable {
 
 /// The last reading of the windows and of the apps that take no events: one for all windows of the Process Inspector. It has no
 /// timer; it reads when a list or a window that shows it asks, and no more often than `least`.
+/// #3491: a reading that has no answer after `limit` is given up: nothing is shown then, and what it still says counts for
+/// nothing. It keeps its thread, so another one starts beside one such reading and never beside two, at growing distances.
 @MainActor
 final class ProcessWindowBook {
-    nonisolated static let every = Duration.seconds(2)
+    typealias Pause = @Sendable (Duration) async throws -> Void
+    nonisolated static let every = Duration.seconds(2), limit = Duration.seconds(5), longest = Duration.seconds(60)
     private(set) var reader: MacWindowReader
     private var hangs: ProcessHangReader
-    private let least: Duration, now: () -> ContinuousClock.Instant
+    private let least: Duration, now: () -> ContinuousClock.Instant, pause: Pause
 
     private var last: (reading: MacWindowReading, titles: [Int32: ProcessRowWindow], began: Date, at: ContinuousClock.Instant)?
     /// The apps of the last reading that took no events, and those of them that took none in the one before either.
@@ -99,13 +102,23 @@ final class ProcessWindowBook {
     private(set) var hung: Set<ProcessIdentity> = []
     private var edition = 0
     private var going: Task<Void, Never>?
+    /// #3491: the readings that macOS has not answered yet, also those given up; how many were given up in a row, and when the
+    /// next one may start.
+    private(set) var unanswered = 0
+    private var givenUp = 0, again: ContinuousClock.Instant?
+    /// Someone who does not wait has asked, and that reading has not begun: with the titles or without.
+    private var asked: Bool?
+    /// The tasks made by `ask`, for the test that they do not add up.
+    private(set) var asking = 0
+    /// Of the last answer: a reading that is given up says nothing about the permission.
+    private var mayHaveTitles: Bool?
     private struct Follower { var wantsTitles: Bool, hear: () -> Void }
     private var followers: [ObjectIdentifier: Follower] = [:]
 
     /// As it stands it reads nothing.
     init(reader: MacWindowReader = MacWindowReader(), hangs: ProcessHangReader = ProcessHangReader(), least: Duration = ProcessWindowBook.every,
-         now: @escaping () -> ContinuousClock.Instant = { .now }) {
-        (self.reader, self.hangs, self.least, self.now) = (reader, hangs, least, now)
+         now: @escaping () -> ContinuousClock.Instant = { .now }, pause: @escaping Pause = { try await Task.sleep(for: $0) }) {
+        (self.reader, self.hangs, self.least, self.now, self.pause) = (reader, hangs, least, now, pause)
     }
 
     /// The app's own: this Mac.
@@ -114,7 +127,7 @@ final class ProcessWindowBook {
     /// Whether this macOS says which apps take no events.
     var tellsHangs: Bool { hangs.isHung != nil }
     /// macOS keeps the titles back. Before the first reading it is looked up; nobody is asked for the permission.
-    var lacksTitles: Bool { !(last?.reading.mayHaveTitles ?? reader.mayHaveTitles()) }
+    var lacksTitles: Bool { !(mayHaveTitles ?? reader.mayHaveTitles()) }
 
     /// What is kept is kept for them. The titles go with the last one who wants them, and with the last of all everything.
     func follow(_ owner: AnyObject, wantsTitles: Bool, _ hear: @escaping () -> Void = {}) {
@@ -126,8 +139,8 @@ final class ProcessWindowBook {
         drop()
     }
     private func drop() {
-        if !followers.values.contains(where: \.wantsTitles) { last = nil }
-        if followers.isEmpty { (once, hung, hungAt) = ([], [], nil) }
+        if !followers.values.contains(where: \.wantsTitles) { (last, mayHaveTitles) = (nil, nil) }
+        if followers.isEmpty { (once, hung, hungAt, givenUp, again) = ([], [], nil, 0, nil) }
     }
 
     /// nil: nothing was read yet.
@@ -141,6 +154,7 @@ final class ProcessWindowBook {
         while let going { await going.value }           // what it brings can be enough
         guard !followers.isEmpty else { return }        // closed while it waited
         let time = now()
+        guard unanswered < 2, isAsked || again.map({ time >= $0 }) ?? true else { return }      // #3491
         func isOld(_ at: ContinuousClock.Instant?) -> Bool { at.map { $0.duration(to: time) >= least } ?? true }
         let readsWindows = titles && (isAsked || isOld(last?.at)), readsHangs = tellsHangs && isOld(hungAt)
         guard readsWindows || readsHangs else { return }
@@ -151,16 +165,50 @@ final class ProcessWindowBook {
 
     private func take(windows readsWindows: Bool, hangs readsHangs: Bool, _ time: ContinuousClock.Instant) async {
         let read = reader.read, hangs = hangs, apps = readsHangs ? hangs.apps() : [], began = Date()
-        let (reading, titles, stuck) = await ProcessDetailWork.kernel { () -> (MacWindowReading?, [Int32: ProcessRowWindow], Set<ProcessIdentity>) in
+        let answer = await self.answer {
             let reading = readsWindows ? read() : nil
-            return (reading, reading?.titles() ?? [:], readsHangs ? hangs.hung(apps) : [])
+            return Answer(reading: reading, titles: reading?.titles() ?? [:], stuck: readsHangs ? hangs.hung(apps) : [])
         }
         going = nil
         guard !followers.isEmpty else { return }        // the last one went meanwhile
+        guard let answer else { return giveUp() }
+        (givenUp, again) = (0, nil)
+        let (reading, titles, stuck) = (answer.reading, answer.titles, answer.stuck)
         if readsHangs { (hung, once, hungAt) = (stuck.intersection(once), stuck, time) }
-        if let reading, followers.values.contains(where: \.wantsTitles) { last = (reading, titles, began, time) }
+        if let reading, followers.values.contains(where: \.wantsTitles) { (last, mayHaveTitles) = ((reading, titles, began, time), reading.mayHaveTitles) }
+        tell()
+    }
+
+    private func tell() {
         edition += 1
         for follower in followers.values { follower.hear() }
+    }
+
+    private struct Answer: Sendable { let reading: MacWindowReading?, titles: [Int32: ProcessRowWindow], stuck: Set<ProcessIdentity> }
+
+    /// nil: none came within the limit. The first of the two counts, and what follows is not heard.
+    private func answer(_ call: @escaping @Sendable () -> Answer) async -> Answer? {
+        let (first, say) = AsyncStream.makeStream(of: Answer?.self)
+        unanswered += 1
+        Task {
+            say.yield(await ProcessDetailWork.kernel(call))
+            unanswered -= 1
+        }
+        let late = Task { [pause] in
+            guard (try? await pause(Self.limit)) != nil else { return }
+            say.yield(nil)
+        }
+        defer { late.cancel() }
+        for await answer in first { return answer }
+        return nil
+    }
+
+    /// #3491: nothing is shown rather than what was true before. The next one after 4 s, 8 s, and so on up to a minute.
+    private func giveUp() {
+        givenUp = min(givenUp + 1, 6)
+        again = now() + min(Self.every * (1 << givenUp), Self.longest)
+        (last, once, hung, hungAt) = (nil, [], [], nil)
+        tell()
     }
 
     /// For the list of windows: every window, with the apps that take no events.
@@ -175,7 +223,20 @@ final class ProcessWindowBook {
     func serve(_ model: ProcessInspectorModel) {
         follow(model, wantsTitles: model.wantsTitles) { [weak model] in model?.windowsChanged() }
         guard !model.isCovered, model.frame.otherList == nil else { return }
-        let wantsTitles = model.wantsTitles
-        Task { await read(titles: wantsTitles) }
+        ask(titles: model.wantsTitles)
+    }
+
+    /// For who does not wait. #3491: while one that was asked for has not begun, another one is the same.
+    func ask(titles: Bool) {
+        if let asked { return self.asked = asked || titles }
+        asked = titles
+        asking += 1
+        Task {
+            while let before = going { await before.value }
+            let titles = asked ?? titles
+            asked = nil
+            await read(titles: titles)
+            asking -= 1
+        }
     }
 }

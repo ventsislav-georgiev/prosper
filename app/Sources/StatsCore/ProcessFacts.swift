@@ -267,7 +267,7 @@ public struct LiveProcessFacts: ProcessFactReader {
 /// A call that hangs keeps its thread. The next `fill` goes on past it with another one, up to `mostHung` for the
 /// kernel's calls and as many for files.
 ///
-/// #3381: a signature can break while the program runs. So those that somebody sees, or that a rule hides for their signature,
+/// #3381: a signature can break while the program runs. So those that somebody sees, or that a rule or a search hides for their signature,
 /// are asked for again: each after `again`, `mostAgain` in one `fill`. The old answer stays until the new one is there.
 public final class ProcessFactBook: @unchecked Sendable {       // everything mutable only under the lock
     public static let usualLimit = 0.05
@@ -315,7 +315,7 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
     }
 
     /// The rows with what is known of them; `first`: the ones on screen, asked before the others.
-    /// `hidden`: #3381: those that a rule hides for their signature. nil: no signature is asked for a second time.
+    /// `hidden`: #3381: those that a rule or a search hides for their signature. nil: no signature is asked for a second time.
     public func fill(_ rows: [ProcessRow], _ reads: ProcessReads, first: Set<ProcessIdentity> = [], hidden: Set<ProcessIdentity>? = nil) async -> [ProcessRow] {
         let wanted = reads.intersection(.facts)
         let jobs = lock.withLock { plan(rows, wanted, first, hidden) }

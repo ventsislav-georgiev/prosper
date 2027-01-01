@@ -255,6 +255,8 @@ struct ProcessRowPast: Sendable {
     var off: Set<ProcessRowKind> = []
     /// #3381: somebody sees the list itself: only then a signature is asked for again.
     var isListSeen = false
+    /// #3491: the rows that the search left, nil without one.
+    var fitting: Set<ProcessIdentity>?
 
     func marks(for rows: [ProcessRow]) -> ProcessRowMarks {
         guard !isGap else { return ProcessRowMarks() }
