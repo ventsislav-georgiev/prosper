@@ -42,10 +42,7 @@ package struct SettingsUI: Decodable, Equatable, Sendable {
     }
 
     package static func decode(json: String) throws -> SettingsUI {
-        guard let data = json.data(using: .utf8) else {
-            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-utf8 settings JSON"))
-        }
-        return try JSONDecoder().decode(SettingsUI.self, from: data)
+        try ScriptJSON.decode(SettingsUI.self, json)
     }
 }
 

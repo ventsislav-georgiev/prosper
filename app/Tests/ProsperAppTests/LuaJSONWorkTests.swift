@@ -338,18 +338,30 @@ final class LuaJSONWorkTests: XCTestCase {
 
     func testShortTextsOfOneHashAreCharged() throws {
         try withState { L in
-            let texts = sameHash(L, 400)
-            XCTAssertEqual(texts.count, 400)
+            let all = sameHash(L, 800), texts = all.prefix(400)
+            XCTAssertEqual(all.count, 800)
             lua_createtable(L, 400, 0)
             for (i, text) in texts.enumerated() {
                 lua_pushstring(L, text)
                 lua_rawseti(L, -2, lua_Integer(i + 1))
             }
             lua_setglobal(L, "T")
+            // The other half is not there yet, only its parts.
+            for (name, part) in [("A", { String($0.prefix(1)) }), ("B", { String($0.dropFirst()) })] as [(String, (String) -> String)] {
+                lua_createtable(L, 400, 0)
+                for (i, text) in all.dropFirst(400).enumerated() {
+                    lua_pushstring(L, part(text))
+                    lua_rawseti(L, -2, lua_Integer(i + 1))
+                }
+                lua_setglobal(L, name)
+            }
             let make = "for r = 1, 20 do for i = 1, 400 do local s = T[i]:sub(1, 1) .. T[i]:sub(2) end end return 'made'"
             let whole = armed(L, make, budget: 10_000_000)
             XCTAssertEqual(whole.text, "made")
-            XCTAssertGreaterThan(whole.work, 1_000_000)   // 8,000 texts, some 200 steps each
+            XCTAssertGreaterThan(whole.work, 1_000_000)   // 8,000 texts that are there, some 200 steps each
+            let new = armed(L, "N = {} for i = 1, 400 do N[i] = A[i] .. B[i] end return 'made'", budget: 10_000_000)
+            XCTAssertEqual(new.text, "made")
+            XCTAssertGreaterThan(new.work, 150_000)   // 400 new ones, 400 steps and more each; kept, or the next call pays for their end
             let plain = armed(L, "for i = 1, 8000 do local s = 'k' .. i end return 'made'", budget: 10_000_000)
             XCTAssertEqual(plain.text, "made")
             XCTAssertLessThan(plain.work, 20_000, "ordinary texts are free")
@@ -359,6 +371,52 @@ final class LuaJSONWorkTests: XCTestCase {
             XCTAssertNotNil(Int(gone.text))
             XCTAssertGreaterThan(gone.work, 5_000)
         }
+    }
+
+    /// #3576: what comes after a text was read is not charged.
+    func testALaterHostFunctionIsNotChargedForItsWalks() throws {
+        let lua = try runtime(Seen(), given: "[1]", """
+            C = {}
+            for i = 1, 33000 do C[i * 65535] = i end
+            function f() parse(text()) walk(C) return "done" end
+            """)
+        let L = try XCTUnwrap(Mirror(reflecting: lua).descendant("L") as? OpaquePointer)
+        var charged = -1
+        lua.register("walk") { _ in
+            let held = clua_mem_of(L).pointee.work
+            lua_rawgeti(L, 1, 65535 * 1_048_576)
+            charged = Int(clua_mem_of(L).pointee.work - held)
+            lua_settop(L, 1)
+            return 0
+        }
+        XCTAssertEqual(call(lua, "f"), "done")
+        XCTAssertEqual(charged, 0)
+    }
+
+
+    /// #3576: what Foundation makes for a read ends with it, not with the call the reads are in.
+    func testALoopOfReadsPilesNothingUp() throws {
+        func inUse() -> Int {
+            var all = malloc_statistics_t()
+            malloc_zone_statistics(nil, &all)
+            return all.size_in_use
+        }
+        let text = list("1.5", 250_000)
+        var grown: [String: Int] = [:]
+        let lua = try LuaRuntime()
+        for (name, read) in [("ours", { (rt: LuaRuntime) in rt.pushJSON(text: text) }),
+                             ("plain", { rt in _ = try? JSONSerialization.jsonObject(with: Data(text.utf8)); rt.pushNil() })] {
+            var held: [Int] = []
+            lua.register("read") { rt in
+                read(rt)
+                held.append(inUse() - rt.memoryInUse)
+                return 1
+            }
+            try lua.run("for i = 1, 20 do read() end")
+            if held.count == 20, let first = held.first, let last = held.last { grown[name] = last - first }
+        }
+        print("PILE \(grown)")
+        XCTAssertLessThan(grown["ours"] ?? .max, 30 << 20, "without the pool as much as the plain reads: \(grown)")
     }
 
     /// Walks in a host function are charged only between on and off.

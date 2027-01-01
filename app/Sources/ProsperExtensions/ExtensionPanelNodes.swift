@@ -443,9 +443,7 @@ package enum ExtensionPanelTree: Equatable, Sendable {
     /// grid or board root, an unknown node kind, a missing field or a bad token).
     package static func decode(json: String) -> (tree: ExtensionPanelTree, cut: String?)? {
         let budget = PanelBudget()
-        let decoder = JSONDecoder()
-        decoder.userInfo[PanelBudget.key] = budget
-        guard let root = try? decoder.decode(Root.self, from: Data(json.utf8)), let tree = root.tree else { return nil }
+        guard let root = try? ScriptJSON.decode(Root.self, json, userInfo: [PanelBudget.key: budget]), let tree = root.tree else { return nil }
         return (tree, budget.summary)
     }
 }

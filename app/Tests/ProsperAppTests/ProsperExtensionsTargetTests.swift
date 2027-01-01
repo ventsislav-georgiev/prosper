@@ -22,7 +22,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
                                   "ExtensionHTTP.swift", "ExtensionHostAPI.swift", "ExtensionHostServicesForwarding.swift", "ExtensionLoader.swift", "ExtensionLuaFeedReading.swift",
                                   "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionPrefs.swift", "ExtensionRegistry.swift", "ExtensionSerialChain.swift",
                                   "ExtensionSettingsModel.swift", "ExtensionTakeOwners.swift", "ExtensionView.swift", "KitTOML.swift", "LaneCall.swift",
-                                  "ManagedConfigOwner.swift", "MarketListingRefusal.swift", "TOMLGuard.swift", "TimerScheduler.swift"]
+                                  "ManagedConfigOwner.swift", "MarketListingRefusal.swift", "ScriptJSON.swift", "TOMLGuard.swift", "TimerScheduler.swift"]
     static let movedTypes = ["ExtensionAuditLog", "GrantHolder", "GrantSession", "GrantScope", "GrantEntry",
                              "ExtensionGrantStore", "LoadedExtension", "ExtensionLoadError", "ExtensionLoader",
                              "SemanticVersion", "ExtensionManifest", "ManifestGrants", "ExtensionMeta", "HostRequirement",

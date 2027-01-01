@@ -254,6 +254,10 @@ tag from the now-released section and put it on the new top draft.
   started. (#3578)
 - System Information: a double click, Return or "Details…" on a network adapter opens a small window with its state,
   bytes, packets and errors, and no address. (#3578)
+- Extensions: a table or JSON text handed to a host call (`host.http` headers, panels, windows, menus, dialogs, key
+  rules, snippets, `host.config`) is refused with an error a script can catch when it is over 1 MB or nests too deep
+  (flat maps such as headers: 16 levels; the rest: what the thread holds, at most 512), and a table that holds itself
+  says so at once. (#3576)
 
 ## v2.215.0
 

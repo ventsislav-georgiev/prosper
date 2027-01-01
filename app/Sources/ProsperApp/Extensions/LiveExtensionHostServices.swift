@@ -163,8 +163,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     }
 
     func snippetSave(json: String) {
-        guard let data = json.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        guard let obj = ScriptJSON.object(json, deepest: ScriptJSON.flat) as? [String: Any] else { return }
         let name = (obj["name"] as? String) ?? ""
         let text = (obj["text"] as? String) ?? ""
         guard !name.isEmpty, !text.isEmpty else { return }
@@ -188,8 +187,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
                 : SnippetStore.all().first(where: { $0.keyword == keyword || $0.name == keyword })
         else { return "" }
         var args: [String: String] = [:]
-        if let argsJSON, let data = argsJSON.data(using: .utf8),
-           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        if let argsJSON, let obj = ScriptJSON.object(argsJSON, deepest: ScriptJSON.flat) as? [String: Any] {
             for (k, v) in obj { args[k] = String(describing: v) }
         }
         let isRich = hit.richText
@@ -270,8 +268,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     }
 
     func snippetSetConfig(json: String) {
-        guard let data = json.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        guard let obj = ScriptJSON.object(json, deepest: ScriptJSON.flat) as? [String: Any] else { return }
         if let v = obj["enabled"] as? Bool { Preferences.snippetsEnabled = v }
         if let v = obj["autoExpand"] as? Bool { Preferences.snippetsAutoExpand = v }
         if let v = obj["wordBoundary"] as? Bool { Preferences.snippetsExpandOnWordBoundary = v }
@@ -305,7 +302,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     }
 
     func snippetSetIgnored(json: String) {
-        let raw = (json.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String]) ?? []
+        let raw = (ScriptJSON.object(json) as? [String]) ?? []
         Preferences.snippetsIgnoredBundleIds = Set(
             raw.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
     }
@@ -329,8 +326,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     }
 
     private static func jsonArray(_ json: String) -> [[String: Any]]? {
-        guard let data = json.data(using: .utf8) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        ScriptJSON.object(json) as? [[String: Any]]
     }
 
     private static func snippetDict(_ hit: SnippetHit) -> [String: Any] {

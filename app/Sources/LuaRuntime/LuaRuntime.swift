@@ -239,7 +239,8 @@ public final class LuaRuntime {
     /// `limit` ends THIS call with `LuaError.timeLimit` after that much real time (nil: no limit), host functions
     /// included: one that returns later than that is the last thing the script did. See `beginWait()` for an exception.
     /// Made from inside a host function, the call runs on the budget and the clock of the call it is part of, and
-    /// `budget` and `limit` are unused.
+    /// `budget` and `limit` are unused. A host function that calls back does so on the thread it was called on: how deep a
+    /// script may nest is measured against the stack of the thread of the outermost call (#3544).
     @discardableResult
     public func callGlobal(_ name: String, _ args: [String] = [], budget: Int32? = nil,
                            limit: Duration? = nil) throws -> String? {
@@ -529,6 +530,30 @@ public final class LuaRuntime {
         }
     }
 
+    /// #3576: how deep the arrays and objects of `text` stand in each other. nil for a text with a NUL: no JSON has one, and
+    /// Foundation would take it for UTF-16 or UTF-32, where the count, made for UTF-8, says too little.
+    package static func depth(ofJSON text: String) -> Int? {
+        var text = text
+        return text.withUTF8 { bytes in
+            if bytes.contains(0) { return nil }
+            return bytes.withMemoryRebound(to: CChar.self) { clua_json_depth($0.baseAddress, $0.count) }
+        }
+    }
+
+    /// The levels of JSON the running thread's stack holds, a quarter of it kept free.
+    package static var levelsLeftForJSON: Int { clua_stack_left() / Int(CLUA_STACK_JSON_LEVEL) }
+
+    package enum JSONRefusal: Sendable { case tooLong, tooDeep, malformed }
+
+    /// For a host function that does not read the JSON text it was given: the call fails with an error when it returns.
+    package func refuseJSON(_ why: JSONRefusal) {
+        switch why {
+        case .tooLong: clua_host_refuse(L, CLUA_REFUSED_JSON_BYTES)
+        case .tooDeep: clua_host_refuse(L, CLUA_REFUSED_JSON_DEPTH)
+        case .malformed: break   // as the function takes any malformed text
+        }
+    }
+
     /// Push the value of a JSON text (see `pushJSON`), nil for a malformed one. #3544: Foundation goes one call deeper for
     /// each array or object inside another, up to 512, which a 512 KB stack does not hold: a text too deep for the stack
     /// left is not read, and the running host call fails with an error when it returns.
@@ -537,13 +562,9 @@ public final class LuaRuntime {
     /// where a stop is heard too. A value that surely takes more than the memory limit is refused before Foundation sees
     /// the text. Then too the host call fails when it returns, and a script never sees the nil.
     package func pushJSON(text: String) {
-        var text = text
         let bytes = text.utf8.count
         guard clua_host_work(L, bytes * Int(CLUA_WORK_JSON_READ)) == 0 else { return pushNil() }
-        let depth = text.withUTF8 { bytes in
-            bytes.withMemoryRebound(to: CChar.self) { clua_json_depth($0.baseAddress, $0.count) }
-        }
-        guard depth <= 512 else { return pushNil() }   // Foundation reads no deeper
+        guard let depth = Self.depth(ofJSON: text), depth <= 512 else { return pushNil() }   // Foundation reads no deeper
         guard depth <= clua_stack_left() / Int(CLUA_STACK_JSON_LEVEL) else {
             clua_host_refuse(L, CLUA_REFUSED_STACK)
             return pushNil()
@@ -554,14 +575,18 @@ public final class LuaRuntime {
             clua_host_refuse(L, CLUA_REFUSED_MEMORY)
             return pushNil()
         }
-        guard let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-        else { return pushNil() }
-        let top = lua_gettop(thread)
-        clua_host_chains(L, 1)
-        defer { clua_host_chains(L, 0) }
-        do { try build(value as AnyObject, depth: 0, &order) } catch {
-            lua_settop(thread, top)   // the tables it was at
-            pushNil()
+        // #3576: what Foundation leaves for later would stay until the whole call ends, outside the memory limit: 8 MB for a
+        // text of 1 MB.
+        autoreleasepool {
+            guard let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            else { return pushNil() }
+            let top = lua_gettop(thread)
+            clua_host_chains(L, 1)
+            defer { clua_host_chains(L, 0) }
+            do { try build(value as AnyObject, depth: 0, &order) } catch {
+                lua_settop(thread, top)   // the tables it was at
+                pushNil()
+            }
         }
     }
 

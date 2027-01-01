@@ -512,6 +512,8 @@ void clua_close(lua_State *L) {
     m->enforce = 0;
     if (thread_counter == m)
         thread_counter = NULL; /* #1166 */
+    if (host_counter == m)
+        host_counter = NULL; /* #3576: left set only by a raise through the host function (no memory) */
     lua_close(L);
     free(m);
 }
@@ -577,6 +579,10 @@ static int host_call(lua_State *L) {
     }
     if (was && refused == CLUA_REFUSED_STACK) {
         lua_pushliteral(L, "C stack overflow"); /* #3544: as Lua says it */
+        return lua_error(L);
+    }
+    if (was && (refused == CLUA_REFUSED_JSON_DEPTH || refused == CLUA_REFUSED_JSON_BYTES)) { /* #3576 */
+        lua_pushstring(L, refused == CLUA_REFUSED_JSON_DEPTH ? "JSON nested too deep for this call" : "JSON too long for this call: at most 1 MB");
         return lua_error(L);
     }
     if (was && refused == CLUA_REFUSED_VALUES) {

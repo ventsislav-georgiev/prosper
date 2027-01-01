@@ -17,5 +17,8 @@ size_t clua_json_depth(const char *s, size_t len);
 
 /* For clua_host_refuse (clua_shim.h has 1 and 2): the stack does not hold what was asked for: "C stack overflow". */
 #define CLUA_REFUSED_STACK 3
+/* #3576: a JSON text the host function takes nests deeper, or is longer, than it reads. */
+#define CLUA_REFUSED_JSON_DEPTH 4
+#define CLUA_REFUSED_JSON_BYTES 5
 
 #endif

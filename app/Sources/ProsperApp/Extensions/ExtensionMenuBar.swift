@@ -1,5 +1,6 @@
 import AppKit
 import ProsperEngineKernel
+import ProsperExtensions
 import CryptoKit
 import Foundation
 
@@ -361,9 +362,7 @@ final class ExtensionMenuBar: NSObject, NSMenuDelegate {
     // MARK: - JSON helpers
 
     private static func object(_ json: String) -> [String: Any]? {
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return obj
+        ScriptJSON.object(json) as? [String: Any]
     }
 
     static func encode(_ value: Any?) -> String {

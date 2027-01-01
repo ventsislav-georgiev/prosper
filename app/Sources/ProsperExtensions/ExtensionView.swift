@@ -41,7 +41,7 @@ package enum ExtensionViewNode: Decodable, Equatable, Sendable {
 
     /// Decode a JSON component tree returned by an extension's view handler.
     package static func decode(json: String) throws -> ExtensionViewNode {
-        try JSONDecoder().decode(ExtensionViewNode.self, from: Data(json.utf8))
+        try ScriptJSON.decode(ExtensionViewNode.self, json)
     }
 
     /// A built-in indeterminate spinner shown by the host while an async view

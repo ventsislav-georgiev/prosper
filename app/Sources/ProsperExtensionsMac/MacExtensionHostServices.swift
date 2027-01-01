@@ -484,7 +484,8 @@ package enum MacComponentBodies {
     /// gather runs on the main actor (run-loop driven); the extension worker awaits
     /// it off-main via the host bridge. Powers the `files` system extension.
     package static func filesSearch(_ optsJSON: String) async -> String {
-        await FileSearchEngine.searchJSON(.decode(json: optsJSON))
+        // A refused text is read as a malformed one is: no options.
+        await FileSearchEngine.searchJSON(.decode(json: ScriptJSON.refusal(of: optsJSON) == nil ? optsJSON : ""))
     }
 
     // #2751 moved from LiveExtensionHostServices.filesAct
@@ -503,8 +504,7 @@ package enum MacComponentBodies {
     }
 
     package static func quicklinkSave(json: String) {
-        guard let data = json.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        guard let obj = ScriptJSON.object(json, deepest: ScriptJSON.flat) as? [String: Any] else { return }
         QuicklinkStore.save(name: (obj["name"] as? String) ?? "",
                             target: (obj["target"] as? String) ?? "",
                             description: (obj["description"] as? String) ?? "")

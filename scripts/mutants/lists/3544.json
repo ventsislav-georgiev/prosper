@@ -13,6 +13,9 @@
      "expect": "killed", "filter": "LuaStackTests/testALaneOutlivesEachWayToNest", "note": "the endless handler ends itself in the last quarter of the stack"},
     {"name": "m4_a_deep_json_text_is_read", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
      "old": "        guard depth <= clua_stack_left() / Int(CLUA_STACK_JSON_LEVEL) else {", "new": "        guard depth <= 512 else {",
-     "expect": "killed", "filter": "LuaStackTests/testALaneRefusesJSONThatIsTooDeepForIt", "note": "330 objects fit into the 512 KB there are"}
+     "expect": "killed", "filter": "LuaStackTests/testALaneRefusesJSONThatIsTooDeepForIt", "note": "330 objects fit into the 512 KB there are"},
+    {"name": "m5_a_deep_value_is_walked", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "        guard depth < walk.levels else {", "new": "        guard depth < 512 else {",
+     "expect": "killed", "filter": "LuaStackTests/testALaneRefusesJSONThatIsTooDeepForIt", "note": "#3576: 150 levels above 40 calls fit into the 512 KB there are"}
   ]
 }

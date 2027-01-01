@@ -642,6 +642,16 @@ package struct ExtensionHost: Sendable {
         let isCurrent: @Sendable () -> Bool
         let onRegister: ((String, @escaping (LuaRuntime) -> Int32) -> Void)?
         func register(_ name: String, _ fn: @escaping (LuaRuntime) -> Int32) {
+            var fn = fn
+            if let (index, deepest) = ScriptJSON.arguments[name] {
+                let act = fn
+                fn = { rt in
+                    guard let text = rt.stringArgument(index), let why = ScriptJSON.refusal(of: text, deepest: deepest),
+                          why != .malformed else { return act(rt) }
+                    rt.refuseJSON(why)
+                    return 0
+                }
+            }
             var gated = fn
             if !ExtensionHost.retiredReads.contains(name) {
                 // An unclassed name is refused with no value (fails closed); ExtensionRetiredCallTests names it.
@@ -1575,7 +1585,9 @@ package struct ExtensionHost: Sendable {
     /// `String?` handler contract. No native bindings — runs entirely in-VM.
     /// Extended string delimiters keep Lua's own backslash escapes literal.
     private static let uiBootstrap = #"""
-    local function json_encode(v)
+    local function json_encode(v, depth)
+        depth = depth or 1
+        if depth > 513 then error("a table nests more than 512 levels deep, or holds itself", 0) end
         local t = type(v)
         if t == "nil" then return "null"
         elseif t == "boolean" then return v and "true" or "false"
@@ -1594,12 +1606,12 @@ package struct ExtensionHost: Sendable {
             for _ in pairs(v) do n = n + 1 end
             if n > 0 and #v == n then
                 local parts = {}
-                for _, item in ipairs(v) do parts[#parts + 1] = json_encode(item) end
+                for _, item in ipairs(v) do parts[#parts + 1] = json_encode(item, depth + 1) end
                 return "[" .. table.concat(parts, ",") .. "]"
             end
             local parts = {}
             for k, val in pairs(v) do
-                parts[#parts + 1] = json_encode(tostring(k)) .. ":" .. json_encode(val)
+                parts[#parts + 1] = json_encode(tostring(k)) .. ":" .. json_encode(val, depth + 1)
             end
             return "{" .. table.concat(parts, ",") .. "}"
         end
@@ -2349,9 +2361,7 @@ package struct ExtensionHost: Sendable {
     /// headers this way). Non-string values are stringified; malformed input
     /// yields an empty map.
     package static func decodeStringMap(_ json: String) -> [String: String] {
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return [:] }
+        guard let obj = ScriptJSON.object(json, deepest: ScriptJSON.flat) as? [String: Any] else { return [:] }
         var out: [String: String] = [:]
         for (k, v) in obj { out[k] = v as? String ?? String(describing: v) }
         return out

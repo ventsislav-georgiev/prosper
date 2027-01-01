@@ -19,6 +19,15 @@
      "expect": "killed", "filter": "LuaJSONWorkTests/testShortTextsOfOneHashAreCharged"},
     {"name": "m6_what_is_left_out_shifts_the_shapes", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
      "old": "            order.skip(array)\n", "new": "",
-     "expect": "killed", "filter": "LuaJSONWorkTests/testWhatIsLeftOutTakesNoShapeFromTheRest"}
+     "expect": "killed", "filter": "LuaJSONWorkTests/testWhatIsLeftOutTakesNoShapeFromTheRest"},
+    {"name": "m7_texts_that_are_there_are_free", "file": "app/Sources/CLua/lstring.c",
+     "old": "      chargetexts(steps);\n      return ts;\n", "new": "      return ts;\n",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testShortTextsOfOneHashAreCharged", "note": "#3576: m5 is the other line, for new texts"},
+    {"name": "m8_walks_stay_charged_after_a_read", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "            defer { clua_host_chains(L, 0) }\n", "new": "",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testALaterHostFunctionIsNotChargedForItsWalks", "note": "#3576"},
+    {"name": "m9_what_a_read_leaves_piles_up", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "        autoreleasepool {\n", "new": "        do {\n",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testALoopOfReadsPilesNothingUp", "note": "#3576: 20 reads, some 8 MB each"}
   ]
 }

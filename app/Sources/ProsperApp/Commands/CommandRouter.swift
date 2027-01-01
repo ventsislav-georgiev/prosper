@@ -643,8 +643,6 @@ enum CommandRouter {
 
     /// Bookmark extension id, shared by the snapshot + fetch.
     private static let bookmarksID = "com.prosper.bookmarks"
-    /// Reused across keystrokes — `JSONDecoder()` is cheap but not free to spin up.
-    private static let bookmarkDecoder = JSONDecoder()
 
     /// A single main-actor snapshot of the data the unified scorer needs.
     private struct Snapshot {
@@ -667,8 +665,7 @@ enum CommandRouter {
         guard enabled, query.count >= 2, let registry else { return [] }
         guard let json = await registry.callExtensionStringAsync(
                   extensionID: bookmarksID, function: "bookmarks_search", args: [query, "200"]),
-              let data = json.data(using: .utf8),
-              let rows = try? bookmarkDecoder.decode([BookmarkRow].self, from: data)
+              let rows = try? ScriptJSON.decode([BookmarkRow].self, json)
         else { return [] }
         return rows
     }

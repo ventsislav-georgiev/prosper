@@ -284,7 +284,20 @@ final class LuaStackTests: XCTestCase {
             for _ in 0..<n { value = [value] as [Any] }
             _ = try? JSONSerialization.data(withJSONObject: value)
         }
-        for (name, body) in [("read", read), ("write", write), ("write a list", list)] {
+        // #3576: the other reader, and the text of a value that is no text (the headers, 16 levels)
+        let decode: @Sendable (Int) -> Void = { n in
+            let text = #"{"type":"loading","x":"# + String(repeating: #"{"a":"#, count: n) + "1" + String(repeating: "}", count: n + 1)
+            _ = try? ExtensionViewNode.decode(json: text)
+        }
+        let describe: @Sendable (Int) -> Void = { n in
+            let text = String(repeating: #"{"a":"#, count: n) + "1" + String(repeating: "}", count: n)
+            guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { return }
+            _ = String(describing: value)
+        }
+        let words = (used { describe(40) } - used { describe(8) }) / 32
+        print("STACK json describe \(words) bytes a level, 16 levels \(used { describe(16) } / 1024) KB, 1 level \(used { describe(1) } / 1024) KB")
+        XCTAssertLessThan(words * ScriptJSON.flat, 128 << 10, "a quarter of a lane")
+        for (name, body) in [("read", read), ("decode", decode), ("write", write), ("write a list", list)] {
             let level = (used { body(250) } - used { body(50) }) / 200
             print("STACK json \(name) \(level) bytes a level")
             XCTAssertTrue(level > 0 && level <= Int(CLUA_STACK_JSON_LEVEL), "\(name): \(level)")

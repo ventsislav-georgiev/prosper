@@ -319,7 +319,7 @@ extension XrayExtensionRefs {
     static func outcome(_ raw: String?) -> Outcome {
         guard let raw else { return .nothing }
         guard raw.utf8.count <= resultBytes,
-              let o = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else { return .failed(unreadable) }
+              let o = ScriptJSON.object(raw) as? [String: Any] else { return .failed(unreadable) }
         if let e = o["error"] {
             let why = OutsideText.shown(e as? String ?? "", max: subtitleCap)
             return .failed(why.isEmpty ? "The extension failed" : why)

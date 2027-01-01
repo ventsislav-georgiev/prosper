@@ -1,0 +1,21 @@
+{
+  "entry": 3576,
+  "filter": "ScriptJSONTests",
+  "mutants": [
+    {"name": "m1_headers_may_nest", "file": "app/Sources/ProsperExtensions/ScriptJSON.swift",
+     "old": "\"__h_http_request\": (3, flat)", "new": "\"__h_http_request\": (3, 64)",
+     "expect": "killed", "filter": "ScriptJSONTests/testALaneRefusesDeepHeadersAndATableThatHoldsItself", "note": "17 levels are asked for, never more than 330"},
+    {"name": "m2_the_stack_of_the_thread_does_not_count", "file": "app/Sources/ProsperExtensions/ScriptJSON.swift",
+     "old": "min(deepest, self.deepest, LuaRuntime.levelsLeftForJSON)", "new": "min(deepest, self.deepest)",
+     "expect": "killed", "filter": "ScriptJSONTests/testEachReaderLeavesATextItsThreadDoesNotHold", "note": "330 levels fit into the 512 KB there are"},
+    {"name": "m3_a_text_of_any_length_is_read", "file": "app/Sources/ProsperExtensions/ScriptJSON.swift",
+     "old": "guard text.utf8.count <= maxBytes else", "new": "guard text.utf8.count >= 0 else",
+     "expect": "killed", "filter": "ScriptJSONTests/testEachHostFunctionRefusesATextOverItsLimits"},
+    {"name": "m4_a_text_with_a_nul_is_read", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "            if bytes.contains(0) { return nil }\n", "new": "",
+     "expect": "killed", "filter": "ScriptJSONTests/testATextWithANULIsNotRead"},
+    {"name": "m5_a_table_that_holds_itself_goes_on", "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
+     "old": "        if depth > 513 then error(\"a table nests more than 512 levels deep, or holds itself\", 0) end\n", "new": "",
+     "expect": "killed", "filter": "ScriptJSONTests/testALaneRefusesDeepHeadersAndATableThatHoldsItself", "note": "Lua's own stack ends it, with another error"}
+  ]
+}

@@ -1,5 +1,6 @@
 import Carbon
 import Foundation
+import ProsperExtensions
 import ProsperShortcuts
 
 // Phase 4 §D — declarative per-app key remapping evaluated inside the single shared
@@ -138,9 +139,7 @@ enum KeyRuleEngine {
     ///   { "from": "f1", "invoke": "hs_dispatch", "arg": "3" } → re-invoke a Lua handler
     /// optional on any: "apps": ["com.apple.Safari"], "not_apps": [...]
     static func decode(json: String) -> [KeyRule] {
-        guard let data = json.data(using: .utf8),
-              let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
-        else { return [] }
+        guard let arr = ScriptJSON.object(json) as? [[String: Any]] else { return [] }
 
         return arr.compactMap { obj -> KeyRule? in
             guard let from = obj["from"] as? String, let chord = KeyChord(spec: from) else { return nil }

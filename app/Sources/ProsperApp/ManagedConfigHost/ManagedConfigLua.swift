@@ -23,7 +23,7 @@ enum ManagedConfigLua {
     static func inert(_ op: String, message: String = "not permitted") -> String { ExtensionConfigOps.inert(op, message: message) }
 
     static func call(_ op: String, json: String, owner: ManagedConfigOwner, config: ManagedConfig) async -> String {
-        let opts = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+        let opts = ScriptJSON.object(json) as? [String: Any] ?? [:]
         switch op {
         case "plan", "apply":
             let (pieces, bad) = parsePieces(opts["pieces"])
