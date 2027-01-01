@@ -345,20 +345,25 @@ final class ProcessHelperSwitchTests: XCTestCase {
         XCTAssertEqual(mac.times("ask"), 1)
 
         var books = HelperQuestions()
-        for number in 0..<256 {
+        for number in 0..<4_096 {
             XCTAssertTrue(books.begin(HelperForm(0, 0, 0, UInt64(number)), now: 0) == nil)
             books.ended(.yes, now: 0)
         }
-        XCTAssertEqual(books.begin(HelperForm(0, 0, 0, 256), now: 0), .notAllowed, "no room to remember it")
+        XCTAssertEqual(books.begin(HelperForm(0, 0, 0, 4_096), now: 0), .notAllowed, "no room to remember it")
     }
 
-    func testABusyFormIsNotedToo() {
+    /// #3654: it was the other way round (#3310). A request stays after `busy` and may ask again with the form it has; nobody saw
+    /// a dialog for it yet.
+    func testABusyFormIsNotUsedUp() {
         var books = HelperQuestions()
         XCTAssertTrue(books.begin(HelperForm(1, 0, 0, 0), now: 0) == nil)
         XCTAssertEqual(books.begin(HelperForm(2, 0, 0, 0), now: 0), .busy)
         books.ended(nil, now: 0)
-        XCTAssertEqual(books.begin(HelperForm(2, 0, 0, 0), now: 0), .notAllowed)
-        XCTAssertTrue(books.begin(HelperForm(3, 0, 0, 0), now: 0) == nil)
+        XCTAssertTrue(books.begin(HelperForm(2, 0, 0, 0), now: 0) == nil)
+        XCTAssertEqual(books.begin(HelperForm(2, 0, 0, 0), now: 0), .notAllowed, "the same one twice")
+        for _ in 0..<3 { books.ended(.no, now: 0) }
+        XCTAssertEqual(books.begin(HelperForm(3, 0, 0, 0), now: 0), .busy, "the pause")
+        XCTAssertTrue(books.begin(HelperForm(3, 0, 0, 0), now: 60_000_000_000) == nil)
     }
 
     // MARK: off

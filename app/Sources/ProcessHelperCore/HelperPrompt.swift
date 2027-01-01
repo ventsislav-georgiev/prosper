@@ -5,7 +5,7 @@ import Foundation
 /// finding; whoever made a program chose its name, so nothing in it may turn, hide or move the rest of the text.
 enum HelperPrompt {
     /// Signs on one line, without the number before it.
-    static let most = 40
+    static let most = 40, mostMarks = 2
 
     struct Named: Sendable, Equatable {
         var pid: Int32
@@ -19,8 +19,8 @@ enum HelperPrompt {
         case .end: "Prosper wants to end:"
         case .forceEnd: "Prosper wants to end at once, without saving:"
         case .priority(let value): "Prosper wants to set the priority to \(value) (0 is normal, 20 is lowest) for:"
-        case .background(true): "Prosper wants to run in the background:"
-        case .background(false): "Prosper wants to stop running in the background:"
+        case .background(true): "Prosper wants to let these run slower, in the background:"
+        case .background(false): "Prosper wants to let these run at normal speed again:"
         }
         return ([head] + lines(programs, person: person).enumerated().map { "\($0 + 1). \($1)" }).joined(separator: "\n")
     }
@@ -62,16 +62,19 @@ enum HelperPrompt {
     }
 
     /// The last part of the path, without the signs that are not seen: control and turning signs, line ends, those without a
-    /// width. Every kind of blank is one plain space.
+    /// width. Every kind of blank is one plain space. #3654: a sign keeps two marks above or below it, or they reach other lines.
     static func name(_ path: String?) -> String {
         guard var last = path?.split(separator: "/").last.map(String.init) else { return "" }
         if last.hasSuffix(".app") { last.removeLast(4) }
-        var clean = String.UnicodeScalarView()
+        var clean = String.UnicodeScalarView(), marks = 0
         for scalar in last.precomposedStringWithCanonicalMapping.unicodeScalars {
             switch scalar.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned: continue
-            case .spaceSeparator: clean.append(" ")
-            default: if !scalar.properties.isDefaultIgnorableCodePoint { clean.append(scalar) }
+            case .spaceSeparator: (clean, marks) = (clean + [" "], 0)
+            case let kind where !scalar.properties.isDefaultIgnorableCodePoint:
+                marks = [.nonspacingMark, .spacingMark, .enclosingMark].contains(kind) ? marks + 1 : 0
+                if marks <= mostMarks { clean.append(scalar) }
+            default: continue
             }
         }
         return String(clean).split(separator: " ").joined(separator: " ")

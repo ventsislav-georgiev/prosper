@@ -191,7 +191,7 @@ enum ProcessHelperReads {
         case .failure(let error): return HelperReading(result: .unreadable, errno: error.code.rawValue)
         }
         var why: Int32 = 0
-        let (result, data) = HelperArguments.answer(ref, facts(token, person), ours: ours, look: ProcessRef.live) { pid, use in
+        let (result, data) = HelperArguments.answer(ref, facts(token, person, session: .none), ours: ours, look: ProcessRef.live) { pid, use in
             errno = 0
             let data = HelperArguments.live(pid, use)
             if data == nil { why = failure() }
@@ -227,17 +227,24 @@ enum ProcessHelperReads {
     }
 
     /// Waits for ProgramReader, which ends by its limit: shorter than the 5 s after which the app drops an answer. A signature
-    /// that takes longer is an unreadable one, and that holds nothing back.
-    private static func facts(_ token: Data, _ person: uid_t) -> ProgramFacts {
-        final class Answer: @unchecked Sendable { var facts: ProgramFacts? }   // written before `signal`, read after `wait`
-        let answer = Answer(), ready = DispatchSemaphore(value: 0)
+    /// that takes longer is an unreadable one, and that holds no argument back.
+    /// - Parameter session: HelperArguments asks for none. Who acts looks it up.
+    static func facts(_ token: Data, _ person: uid_t, session: ProgramFacts.Session) -> ProgramFacts {
         let reader = reader(person)
+        return waited { await reader.facts(running: token, session: session) }
+    }
+
+    private final class Answer<Value>: @unchecked Sendable { var value: Value? }   // written before `signal`, read after `wait`
+
+    /// For a thread of the helper's own, never one of Swift's.
+    static func waited<Value: Sendable>(_ work: @escaping @Sendable () async -> Value) -> Value {
+        let answer = Answer<Value>(), ready = DispatchSemaphore(value: 0)
         Task.detached {
-            answer.facts = await reader.facts(running: token, session: .none)
+            answer.value = await work()
             ready.signal()
         }
         ready.wait()
-        return answer.facts ?? ProgramFacts(ourTeam: "V5XV3994L8", person: person, session: .none)
+        return answer.value!
     }
 
     private static func openFiles(_ pid: Int32, _ frame: inout Writer) -> Int32 {

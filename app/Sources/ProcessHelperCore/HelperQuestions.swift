@@ -42,7 +42,7 @@ package struct HelperQuestions: Sendable {
     /// Nanoseconds. A later yes counts for nothing.
     package static let patience: UInt64 = 120_000_000_000
     static let pause: UInt64 = 60_000_000_000
-    static let mostRefusals = 3, mostForms = 256
+    static let mostRefusals = 3, mostForms = 4_096
 
     private var forms: Set<HelperForm> = []
     private var isAsking = false
@@ -51,11 +51,13 @@ package struct HelperQuestions: Sendable {
 
     package init() {}
 
-    /// nil: ask, and tell `ended` when macOS has answered, however late. Each form is noted, also one that is refused here.
+    /// nil: ask, and tell `ended` when macOS has answered, however late. #3654: a form is noted only when it is asked with; `busy` uses
+    /// none up, and it may come again.
     package mutating func begin(_ form: HelperForm, now: UInt64) -> HelperResult? {
-        guard forms.count < Self.mostForms, forms.insert(form).inserted else { return .notAllowed }
+        guard forms.count < Self.mostForms, !forms.contains(form) else { return .notAllowed }
         guard !isAsking else { return .busy }
         if refusals >= Self.mostRefusals, now < lastRefusal || now - lastRefusal < Self.pause { return .busy }
+        forms.insert(form)
         isAsking = true
         return nil
     }

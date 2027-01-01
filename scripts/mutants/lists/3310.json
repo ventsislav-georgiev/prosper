@@ -33,7 +33,7 @@
      "old": "now < lastRefusal || now - lastRefusal < Self.pause", "new": "now < lastRefusal",
      "expect": "killed", "filter": "ProcessHelperSwitchTests/testThreeRefusalsInARow", "note": "made-up macOS: no dialog"},
     {"name": "m11_a_form_twice", "file": "app/Sources/ProcessHelperCore/HelperQuestions.swift",
-     "old": "forms.insert(form).inserted else", "new": "forms.insert(form).memberAfterInsert == form else",
+     "old": "!forms.contains(form) else", "new": "!forms.contains(form) || !forms.isEmpty else",
      "expect": "killed", "filter": "ProcessHelperSwitchTests/testAFormTwice", "note": "made-up macOS: no dialog"},
     {"name": "m12_a_dialog_nobody_waits_for", "file": "app/Sources/ProcessHelperService/ReadsRight.swift",
      "old": "        guard isWanted() else { return nil }\n", "new": "",

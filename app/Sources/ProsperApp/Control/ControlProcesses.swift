@@ -49,15 +49,15 @@ struct ProcessSessions: Sendable {
     /// `folders`: where the listed sessions have their sockets. `known`: the names that dch lists or knows as ended.
     func find(_ rows: [ProcessRow], folders: [String], known: Set<String>) -> Found {
         var found = Found(), places: [ProcessIdentity: Int] = [:]
-        let parents = Set(rows.map(\.parentPID))
+        let likely = SessionProgram.mastersWithoutAnswer(rows.map(SessionProgram.init), user: user)
         let programs = rows.filter { $0.userID == user && $0.state != .zombie && Self.isDch($0) }
         for (row, answer) in zip(programs, answers(programs, folders)) {
             var name: String?
             switch answer {
             case .noMaster: continue
-            // It ended or cannot be read. A dch without children is most often a short command, no master.
+            // It ended or cannot be read.
             case nil, .silent?:
-                guard parents.contains(row.id.pid) else { continue }
+                guard likely.contains(.init(row.id)) else { continue }
                 found.withoutAnswer += 1
             case .unlisted?: break
             case .named(let given)?: name = given
@@ -85,7 +85,7 @@ struct ProcessSessions: Sendable {
         return found
     }
 
-    static func isDch(_ row: ProcessRow) -> Bool { row.name == "dch" || row.path?.split(separator: "/").last == "dch" }
+    static func isDch(_ row: ProcessRow) -> Bool { SessionProgram(row).isDch }
 
     /// Its parent is gone, or launchd started it: both have the parent 1. One of macOS itself is launchd's; about all others the
     /// row does not tell, `leader` does. An app that a session started itself and left running is asked too. One opened with

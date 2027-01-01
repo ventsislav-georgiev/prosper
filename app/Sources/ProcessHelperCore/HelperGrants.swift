@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 import ProtectedPrograms
 
 /// What the helper finds out about programs itself. A test gives its own; the service fills it.
@@ -26,19 +27,23 @@ package struct HelperEyes {
 }
 
 /// #3648: a yes that was used up: what was added, in that order, for that one action. Made by HelperGrants.perform alone. To be run
-/// once, and right away.
-package struct HelperGrant: Sendable {
+/// right away. #3654: a class, so that whoever has it has the same one, and it runs once.
+package final class HelperGrant: @unchecked Sendable {   // `isUsed` only under the lock
     package let action: HelperAction
     package let programs: [ProcessRef]
+    private let lock = NSLock()
+    private var isUsed = false
 
     fileprivate init(_ action: HelperAction, _ programs: [ProcessRef]) { (self.action, self.programs) = (action, programs) }
 
     /// One result for each program. Each is looked up and judged anew, just before its turn; what is not as it was when the person
-    /// was asked is `gone`, and only that one is left out.
+    /// was asked is `gone`, and only that one is left out. A second run does nothing: `needsApproval` for each.
     /// - Parameters:
     ///   - stop: asked before each program: why the rest is left out (the caller, the switch or the person at the screen is gone).
     ///   - act: does it, by the audit token.
     package func run(_ eyes: HelperEyes, stop: () -> HelperResult?, act: (HelperAction, ProcessRef) -> HelperResult) -> [HelperResult] {
+        let isFirst = lock.withLock { defer { isUsed = true }; return !isUsed }
+        guard isFirst else { return programs.map { _ in .needsApproval } }
         let teams = eyes.teams()
         var why: HelperResult?
         return programs.map { ref in

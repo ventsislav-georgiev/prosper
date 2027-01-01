@@ -141,6 +141,15 @@ final class HelperGrantsTests: XCTestCase {
         XCTAssertEqual(try perform(number).0, .needsApproval)
     }
 
+    /// #3654: the grant itself refuses, whoever kept it. Nobody is looked at for that.
+    func testAGrantRunsOnce() throws {
+        let (_, grant) = try perform(try approved([100, 101]))
+        XCTAssertEqual(try run(grant), [.done, .done])
+        mac.afterFacts = { _ in XCTFail("no program is looked at") }
+        XCTAssertEqual(try run(grant), [.needsApproval, .needsApproval])
+        XCTAssertEqual(mac.done, ["end 100", "end 101"])
+    }
+
     func testAYesLastsThirtySeconds() throws {
         for (now, want) in [(0, .done), (30 * second - 1, .done), (30 * second, .needsApproval), (31 * second, .needsApproval)] as [(UInt64, HelperResult)] {
             setUp()
@@ -477,6 +486,8 @@ final class HelperPromptTests: XCTestCase {
             HelperPrompt.text($0, [], person: 501)
         }
         XCTAssertEqual(Set(heads).count, 5)
+        // #3654: what happens to the programs, not to Prosper.
+        XCTAssertEqual(heads.suffix(2), ["Prosper wants to let these run slower, in the background:", "Prosper wants to let these run at normal speed again:"])
         XCTAssertTrue(heads.contains { $0.contains(" 20 ") }, "the value is told")
         for head in heads { XCTAssertTrue(head.hasPrefix("Prosper wants to ") && head.hasSuffix(":"), head) }
     }
@@ -498,7 +509,7 @@ final class HelperPromptTests: XCTestCase {
         XCTAssertEqual(line(fits + ".app"), fits)
         // One sign of very many parts is no way around it, and no sign is cut in two.
         let tower = "a" + String(repeating: "\u{316}", count: 500)
-        XCTAssertEqual(line(tower), "… (process 70)")
+        XCTAssertEqual(line(tower), "a\u{316}\u{316}", "#3654: marks are left out before it is counted")
         XCTAssertEqual(line(String(repeating: "\u{1F1E7}\u{1F1EC}", count: 30)), String(repeating: "\u{1F1E7}\u{1F1EC}", count: 13) + "… (process 70)")
         for user in [501, 0, .max, nil] as [uid_t?] {
             for name in [fits, fits + fits, tower, "b"] {
@@ -507,6 +518,14 @@ final class HelperPromptTests: XCTestCase {
                 for text in all { XCTAssertLessThanOrEqual(text.unicodeScalars.count, HelperPrompt.most, text) }
             }
         }
+    }
+
+    /// #3654: a tower of marks would reach the lines above and below.
+    func testAtMostTwoMarksInARow() {
+        XCTAssertEqual(line("a\u{316}\u{317}b\u{316}\u{317}"), "a\u{316}\u{317}b\u{316}\u{317}")
+        XCTAssertEqual(line("a\u{316}\u{317}\u{318}b"), "a\u{316}\u{317}b")
+        XCTAssertEqual(line("a\u{316}\u{200B}\u{317}\u{34F}\u{20DD}b"), "a\u{316}\u{317}b", "what is not seen does not part them")
+        XCTAssertEqual(lines([(70, "/opt/a\u{316}\u{317}\u{318}", 501), (71, "/opt/a\u{316}\u{317}", 501)]).count { $0.contains("(process 7") }, 2)
     }
 
     func testTwoThatLookTheSameAreToldApart() {

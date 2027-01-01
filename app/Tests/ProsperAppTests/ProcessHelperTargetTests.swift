@@ -64,7 +64,7 @@ final class ProcessHelperTargetTests: XCTestCase {
     /// #3648: the actions are books and words so far: nothing that could ask macOS for an administrator, and nobody who uses them.
     func testTheActionsAreConnectedToNothing() throws {
         let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
-        let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"]]
+        let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "Foundation", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"]]
         for (name, modules) in want {
             let text = try XCTUnwrap(files[name])
             XCTAssertEqual(ImportScan.modules(in: text), modules, name)
@@ -78,7 +78,13 @@ final class ProcessHelperTargetTests: XCTestCase {
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") {
             guard !file.hasPrefix("ProcessHelperCore/") else { continue }
             seen += 1
-            XCTAssertFalse(try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8).contains(names), file)
+            let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
+            // #3654: the two that act and look; nobody uses them either.
+            if ["ProcessHelperService/ProcessHelperActs.swift", "ProcessHelperService/ProcessHelperEyes.swift"].contains(file) {
+                XCTAssertTrue(text.contains(names), "control")
+                continue
+            }
+            XCTAssertFalse(text.contains(names) || text.contains(/\bProcessHelper(?:Acts|Eyes)\b/), file)
         }
         XCTAssertGreaterThan(seen, 500)
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
@@ -115,7 +121,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(try sources("ProsperProcessHelper").mapValues(ImportScan.modules), ["main.swift": ["ProcessHelperService"]])
         let service = try sources("ProcessHelperService")
         XCTAssertEqual(Set(service.keys), ["HelperSwitchFile.swift", "ProcessHelperClientRule.swift", "ProcessHelperDaemon.swift",
-                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ReadsRightLive.swift"])
+                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift"])
         XCTAssertEqual(Set(service.values.flatMap(ImportScan.modules)),
                        ["Darwin", "Dispatch", "Foundation", "os", "Security", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
         XCTAssertEqual(service.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["ReadsRight.swift", "ReadsRightLive.swift"])
@@ -136,6 +142,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         let allowed: [String: Set<String>] = [
             "ProcessHelperServer.swift": ["SIGTERM"], "ProcessHelperDaemon.swift": ["SIGTERM", "SIG_IGN", "Logger", "write"],
             "ProcessHelperReads.swift": ["task_name_for_pid"],
+            "ProcessHelperActs.swift": ["SIGTERM", "SIGKILL", "proc_signal_with_audittoken", "setpriority"],   // #3654: no signal by number
             "HelperSwitchFile.swift": ["mkdir", "fchmod", "unlinkat", "renameat", "write", "O_WRONLY", "O_CREAT"]]
         XCTAssertEqual(try words(never, "x = kill(pid, SIGSTOP); task_for_pid(a)"), ["kill", "SIGSTOP", "task_for_pid"], "control")
         for (name, text) in try sources("ProcessHelperService").merging(sources("ProsperProcessHelper"), uniquingKeysWith: { a, _ in a }) {

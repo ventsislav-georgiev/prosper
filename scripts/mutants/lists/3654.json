@@ -1,0 +1,123 @@
+{
+ "entry": 3654,
+ "filter": "HelperGrantsTests|HelperPromptTests|ProcessHelperSwitchTests|ProcessHelperActsTests|ProcessHelperEyesTests",
+ "mutants": [
+  {
+   "name": "m1_a_program_comes_to_what_is_being_read",
+   "file": "app/Sources/ProcessHelperCore/HelperGrants.swift",
+   "old": "        case .asking: return .failure(Refused(why: .busy))\n",
+   "new": "        case .asking: break\n",
+   "expect": "killed",
+   "filter": "HelperGrantsTests/testOneDialogAtATime",
+   "note": "owed from #3648; the books alone"
+  },
+  {
+   "name": "m2_a_program_comes_to_what_was_approved",
+   "file": "app/Sources/ProcessHelperCore/HelperGrants.swift",
+   "old": "        case .approved: return .failure(Refused(why: .needsApproval))\n",
+   "new": "        case .approved: break\n",
+   "expect": "killed",
+   "filter": "HelperGrantsTests/testOneDialogAtATime",
+   "note": "owed from #3648; the books alone"
+  },
+  {
+   "name": "m3_another_user_is_not_told",
+   "file": "app/Sources/ProcessHelperCore/HelperPrompt.swift",
+   "old": "let short = line(name, [user])",
+   "new": "let short = line(name, [])",
+   "expect": "killed",
+   "filter": "HelperPromptTests/testTheWholeText",
+   "note": "owed from #3648; text alone"
+  },
+  {
+   "name": "m4_a_grant_runs_again",
+   "file": "app/Sources/ProcessHelperCore/HelperGrants.swift",
+   "old": "defer { isUsed = true }; return !isUsed",
+   "new": "return !isUsed",
+   "expect": "killed",
+   "filter": "HelperGrantsTests/testAGrantRunsOnce",
+   "note": "made-up programs"
+  },
+  {
+   "name": "m5_busy_uses_a_form_up",
+   "file": "app/Sources/ProcessHelperCore/HelperQuestions.swift",
+   "old": "        guard !isAsking else { return .busy }\n",
+   "new": "        guard !isAsking else { forms.insert(form); return .busy }\n",
+   "expect": "killed",
+   "filter": "ProcessHelperSwitchTests/testABusyFormIsNotUsedUp",
+   "note": "the books alone: no dialog"
+  },
+  {
+   "name": "m6_a_tower_of_marks",
+   "file": "app/Sources/ProcessHelperCore/HelperPrompt.swift",
+   "old": "if marks <= mostMarks { clean.append(scalar) }",
+   "new": "clean.append(scalar)",
+   "expect": "killed",
+   "filter": "HelperPromptTests/testAtMostTwoMarksInARow",
+   "note": "text alone"
+  },
+  {
+   "name": "m7_no_list_is_no_session",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperEyes.swift",
+   "old": "$0.id.pid == ref.pid }) else { return .unknown }",
+   "new": "$0.id.pid == ref.pid }) else { return .none }",
+   "expect": "killed",
+   "filter": "ProcessHelperEyesTests/testWhatIsNotKnownIsNotNone",
+   "note": "sec-1: the agent of a live session; made-up lists"
+  },
+  {
+   "name": "m8_the_session_is_not_looked_up",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperEyes.swift",
+   "old": "        facts.session = session(of: ref, person, programs)\n",
+   "new": "        facts.session = .none\n",
+   "expect": "killed",
+   "filter": "ProcessHelperEyesTests/testTheRealListAndTheRealFacts",
+   "note": "sec-1: only facts are read"
+  },
+  {
+   "name": "m9_a_silent_dch_is_no_master",
+   "file": "app/Sources/ProtectedPrograms/SessionProgram.swift",
+   "old": "$0.isDch && parents.contains($0.id.pid)",
+   "new": "$0.isDch && !parents.contains($0.id.pid)",
+   "expect": "killed",
+   "filter": "ProcessHelperEyesTests/testMasterAgentAndNone",
+   "note": "made-up lists"
+  },
+  {
+   "name": "m10_root_is_refused_for_another_reason",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperActs.swift",
+   "old": "case EPERM: (.protectedByMacOS, errno)",
+   "new": "case EPERM: (.unreadable, errno)",
+   "expect": "killed",
+   "filter": "ProcessHelperActsTests/testEachErrno",
+   "note": "a made-up kernel: nothing is done to a program"
+  },
+  {
+   "name": "m11_the_token_is_not_read_again",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperActs.swift",
+   "old": "        if case .failure(let error) = kernel.token(ref), error.code == .ESRCH { return answer(ESRCH) }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperActsTests/testAnotherProgramUnderThePriority",
+   "note": "a made-up kernel: nothing is done to a program"
+  },
+  {
+   "name": "s1_a_parent_that_started_later_counts",
+   "file": "app/Sources/ProtectedPrograms/SessionProgram.swift",
+   "old": "guard let parent = programs[row.parentPID], !parent.id.isLater(than: row.id) else",
+   "new": "guard let parent = programs[row.parentPID] else",
+   "expect": "killed",
+   "filter": "ProcessHelperActsTests/testWhatIsNotKnownIsNotNone",
+   "note": "sec-1, before the stable"
+  },
+  {
+   "name": "s2_a_program_that_ended_is_looked_at",
+   "file": "app/Sources/ProtectedPrograms/SessionProgram.swift",
+   "old": "row.id == id, !row.hasEnded else { return .unknown }",
+   "new": "row.id == id else { return .unknown }",
+   "expect": "killed",
+   "filter": "ProcessHelperActsTests/testWhatIsNotKnownIsNotNone",
+   "note": "sec-1, before the stable"
+  }
+ ]
+}
