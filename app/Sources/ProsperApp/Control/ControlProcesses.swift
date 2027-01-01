@@ -544,5 +544,6 @@ extension ControlRegistry {
         registerProcessReads(&r)
         registerProcessActs(&r)
         registerJobActs(&r)
+        registerProcessFiles(&r)   // #3633
     }
 }

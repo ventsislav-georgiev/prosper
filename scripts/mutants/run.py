@@ -438,7 +438,7 @@ EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 190, 1544: 140, 896: 125, 1570: 140
 # Days in which the nightly's rotation passes every list once (#2987). At 7 a day's slice had grown to over three times what
 # the night holds, and 506 of 842 lists never got a turn. By estimate 42 gives a mean of about 26000 s a day and leaves the
 # rest of 3 x 15000 s to changed lists. test_plan.py goes red when a day's slice no longer fits: then add 7 (49 since #3171, 56 now).
-ROTATION = 56
+ROTATION = 63
 
 
 def plan(pattern, shards, root=REPO, since=None, budget=0, day=None):

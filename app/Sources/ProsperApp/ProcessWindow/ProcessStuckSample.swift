@@ -5,7 +5,7 @@ import ProsperEngineKernel
 import StatsCore
 
 // #3103: one look at a program with Apple's `sample`, as the person and never as root, and what the window shows of it. The
-// names in a report are other people's words: they are cleaned once, here, and go to no log, setting or agent.
+// names in a report are other people's words: they are cleaned once, here, and go to no log or setting; to an agent only after the person's yes (#3633).
 
 /// A report as rows; made off the main thread.
 struct ProcessStuckResult: Sendable {

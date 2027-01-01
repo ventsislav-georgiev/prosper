@@ -8,7 +8,7 @@ shards (max 4 jobs) holds; the rest is deferred and listed. `--plan --budget S` 
 seconds each, estimated from `EST_LIST` and `EST_MUTANT` in run.py (`EST_MUTANT_OF` holds the per-list times observed slower than that).
 
 Rotation slice: a list's turn is the UTC day whose number (Python's `date.toordinal()`)
-leaves the same rest by `ROTATION` (56, in run.py) as the entry number of its file name, so
+leaves the same rest by `ROTATION` (63, in run.py) as the entry number of its file name, so
 every list runs at least once in 56 days. `test_plan.py` (a step of test.yml) goes red when a
 day's slice no longer fits into the night: then raise `ROTATION` by 7. The plan never
 schedules more than shards x budget by estimate; in order of priority it takes lists with a broken anchor (an `old` no longer exactly once), then

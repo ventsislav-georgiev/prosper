@@ -1,6 +1,6 @@
 # Mutation checks (#1578): scripts/mutants/run.py runs the lists in
 # scripts/mutants/lists/ (format in scripts/mutants/README.md). Every night, the same 7 days a week: the
-# lists whose files changed in the last 25 h plus the day's rotation slice (every list once in 56 days, see README), in
+# lists whose files changed in the last 25 h plus the day's rotation slice (every list once in 63 days, see README), in
 # ONE wave of at most 3 shards (#1884; operator 2026-11-19: the full run was too slow), each sized by
 # estimated time (run.py EST_LIST/EST_MUTANT) to fit the step's --budget; order: broken anchor, the slice, changed list JSON, other changed
 # lists (README); what does not fit waits for its rotation day. workflow_dispatch: the given glob, one wave of at most 4 shards (overflow deferred). Per list the filter
