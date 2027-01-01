@@ -15,7 +15,7 @@
             "name": "m2_the_lab_closes_while_it_writes",
             "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift",
             "old": "guard let writing, writing.sheet.model.isAtWork else { return true }",
-            "new": "guard let writing, writing.sheet.model.isAtWork, writing.sheet.isRestorable else { return true }",
+            "new": "guard let writing, writing.sheet.model.phase == .puttingBack else { return true }",
             "expect": "killed",
             "filter": "ProcessLabLargeWriteTests/testTheLabSaysNoToClosingWhileItWritesAndPutsBack",
             "note": "QA, f1"
@@ -46,6 +46,15 @@
             "expect": "killed",
             "filter": "ProcessLabLargeWriteTests/testAnOldQuestionForAFileIsOverWithItsWindow",
             "note": "QA, n2"
+        },
+        {
+            "name": "m6_a_cancel_during_the_last_question_is_lost",
+            "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+            "old": "        if stop == nil, isStopping { stop = \"Cancelled.\" }\n",
+            "new": "",
+            "expect": "killed",
+            "filter": "ProcessLabLargeWriteTests/testACancelWhileTheLastBytesAreWrittenPutsBackToo",
+            "note": "sec-1"
         }
     ]
 }
