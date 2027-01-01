@@ -28,7 +28,7 @@
      "expect": "killed", "filter": "ProcessHelperSwitchTests/testWhichRuleIsOurs", "note": "compares dictionaries only"},
     {"name": "m9_two_dialogs", "file": "app/Sources/ProcessHelperCore/HelperQuestions.swift",
      "old": "        guard !isAsking else { return .busy }\n", "new": "",
-     "expect": "killed", "filter": "ProcessHelperSwitchTests/testABusyFormIsNotedToo", "note": "the books alone"},
+     "expect": "killed", "filter": "ProcessHelperSwitchTests/testABusyFormIsNotUsedUp", "note": "the books alone"},
     {"name": "m10_no_pause_after_refusals", "file": "app/Sources/ProcessHelperCore/HelperQuestions.swift",
      "old": "now < lastRefusal || now - lastRefusal < Self.pause", "new": "now < lastRefusal",
      "expect": "killed", "filter": "ProcessHelperSwitchTests/testThreeRefusalsInARow", "note": "made-up macOS: no dialog"},

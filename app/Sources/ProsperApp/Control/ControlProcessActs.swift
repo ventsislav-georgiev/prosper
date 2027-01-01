@@ -102,7 +102,6 @@ enum ControlProcessActs {
         return KillProcessSupport.ruleRefusal(path: row.path, isOfMacOS: { _ in false }, isOfProsper: ProcessBackgroundCalls.isOfProsper)
     }
 
-
     /// dch, what runs directly in it (the agent of a session), and all above it.
     private static func holdsSessions(_ row: ProcessRow, _ rows: [ProcessRow]) -> Bool {
         rows.contains { $0.id.pid == row.parentPID && ProcessSessions.isDch($0) } || ([row] + FlatTree.branch(of: [row.id], in: rows)).contains(where: ProcessSessions.isDch)

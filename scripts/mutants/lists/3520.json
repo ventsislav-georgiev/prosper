@@ -34,6 +34,9 @@
      "expect": "killed", "filter": "DchWebActTests/testOnlyWhoMayLookMayAct"},
     {"name": "m11_a_key_tells_no_field", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "return .done(field: await self.fieldNow(phone), taken: false)   // Tab", "new": "return .done(field: nil, taken: false)   // Tab",
-     "expect": "killed", "filter": "WebDeviceActTests/testTextAndKeysGoIntoTheFieldOfTheTap"}
+     "expect": "killed", "filter": "WebDeviceActTests/testTextAndKeysGoIntoTheFieldOfTheTap"},
+    {"name": "m12_the_iphone_gives_away_what_the_mac_took", "file": "app/Sources/ProsperWebBlock/WebDeviceAct.swift",
+     "old": "{ count = input.phoneTook ?? count }", "new": "{ count = owner.taking.count }",
+     "expect": "killed", "filter": "WebDeviceActTests/testWhatIsTakenAtTheMacDuringAnActIsNotGivenBack"}
   ]
 }

@@ -453,6 +453,8 @@ enum WebStroke {
     private var phoneHas = false
     /// When the iPhone last used the page: for an agent the same as `last`, but no use at the Mac.
     private var phoneUsed: ContinuousClock.Instant?
+    /// The number of the taking by the newest act from there. What the person at the Mac takes while that act still runs has a higher one.
+    private(set) var phoneTook: Int?
 
     /// The person used the page at this Mac within the last 3 s, or still does.
     var isUsedHere: Bool {
@@ -479,6 +481,7 @@ enum WebStroke {
         if let no = await asks() { return no }
         if let no = phoneStops(phone) { return no }
         takesOver()
+        phoneTook = view?.guardian.block?.taking()?.count
         (events, phoneUsed) = (events + 1, now())
         // What an agent does right now ends at its next step.
         let end = ContinuousClock.now + .seconds(3)

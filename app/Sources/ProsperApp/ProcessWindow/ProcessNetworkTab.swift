@@ -331,7 +331,8 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
                 book = FlowRateBook()           // the next rate would be that of the whole time between
             }
             if isSeen, state == .late, reading == nil { state = .paused }
-            if isBack, isNaming { remake() }            // names that had not come when it was left are asked for once more
+            // Names that had not come when it was left are asked for once more, and facts may have been turned off meanwhile.
+            if isBack, isNaming || hadOthers { remake() }
             return
         }
         if !wasOn { ask() } else if waiting != nil { wait() }

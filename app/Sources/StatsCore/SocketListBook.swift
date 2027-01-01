@@ -94,7 +94,7 @@ public final class SocketListBook: @unchecked Sendable {        // everything mu
     public func rest() {
         lock.withLock {
             round += 1          // an answer that is on its way would begin a rate
-            (last, since) = (nil, Self.readings)
+            (last, since, missedAt) = (nil, Self.readings, nil)
         }
     }
     /// The window closes, or it is off.

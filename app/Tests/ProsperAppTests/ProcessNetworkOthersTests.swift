@@ -105,6 +105,21 @@ final class ProcessNetworkOthersTests: XCTestCase {
         XCTAssertEqual(s.live.field(length: 0).text, "5 connections, not those of the system and other users")
     }
 
+    /// Turned off while the tab is paused and left: its rows are not there any more when it is opened again.
+    func testTurnedOffWhileItIsPausedAndLeft() async throws {
+        let helper = SocketFeed(), s = try await stage(helper)
+        give(helper)
+        s.live.ask()
+        await eventually("they came") { s.list.visible.count == 7 && !s.live.isReading }
+        s.model.togglePause()
+        s.model.frame.change { $0.tab = ProcessTab.processes.name }
+        await s.settle()
+        helper.isOn = false
+        s.model.frame.change { $0.tab = ProcessTab.network.name }
+        await eventually("they went") { s.list.visible.count == 5 }
+        XCTAssertEqual(s.list.visible.count { $0.mark != nil }, 0)
+    }
+
     func testRefusedIsAsBefore() async throws {
         let helper = SocketFeed(), s = try await stage(helper)
         helper.answer = ProcessHelperAnswer(result: 5)

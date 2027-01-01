@@ -252,7 +252,10 @@ extension WebBlockCommands {
         case .give: .stale
         }
         guard case .done(let field, _) = answer, owners[id] === owner else { return answer }
-        owner.phoneTold = owner.taking.isOn ? (device, owner.taking.count) : nil
+        // A scroll takes nothing. Of the others only what they took: the Mac may have been used while they ran.
+        var count = owner.taking.count
+        if case .scroll = act.what {} else { count = input.phoneTook ?? count }
+        owner.phoneTold = owner.taking.isOn ? (device, count) : nil
         return .done(field: field, taken: owner.taking.isOn)
     }
 }

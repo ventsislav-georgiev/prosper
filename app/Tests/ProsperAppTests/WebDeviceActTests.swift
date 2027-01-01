@@ -384,6 +384,22 @@ import XCTest
         XCTAssertEqual(now, .done(field: nil, taken: false))
     }
 
+    /// A press at the Mac while a tap still runs: the page is that person's, and the iPhone does not give it away.
+    func testWhatIsTakenAtTheMacDuringAnActIsNotGivenBack() async throws {
+        let r = try await rig(), place = await at(r, "b")
+        r.during = {
+            guard r.input.running, r.input.phoneActs else { return }
+            r.during = nil
+            r.input.takesOver()
+        }
+        let tap = await r.act(.tap(place))
+        XCTAssertTrue(r.during == nil, "there was no wait")
+        XCTAssertEqual(tap, .done(field: WebDeviceField.none, taken: true))
+        let given = await r.act(.give)
+        XCTAssertEqual(given, .stale)
+        XCTAssertEqual(r.taking?.isOn, true)
+    }
+
     /// A command of an agent that runs ends at its next step, and only then the tap goes.
     func testATapEndsWhatAnAgentDoes() async throws {
         let r = try await rig(), ref = Self.ref("Notes", in: try await r.send("web.snapshot")), place = await at(r, "b"), answer = WebBox<WebDeviceActed?>(nil)

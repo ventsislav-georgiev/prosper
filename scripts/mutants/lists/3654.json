@@ -107,7 +107,7 @@
    "old": "guard let parent = programs[row.parentPID], !parent.id.isLater(than: row.id) else",
    "new": "guard let parent = programs[row.parentPID] else",
    "expect": "killed",
-   "filter": "ProcessHelperActsTests/testWhatIsNotKnownIsNotNone",
+   "filter": "ProcessHelperEyesTests/testWhatIsNotKnownIsNotNone",
    "note": "sec-1, before the stable"
   },
   {
@@ -116,7 +116,7 @@
    "old": "row.id == id, !row.hasEnded else { return .unknown }",
    "new": "row.id == id else { return .unknown }",
    "expect": "killed",
-   "filter": "ProcessHelperActsTests/testWhatIsNotKnownIsNotNone",
+   "filter": "ProcessHelperEyesTests/testWhatIsNotKnownIsNotNone",
    "note": "sec-1, before the stable"
   }
  ]

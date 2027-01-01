@@ -1238,6 +1238,7 @@ A refusal is 0x13 and the close as for `look`; `bad_request` also for a place ou
 tap or a key can still reach the page.
 
 - **`mark`** is good for one field alone, while it has the focus and is of the same kind. Every tap and every key answers with a new one and ends the one before, so after `tab` the next text goes on with the mark of that answer.
+- **An `act` without a reply** may have been done. Never send it again: show the newest picture and let the person decide.
 - **Beside a `look`:** an `act` may be sent while a `look` of the same connection waits. Its reply has `act`, so the two cannot be taken for one another; the next
   picture follows at once. One `act` at a time: a second gets 0x13 with the code `busy`, and the connection goes on.
 - **Taking over.** A tap, a text or a key takes the page from the agent like a click at the Mac; a scroll does not. Only `give` or the person at the Mac gives it back, closing the

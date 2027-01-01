@@ -8,7 +8,8 @@
   {"name": "two-readings-at-once", "file": "app/Sources/StatsCore/FlowReader.swift", "old": "        line.turn.withLock {", "new": "        do {", "filter": "FlowReaderTests/testLeftOrLetGoDuringAReading", "expect": "killed"},
   {"name": "a-left-tab-keeps-it-open", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "            reader?.leave()\n            waiting?.cancel()", "new": "            waiting?.cancel()", "filter": "ProcessNetworkTabTests/testAnotherTabClosesWhatStaysOpen", "expect": "killed"},
   {"name": "one-reading-while-paused-keeps-it-open", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "if !isSeen || refresh.isPaused { reader.leave() }", "new": "", "filter": "ProcessNetworkTabTests/testItReadsOnlyWhileItIsSeen", "expect": "killed"},
-  {"name": "names-are-not-asked-for-again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "if isBack, isNaming { remake() }", "new": "_ = isBack", "filter": "ProcessNetworkTabTests/testNamesThatHadNotComeWhenItWasLeft", "expect": "killed"},
-  {"name": "a-slow-reading-has-other-ids", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "let answer = same.take(answer)", "new": "_ = same.take(answer)", "filter": "ProcessNetworkTabTests/testASlowReadingKeepsTheSelectionAndFirstSeen", "expect": "killed"}
- ]
+  {"name": "names-are-not-asked-for-again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "if isBack, isNaming || hadOthers { remake() }", "new": "_ = isBack", "filter": "ProcessNetworkTabTests/testNamesThatHadNotComeWhenItWasLeft", "expect": "killed"},
+  {"name": "a-slow-reading-has-other-ids", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "let answer = same.take(answer)", "new": "_ = same.take(answer)", "filter": "ProcessNetworkTabTests/testASlowReadingKeepsTheSelectionAndFirstSeen", "expect": "killed"},
+  {"name": "rows-of-others-outlive-the-switch", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift", "old": "if isBack, isNaming || hadOthers { remake() }", "new": "if isBack, isNaming { remake() }", "filter": "ProcessNetworkOthersTests/testTurnedOffWhileItIsPausedAndLeft", "expect": "killed"}
+  ]
 }
