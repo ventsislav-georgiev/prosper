@@ -390,6 +390,8 @@ final class PlainList: ObservableObject {
     var entries: ((_ rows: [PlainListRow]) -> [Main.Entry?])?
     /// #3169: after `entries`: those with a tick or a menu of their own.
     var items: ((_ rows: [PlainListRow]) -> [NSMenuItem])?
+    /// #3562: Command-Return. false: it is not for this list.
+    var onCommandReturn: ((_ rows: [PlainListRow]) -> Bool)?
     /// #3169: the tooltip of the first entry for these rows, above all why it is grey. nil: the one of `opening`.
     var openingHint: ((_ rows: [PlainListRow]) -> String?)?
     /// #3169: the Delete key while the list has the keys.
@@ -929,6 +931,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.dataSource = self
         table.delegate = self
         table.onCopy = { [weak self] in self?.copySelected() }
+        table.onCommandReturn = { [weak self] in self.map { $0.list.onCommandReturn?($0.selected()) == true } ?? false }
         table.onFind = { [weak list] in if list?.sets.panel == nil { list?.focusField?() } }
         table.onMenu = { [weak self] in self?.isHead($0) == true ? nil : self?.menu(row: $0, column: $1) }
         table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
@@ -1463,6 +1466,7 @@ final class PlainListTable: NSTableView {
     var onCopy: (() -> Void)?, onFind: (() -> Void)?
     /// nil: the selected row. false: the key is for somebody else.
     var onOpen: ((_ row: Int?) -> Bool)?
+    var onCommandReturn: (() -> Bool)?
     var onMenu: ((_ row: Int, _ column: Int) -> NSMenu?)?
     /// #3148: only in the main window, as in ProcessNSTableView.
     var onRefresh: (() -> Void)?, onPause: (() -> Void)?, onTab: ((_ back: Bool) -> Bool)?, takesKeys = false, onEscape: (() -> Bool)?
@@ -1518,6 +1522,8 @@ final class PlainListTable: NSTableView {
             if !event.isARepeat { onSave() }
             return true
         }
+        if window?.firstResponder === self, event.keyCode == 36 || event.keyCode == 76,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command, !event.isARepeat, onCommandReturn?() == true { return true }
         if window?.firstResponder === self, !event.isARepeat {
             if ProcessNSTableView.isCommand("c", event) { onCopy?(); return true }
             if ProcessNSTableView.isCommand("a", event) { selectAll(nil); return true }

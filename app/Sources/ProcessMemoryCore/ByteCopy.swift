@@ -13,11 +13,12 @@ public enum ByteCopy {
     public enum Form: CaseIterable, Sendable { case hex, numbers, text }
 
     /// `SeenBytes.limit` bytes at most. The rows are those of the view. Between two bytes stands a space, between two
-    /// numbers a tab.
-    public static func text(_ wanted: ClosedRange<UInt64>, as form: Form, code: ByteCode, layout: ByteLayout, seen: SeenBytes, locale: Locale) -> String {
+    /// numbers a tab. `sign`: how a place of the text column is written; nil: as it is copied.
+    public static func text(_ wanted: ClosedRange<UInt64>, as form: Form, code: ByteCode, layout: ByteLayout, seen: SeenBytes, locale: Locale,
+                            sign: ((ByteSign) -> String)? = nil) -> String {
         let low = layout.inside(wanted.lowerBound), high = layout.inside(wanted.upperBound)
         let range = low...low + min(high - low, UInt64(SeenBytes.limit - 1))
-        if form == .text { return signs(range, code, seen) }
+        if form == .text { return signs(range, code, seen, sign ?? \.copied) }
         let isBytes = form == .hex || layout.way == .hex1
         let rows = isBytes ? ByteLayout(span: range, way: .hex1, length: layout.length)
             : ByteLayout(span: layout.number(at: range.lowerBound).lowerBound...layout.number(at: range.upperBound).upperBound, way: layout.way, length: layout.length)
@@ -31,9 +32,9 @@ public enum ByteCopy {
     }
 
     /// As in the text column; a character that the range cuts is a dot for each byte that is left of it.
-    private static func signs(_ range: ClosedRange<UInt64>, _ code: ByteCode, _ seen: SeenBytes) -> String {
+    private static func signs(_ range: ClosedRange<UInt64>, _ code: ByteCode, _ seen: SeenBytes, _ sign: (ByteSign) -> String) -> String {
         let own = seen.over(range)
-        return own.bytes.indices.map { code.sign(at: range.lowerBound + UInt64($0), in: own).copied }.joined()
+        return own.bytes.indices.map { sign(code.sign(at: range.lowerBound + UInt64($0), in: own)) }.joined()
     }
 
     /// Bytes in hex: pairs of digits, together or apart, "0x" in front allowed.

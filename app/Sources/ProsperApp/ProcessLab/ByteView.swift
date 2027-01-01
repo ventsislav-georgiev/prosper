@@ -383,7 +383,7 @@ final class ByteView: NSView {
             if !text.isEmpty { all.append(right(text, layout.column(number: index), layout.way.width, isDim: text == "??")) }
         }
         for place in 0..<row.count {
-            let sign = model.code.sign(at: row.range.lowerBound + UInt64(place), in: seen), text = sign.shown
+            let sign = model.sign(at: row.range.lowerBound + UInt64(place), in: seen), text = sign.shown
             guard !text.isEmpty else { continue }
             var width = 1, isDim = true
             if case .text(_, let length) = sign { (width, isDim) = (length, false) }

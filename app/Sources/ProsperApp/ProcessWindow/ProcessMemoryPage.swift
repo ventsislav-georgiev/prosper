@@ -226,7 +226,12 @@ final class ProcessMemoryReader {
     /// The page is on screen, also after the program ended; the program is still read.
     var isOnPage: () -> Bool = { false }, isLive: () -> Bool = { false }
 
-    private var reading: MemoryMapReading?
+    private(set) var reading: MemoryMapReading?
+    /// #3562: the map of now, for a window that shows one of its regions.
+    var map: @Sendable () async -> MemoryMapReading? {
+        let id = id, read = read
+        return { await ProcessDetailWork.files { read(id) { true } }.value }
+    }
     private var visit = ProcessWanted(), isDue = true
     private(set) var isAsking = false
     private var isShowing = false, isShowWanted = false

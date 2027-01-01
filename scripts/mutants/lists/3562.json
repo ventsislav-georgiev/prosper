@@ -1,0 +1,70 @@
+{
+ "entry": 3562,
+ "filter": "ProcessBytesWindowTests",
+ "mutants": [
+  {
+   "name": "a-window-reads-the-memory-of-another-program",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "            guard desk.program?.isSame(program) == true, let reading = desk.reading else { return .failure(.over) }\n",
+   "new": "            guard let reading = desk.reading else { return .failure(.over) }\n",
+   "filter": "ProcessBytesWindowTests/testAnotherProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "all-windows-ask-at-once",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "            await before?.value\n",
+   "new": "",
+   "filter": "ProcessBytesWindowTests/testFiveWindowsAndOneForARegion",
+   "expect": "killed"
+  },
+  {
+   "name": "the-first-closed-window-ends-the-access-of-the-second",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesWindow.swift",
+   "old": "            desk.opened(entry.model)\n",
+   "new": "            if entry.window === entries.first?.window { desk.opened(entry.model) }\n",
+   "filter": "ProcessBytesWindowTests/testTheLastWindowEndsTheAccess",
+   "expect": "killed"
+  },
+  {
+   "name": "an-old-window-goes-to-a-region-it-cannot-read",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "        guard phase == .open else {\n",
+   "new": "        guard phase != .asking else {\n",
+   "filter": "ProcessBytesWindowTests/testWhatIsThereStaysAsOldUntilThePersonAsksAgain",
+   "expect": "killed"
+  },
+  {
+   "name": "go-to-takes-a-reserved-range",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "address - $0.address < $0.size && $0.use != .reserved }",
+   "new": "address - $0.address < $0.size }",
+   "filter": "ProcessBytesWindowTests/testGoTo",
+   "expect": "killed"
+  },
+  {
+   "name": "a-list-that-broke-off-says-gone",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "                if !new.isWhole, new.regions.last.map({ $0.address < region.address }) != false { return read() }\n",
+   "new": "",
+   "filter": "ProcessBytesWindowTests/testRefreshReadsAgainInPlace",
+   "expect": "killed"
+  },
+  {
+   "name": "refresh-keeps-the-old-bytes",
+   "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
+   "old": "        guard isDue || !seen.covers(shown) else { return }\n",
+   "new": "        guard !seen.covers(shown) else { return }\n",
+   "filter": "ProcessBytesWindowTests/testRefreshReadsAgainInPlace",
+   "expect": "killed"
+  },
+  {
+   "name": "a-sixth-window-opens",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesWindow.swift",
+   "old": "        guard entries.count < Self.most else { return Self.full }\n",
+   "new": "",
+   "filter": "ProcessBytesWindowTests/testFiveWindowsAndOneForARegion",
+   "expect": "killed"
+  }
+ ]
+}

@@ -77,8 +77,8 @@
   {
    "name": "m10_copy_without_the_mark",
    "file": "app/Sources/ProsperApp/ProcessLab/ByteViewModel.swift",
-   "old": "layout: layout, seen: has, locale: locale)], isSecret: true)",
-   "new": "layout: layout, seen: has, locale: locale)], isSecret: false)",
+   "old": "layout: layout, seen: has, locale: locale, sign: sign)], isSecret: true)",
+   "new": "layout: layout, seen: has, locale: locale, sign: sign)], isSecret: false)",
    "filter": "ByteViewTests/testCopyAndItsMenu",
    "expect": "killed"
   }

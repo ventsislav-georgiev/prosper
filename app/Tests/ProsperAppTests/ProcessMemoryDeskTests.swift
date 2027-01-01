@@ -199,7 +199,6 @@ final class ProcessMemoryDeskTests: XCTestCase {
             if isOpen { await r.opened() } else { await r.ask() }
             r.lock()
             r.assertOver(.locked)
-            XCTAssertEqual(r.desk?.isFinishing, false)
             await r.say(.opened)
             r.assertOver(.locked)
             await r.assertOpensAgain()
@@ -212,62 +211,26 @@ final class ProcessMemoryDeskTests: XCTestCase {
         XCTAssertEqual(r.said, [])
     }
 
-    /// The look for texts that the person started goes on to its end. Nothing else is read, also by a window that kept the reader.
-    func testALockWhileTextsAreLookedForLetsThatFinishAndNothingElse() async {
-        for news in [MemoryNews.textsFound(MemoryTextsFound(number: 1, count: 3, end: .done)), .textsStopped(number: 1, .unreadable)] {
-            let r = Rig()
-            await r.opened()
-            r.lookForTexts()
-            let kept = r.desk?.reading
-            r.lock()
-            XCTAssertEqual(r.state, .over(.locked))
-            XCTAssertTrue(r.desk?.reading == nil)
-            XCTAssertEqual(r.desk?.isFinishing, true)
-            XCTAssertEqual(r.said, [["start"]])
-            let heard = Heard()
-            kept?.values([MemorySpot(address: 1, count: 1)]) { heard.add($0) }
-            kept?.regions(.usual, from: 0) { heard.add($0) }
-            kept?.texts(number: 1, from: 0, count: 1) { heard.add($0) }
-            kept?.findTexts(MemoryTextsWish(number: 2)) { heard.add($0) }
-            XCTAssertEqual(heard.refused, [.over, .over, .over, .over])
-            XCTAssertEqual(made(r, 0).tool.asked.count, 1, "only the look")
-            let progress = MemoryNews.textsProgress(MemoryTextsProgress(number: 1, done: 1, all: 2, texts: 1))
-            await r.say(progress)
-            XCTAssertEqual(r.said, [["start"]])
-            await r.say(news)
-            XCTAssertEqual(r.made.news, [progress, news], "how it ended is told")
-            XCTAssertEqual(r.desk?.isFinishing, false)
-            r.assertOver(.locked)
-            await r.assertOpensAgain()
-        }
-    }
-
-    /// What is finishing at a lock ends at once by everything that ends an open program, and by its own last word.
-    func testWhatIsFinishingEndsToo() async {
-        let ways: [(String, @MainActor (Rig, NSObject) async -> Void)] = [
-            ("the last window", { r, window in r.desk?.closed(window) }),
-            ("the switch", { r, _ in r.desk?.turn(on: false) }),
-            ("the extension", { r, _ in r.desk?.isLive = false }),
-            ("a new program", { r, _ in XCTAssertTrue(r.desk?.open(LabSessionRig.program(8)) == nil) }),
-        ]
-        for (name, way) in ways {
-            let r = Rig(), window = NSObject()
-            r.desk?.opened(window)
-            await r.opened()
-            r.lookForTexts()
-            r.lock()
-            XCTAssertEqual(r.said, [["start"]], name)
-            await way(r, window)
-            XCTAssertEqual(r.desk?.isFinishing, false, name)
-            XCTAssertEqual(made(r, 0).tool.said, ["start", "stop"], name)
-        }
+    /// #3562: what it found could not be read any more, so a look for texts ends like everything else, also for a window that kept the reader.
+    func testALockWhileTextsAreLookedForEndsThatToo() async {
         let r = Rig()
         await r.opened()
         r.lookForTexts()
+        let kept = r.desk?.reading
         r.lock()
-        await r.say(.over(MemoryOver(.ended, "")))
-        XCTAssertEqual(r.desk?.isFinishing, false)
-        XCTAssertEqual(r.state, .over(.locked))
+        r.assertOver(.locked)
+        let heard = Heard()
+        kept?.values([MemorySpot(address: 1, count: 1)]) { heard.add($0) }
+        kept?.regions(.usual, from: 0) { heard.add($0) }
+        kept?.texts(number: 1, from: 0, count: 1) { heard.add($0) }
+        kept?.findTexts(MemoryTextsWish(number: 2)) { heard.add($0) }
+        kept?.stopTexts(keeps: true) { heard.add($0) }
+        XCTAssertEqual(heard.refused, [.over, .over, .over, .over, .over])
+        XCTAssertEqual(made(r, 0).tool.asked.count, 1, "only the look, before the lock")
+        await r.say(.textsFound(MemoryTextsFound(number: 1, count: 3, end: .done)))
+        XCTAssertEqual(r.made.news, [], "its number is told to nobody")
+        r.assertOver(.locked)
+        await r.assertOpensAgain()
     }
 
     /// A look that ended, or that the tool refused, holds nothing up.

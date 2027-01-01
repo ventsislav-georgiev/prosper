@@ -74,9 +74,6 @@ final class ProcessMemoryDesk: ObservableObject {
     /// A late word of an earlier opening has another number.
     private typealias Opening = (number: Int, access: ProcessMemoryAccess)
     private var opening: Opening?
-    /// The access has ended at a lock, and only the look for texts that the person had started goes on.
-    @Published private var finishing: Opening?
-    var isFinishing: Bool { finishing != nil }
     private var last = 0
     private var watch: AnyObject?
     private var windows: Set<ObjectIdentifier> = []
@@ -92,13 +89,12 @@ final class ProcessMemoryDesk: ObservableObject {
         if tools.turns.isTaken { return Self.labHasOne }
         last += 1
         let mine = last
-        let watch = tools.watch { [weak self] in self?.end(.locked, finishes: true) }
+        let watch = tools.watch { [weak self] in self?.end(.locked) }
         if tools.isLocked() { return Self.isLocked }       // after the watch: what changes from here on is heard
         let access = tools.make(new, { [weak self] news in
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.hear(news, mine) } }
         }, { [weak self] in if self?.opening?.number == mine { self?.end(.lab) } })
         guard let access else { return Self.isGone }
-        letGo()
         (self.watch, program, opening) = (watch, new, (mine, access))
         state = .asking
         access.start()
@@ -109,7 +105,6 @@ final class ProcessMemoryDesk: ObservableObject {
     func cancel() { if state == .asking { end(.cancelled) } }
 
     private func hear(_ news: MemoryNews, _ number: Int) {
-        if let finishing, finishing.number == number { return hearFinishing(news, finishing.access) }
         guard let opening, opening.number == number else { return }
         switch news {
         case .opened:
@@ -126,36 +121,21 @@ final class ProcessMemoryDesk: ObservableObject {
 
     // MARK: the ends
 
-    /// nil: nobody looks at it any more. `finishes`: a look for texts may go on to its end, and only that.
-    private func end(_ reason: Reason?, finishes: Bool = false) {
-        if !finishes { letGo() }
+    /// nil: nobody looks at it any more. A look for texts that runs ends too (#3562).
+    private func end(_ reason: Reason?) {
         guard let ending = opening else {
             if reason == nil { rest(.closed) }
             return
         }
         opening = nil
         ending.access.reading.endAccess()
-        if finishes, state == .open, ending.access.reading.isLooking { finishing = ending } else { ending.access.stop() }
+        ending.access.stop()
         rest(reason.map { .over($0) } ?? .closed)
     }
     private func rest(_ new: State) {
         (watch, reading) = (nil, nil)
         if new == .closed { program = nil }
         if state != new { state = new }
-    }
-
-    private func hearFinishing(_ news: MemoryNews, _ access: ProcessMemoryAccess) {
-        switch news {
-        case .over: finishing = nil
-        case .textsProgress, .textsFound, .textsStopped:
-            if !access.reading.isLooking { letGo() }
-            onTexts?(news)
-        default: break
-        }
-    }
-    private func letGo() {
-        finishing?.access.stop()
-        finishing = nil
     }
 
     /// A window that shows the memory of the program, or says why it cannot. With the last one everything ends.

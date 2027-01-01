@@ -85,7 +85,7 @@ final class ProcessInspectorMemoryPanelTests: XCTestCase {
     func testWhatThePanelSays() {
         XCTAssertEqual(ProcessMemoryPanel.box, "Let me look into the memory of a program")
         XCTAssertEqual(ProcessMemoryPanel.about, [
-            "Prosper asks you for each program. No agent can ask for this. An agent that may look at your screen sees what these windows show.",
+            "Prosper asks you for each program. No agent can ask for this. An agent that may look at your screen sees what these windows show, and one that may click can use them.",
             "macOS may ask for your password too. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
         ])
     }

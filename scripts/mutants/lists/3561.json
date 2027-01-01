@@ -13,8 +13,8 @@
   {
    "name": "a-lock-does-not-stop-the-tool",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
-   "old": "        if finishes, state == .open, ending.access.reading.isLooking {",
-   "new": "        if finishes, state == .open {",
+   "old": "        ending.access.stop()\n",
+   "new": "",
    "filter": "ProcessMemoryDeskTests/testALockWhileItAsksAndWhileItIsOpen",
    "expect": "killed"
   },
@@ -23,15 +23,7 @@
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
    "old": "        ending.access.reading.endAccess()\n",
    "new": "",
-   "filter": "ProcessMemoryDeskTests/testALockWhileTextsAreLookedForLetsThatFinishAndNothingElse",
-   "expect": "killed"
-  },
-  {
-   "name": "what-finishes-never-ends",
-   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
-   "old": "            if !access.reading.isLooking { letGo() }\n",
-   "new": "",
-   "filter": "ProcessMemoryDeskTests/testALockWhileTextsAreLookedForLetsThatFinishAndNothingElse",
+   "filter": "ProcessMemoryDeskTests/testALockWhileTextsAreLookedForEndsThatToo",
    "expect": "killed"
   },
   {

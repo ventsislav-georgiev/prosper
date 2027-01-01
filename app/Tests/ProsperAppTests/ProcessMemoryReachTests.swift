@@ -43,7 +43,7 @@ final class ProcessMemoryReachTests: XCTestCase {
 
         let text = try XCTUnwrap(code("ProcessMemoryCore")["MemoryReading.swift"])
         XCTAssertEqual(text.matches(of: /package (?:final )?(?:func|var|let|init|static|class|typealias)\??\W*(\w*)/).map { String($0.1) },
-                       ["MemoryReading", "Answer", "news", "regions", "values", "findTexts", "stopTexts", "texts", "isLooking", "endAccess"], "a name more needs a thought")
+                       ["MemoryReading", "Answer", "news", "regions", "values", "findTexts", "stopTexts", "texts", "endAccess"], "a name more needs a thought")
         XCTAssertEqual(text.matches(of: /ask\(\.(\w+)/).map { String($0.1) }, ["regions", "values", "findTexts", "stopTexts", "texts"])
         XCTAssertTrue(text.contains("    private let tool: any MemoryTool\n"))
     }
@@ -78,7 +78,7 @@ final class ProcessMemoryReachTests: XCTestCase {
     @MainActor func testNothingAsksTheToolByAClockOrFromAHiddenWindow() async throws {
         let all = try code("ProsperApp"), clocks = #/Timer\b|TimelineView|asyncAfter|\.sleep\(|DispatchSource|CADisplayLink|ProcessLabClock|\.repeats|NSBackgroundActivityScheduler/#
         let readers = all.filter { $0.value.contains(#/\bMemoryReading\b|(?:desk|memory)\??\.reading\b/#) && $0.key != "ProcessLab/ProcessLabTool.swift" }
-        XCTAssertEqual(readers.keys.sorted(), ["ProcessWindow/ProcessMemoryDesk.swift"])
+        XCTAssertEqual(readers.keys.sorted(), ["ProcessWindow/ProcessBytesModel.swift", "ProcessWindow/ProcessMemoryDesk.swift"])
         for (file, text) in readers { XCTAssertFalse(text.contains(clocks), file) }
         XCTAssertTrue(try XCTUnwrap(all["ProcessLab/ProcessLabTool.swift"]).contains(clocks), "control: the door waits two seconds for the sessions, before there is a tool")
         // And the desk itself asks nothing, open and left alone.
@@ -104,7 +104,7 @@ final class ProcessMemoryReachTests: XCTestCase {
     func testWhoReachesTheSwitch() throws {
         let all = try code(), window = "ProsperApp/ProcessWindow/"
         XCTAssertEqual(Set(all.filter { $0.value.contains(#/ProcessMemoryDesk|ProcessMemoryPanel|openMemory\(|memoryContents|processInspectorMemory\b/#) }.keys),
-                       Set(["ProcessMemoryDesk", "ProcessMemoryPanel", "ProcessColumnChoice", "ProcessColumnChooser", "ProcessCommands", "ProcessFrame", "ProcessDetailWindow",
+                       Set(["ProcessMemoryDesk", "ProcessMemoryPanel", "ProcessBytesModel", "ProcessBytesWindow", "ProcessBytesWays", "ProcessColumnChoice", "ProcessColumnChooser", "ProcessCommands", "ProcessFrame", "ProcessDetailWindow",
                             "ProcessInspectorWindow"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift", "ProsperApp/ProcessLab/ProcessLabTool.swift"]))
         XCTAssertEqual(all.filter { $0.value.contains(#/(?:desk|memory)\??\.turn\(on:/#) }.keys.sorted(), [window + "ProcessMemoryPanel.swift"], "only the check box")
         XCTAssertEqual(all.filter { $0.value.contains("processInspectorMemory = $0") }.keys.sorted(), [window + "ProcessMemoryDesk.swift"])

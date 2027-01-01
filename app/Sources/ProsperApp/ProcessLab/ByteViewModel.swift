@@ -58,6 +58,8 @@ final class ByteViewModel: ObservableObject {
     private var columns = 0
     /// Where the person scrolled to; another row length begins with the row of this address and does not drift.
     private var topAddress: UInt64
+    /// #3562: what is on screen is read once more, though it is there.
+    private var isDue = false
     private var reading: Task<Void, Never>?, copying: Task<Void, Never>?
     /// The chosen number was not read yet when it was said.
     private var owesValue = false
@@ -84,6 +86,11 @@ final class ByteViewModel: ObservableObject {
     var watchKeys: () -> @MainActor () -> Bool = { { false } }
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var isOnScreen: () -> Bool = { false }
+    /// #3562: set by the Process Inspector, which shows a text and copies it as shown: these signs are a dot, as is a byte that cannot be
+    /// read, and accents stay apart. Who holds such a view says itself why nothing is read any more. Nil: as the lab has it.
+    var isUnseen: (@Sendable (Unicode.Scalar) -> Bool)?
+    /// #3562: bytes came, from a reading and not from a write.
+    var onRead: () -> Void = {}
     /// #3453: opens the window of structures at an address. Nil until a window shows this view: then the menu has it.
     var onStructure: ((UInt64) -> Void)?
     var popUp: (NSMenu, NSView) -> Void = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
@@ -205,14 +212,41 @@ final class ByteViewModel: ObservableObject {
 
     // MARK: Reading
 
+    /// #3562: nothing may be read any more. What is there stays, until `refresh`.
+    func rest() {
+        reading?.cancel()
+        (reading, isDue) = (nil, false)
+        endCopy()
+        if !isGone { isGone = true }
+        onChange()
+    }
+
+    /// #3562: reads what is on screen once more, and the rest when it is scrolled to. What is there stays until the answer comes. Covered,
+    /// it waits until it is seen.
+    func refresh() {
+        reading?.cancel()
+        (reading, isDue) = (nil, true)
+        if isGone { isGone = false }
+        ask()
+    }
+
+    /// A place of the text column as this view shows it.
+    func sign(at address: UInt64, in seen: SeenBytes) -> ByteSign { Self.sign(code.sign(at: address, in: seen), isUnseen) }
+    nonisolated private static func sign(_ sign: ByteSign, _ isUnseen: (@Sendable (Unicode.Scalar) -> Bool)?) -> ByteSign {
+        guard let isUnseen else { return sign }
+        if case .text(let text, let length) = sign, text.unicodeScalars.contains(where: isUnseen) { return .strange(length: length) }
+        return sign == .hole ? .none : sign
+    }
+
     /// Reads what is on screen, with a screen before and behind it, if a byte of it is not there yet.
     func ask() {
         keepTime()
         guard reading == nil, !isGone, !isEnded, rows > 0, isOnScreen() else { return }
         let last = ByteLayout.moved(top, by: rows, last: layout.lastRow)
-        guard !seen.covers(shown) else { return }
+        guard isDue || !seen.covers(shown) else { return }
         var wanted = range(ByteLayout.moved(top, by: -rows, last: layout.lastRow), ByteLayout.moved(last, by: rows, last: layout.lastRow))
-        if wanted.upperBound - wanted.lowerBound >= most { wanted = shown }
+        if wanted.upperBound - wanted.lowerBound >= most || isDue { wanted = shown }
+        isDue = false
         read(wanted)
     }
 
@@ -278,6 +312,7 @@ final class ByteViewModel: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             reading = nil
             if let answer { take(answer.over(wanted)) } else { isGone = true }
+            if answer != nil { onRead() }
             // Moved on meanwhile: then it asks again.
             if clock == nil || isGone { changed() } else { ask() }
             if isGone { onGone() }
@@ -350,7 +385,7 @@ final class ByteViewModel: ObservableObject {
         guard isOnScreen(), row >= top, row - top <= UInt64(rows) else { return owesValue = false }
         guard isGone || value != "" else { return }
         owesValue = false
-        say(isGone ? status : spoken)
+        say(saysEnd ? status : spoken)
     }
 
     /// The text of the one chosen number, empty while it is not read. Nil: more than one, or none.
@@ -360,13 +395,14 @@ final class ByteViewModel: ObservableObject {
         return layout.text(layout.place(of: selection.head.lowerBound) / way.size, of: row, in: seen, locale: locale)
     }
 
+    private var saysEnd: Bool { isGone && isUnseen == nil }
     /// The line below the bytes.
     var status: String {
-        let parts = [isGone ? "The program has ended." : nil, problem, typedWords ?? selected].compactMap { $0 }
+        let parts = [saysEnd ? "The program has ended." : nil, problem, typedWords ?? selected].compactMap { $0 }
         return parts.joined(separator: " ")
     }
     private var selected: String? {
-        guard let selection else { return isGone ? nil : "Nothing is selected." }
+        guard let selection else { return saysEnd ? nil : "Nothing is selected." }
         let range = selection.range, count = selection.count.map { $0 == 1 ? "1 byte" : "\($0.formatted(.number.locale(locale))) bytes" } ?? "every address"
         if range.lowerBound == range.upperBound { return "\(layout.text(address: range.lowerBound)), \(count)" }
         return "\(layout.text(address: range.lowerBound)) to \(layout.text(address: range.upperBound)), \(count)"
@@ -380,7 +416,7 @@ final class ByteViewModel: ObservableObject {
         let row = layout.row(number), seen = shownBytes
         let numbers = (0..<layout.numbers).filter { ($0 + 1) * way.size > row.lead && $0 * way.size < row.lead + row.count }
             .map { Self.word(layout.text($0, of: row, in: seen, locale: locale)) }
-        let text = (0..<row.count).map { code.sign(at: row.range.lowerBound + UInt64($0), in: seen).shown }.joined()
+        let text = (0..<row.count).map { sign(at: row.range.lowerBound + UInt64($0), in: seen).shown }.joined()
         let far = layout.distance(to: row.range.lowerBound).map { ", \($0)" } ?? ""
         let new = marks.isEmpty ? 0 : (0..<row.count).count { mark(at: row.range.lowerBound + UInt64($0)) != nil }
         let typed = (0..<row.count).count { isTyped(row.range.lowerBound + UInt64($0)) }, others = differences.filter(row.range.contains).count
@@ -407,9 +443,11 @@ final class ByteViewModel: ObservableObject {
         }
         problem = nil
         let source = source, code = code, layout = layout, locale = locale, before = Pasteboard.general.changeCount
-        let has = seen.covers(range) ? seen : nil
+        var asShown: (@Sendable (ByteSign) -> String)?
+        if let isUnseen { asShown = { Self.sign($0, isUnseen).shown } }
+        let has = seen.covers(range) ? seen : nil, sign = asShown
         if let has, range.upperBound - range.lowerBound < 4_096 {
-            return PlainListController.put([ByteCopy.text(range, as: form, code: code, layout: layout, seen: has, locale: locale)], isSecret: true)
+            return PlainListController.put([ByteCopy.text(range, as: form, code: code, layout: layout, seen: has, locale: locale, sign: sign)], isSecret: true)
         }
         guard has != nil || !isGone else {
             problem = "It cannot be read any more."
@@ -420,7 +458,7 @@ final class ByteViewModel: ObservableObject {
                 var found = has
                 if found == nil { found = await source.read(range) }
                 guard !Task.isCancelled else { return nil }
-                return found.map { ByteCopy.text(range, as: form, code: code, layout: layout, seen: $0, locale: locale) }
+                return found.map { ByteCopy.text(range, as: form, code: code, layout: layout, seen: $0, locale: locale, sign: sign) }
             }
             guard let self, !Task.isCancelled else { return }
             copying = nil
