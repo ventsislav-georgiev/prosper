@@ -65,6 +65,30 @@
       "new": "pointersNo = nil",
       "filter": "ProcessLabStartsTests/testAFullDiskIsNotSaidOfTheNextRefusal",
       "expect": "killed"
+    },
+    {
+      "name": "the-rest-outlives-its-starts",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "                if rest?.isOfStarts == true { rest = nil }\n",
+      "new": "",
+      "filter": "ProcessMemoryToolStartsTests/testTheRestOfASearchWithStartsGoesWhenTheyAreForgotten",
+      "expect": "killed"
+    },
+    {
+      "name": "a-late-end-leaves-a-rest-of-forgotten-starts",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "            if wasForgotten, rest?.isOfStarts == true { rest = nil }\n",
+      "new": "",
+      "filter": "ProcessMemoryToolStartsTests/testASearchWithStartsThatEndsAfterTheyWereForgottenKeepsNoRest",
+      "expect": "killed"
+    },
+    {
+      "name": "go-on-for-a-rest-of-forgotten-starts",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "(nil, nil, false, false, false, false, searched)",
+      "new": "(nil, nil, false, false, false, false, wasMine ? searched : [])",
+      "filter": "ProcessLabStartsTests/testForgettingWhileItSearchesOffersNoGoOn",
+      "expect": "killed"
     }
   ]
 }

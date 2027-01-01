@@ -208,8 +208,8 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             // A broken pointer is 0, so paths through one would all "lead" there, and a wrong address would throw away every path.
             guard try source.isThere(address) else { return .refused(.notInMemory) }
             return paths.check(for: address, in: source, onNews: onScanEnd) ? .started : .refused(paths.running ?? .noPaths)
-        case .letGoStarts:
-            paths.letGoOfStarts()
+        case .letGoStarts(let restToo):
+            paths.letGoOfStarts(restToo: restToo)
             return .forgotten
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }

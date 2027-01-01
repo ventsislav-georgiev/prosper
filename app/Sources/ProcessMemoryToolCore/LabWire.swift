@@ -155,7 +155,7 @@ package enum LabWire {
         case .takeStart(let number, let address, let handed): [27] + bytes(number) + bytes(address) + bytes(handed.size)
         case .takePaths(let handed): [28] + bytes(handed.size)
         case .checkPaths(let address): [29] + bytes(address)
-        case .letGoStarts: [30]
+        case .letGoStarts(let restToo): [30, restToo ? 1 : 0]
         case .pathsGoOn(let starts): [31, UInt8(clamping: starts.count)] + starts.flatMap { bytes($0) }
         }
     }
@@ -636,7 +636,7 @@ private struct LabParts: SizesOnly {
         case 27: return .takeStart(try number(UInt32.self), address: try number(UInt64.self), try handed())
         case 28: return .takePaths(try handed())
         case 29: return .checkPaths(try number(UInt64.self))
-        case 30: return .letGoStarts
+        case 30: return .letGoStarts(restToo: try flag())
         case 31: return .pathsGoOn(starts: try starts())
         default: throw .payload
         }

@@ -187,7 +187,7 @@ final class ProcessMemoryToolOnlyReadingTests: XCTestCase {
             case .takePaths: .takePaths(start)
             case .checkPaths: .checkPaths(place)
             case .pathsGoOn: .pathsGoOn()
-            case .letGoStarts: .letGoStarts
+            case .letGoStarts: .letGoStarts(restToo: true)
             }
         }
     }

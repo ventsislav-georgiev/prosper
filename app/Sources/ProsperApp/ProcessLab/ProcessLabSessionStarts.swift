@@ -53,8 +53,9 @@ final class ProcessLabStartsDoor {
         return nil
     }
 
-    /// Whatever the tool still has of saved starts goes too. Nobody waits for it.
-    func letGo() { session?.startsTool?.tool.letGoStarts { _ in } }
+    /// Whatever the tool still has of saved starts goes too. Nobody waits for it. #3682: `restToo`: the person forgot them, so what a stopped search
+    /// with them has left goes as well. Without that it can still go on.
+    func letGo(restToo: Bool = false) { session?.startsTool?.tool.letGoStarts(restToo: restToo) { _ in } }
 
     /// Ends a taking or the check, and nothing else. The tool has one cancel for whatever runs, so it does not hear of this one while a search for a
     /// value, a look for texts or a map runs there. A list that it takes all the same is let go by whoever asked. A check never runs beside those:

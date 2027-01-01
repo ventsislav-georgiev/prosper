@@ -151,6 +151,97 @@ final class ProcessMemoryToolStartsTests: XCTestCase {
         XCTAssertEqual(rig.work.paths.found?.results.starts, 2)
     }
 
+    /// #3682: stopped at `most`, with one start or without.
+    /// `same`: the start as it was handed in. Written anew it is another one.
+    private func stopped(_ old: Old?, most: Int = 2, same: inout LabHanded?) throws -> Tool.Rig {
+        let rig = try rig()
+        if let old {
+            same = try handed(old, rig)
+            XCTAssertEqual(try take(1, old, rig, same), Self.taken)
+        }
+        XCTAssertEqual(try search(rig, old == nil ? [] : [1], most: most), .started)
+        XCTAssertEqual(rig.next(), Tool.asks(1, UInt64(most)))
+        XCTAssertEqual(try rig.work.answer(.pathsAnswer(1, goOn: false)), .heard)
+        XCTAssertEqual(rig.next(), Tool.found(UInt64(most), .paths))
+        XCTAssertNotNil(rig.restAt.value)
+        XCTAssertTrue(rig.work.paths.hasRest)
+        return rig
+    }
+
+    private func stopped(_ old: Old?) throws -> Tool.Rig {
+        var same: LabHanded?
+        return try stopped(old, same: &same)
+    }
+
+    /// #3682: in it is where the value was in that start.
+    func testTheRestOfASearchWithStartsGoesWhenTheyAreForgotten() throws {
+        let old = Old(more: 190), rig = try stopped(old)
+        // Taken back after a search that came to nothing: nobody forgot them.
+        XCTAssertEqual(try take(1, old, rig), Self.taken)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: false)), .forgotten)
+        XCTAssertTrue(rig.work.paths.hasRest)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
+        XCTAssertFalse(rig.work.paths.hasRest)
+        XCTAssertEqual(try rig.page()?.rows.count, 2, "the list stays")
+        XCTAssertEqual(try take(1, old, rig), Self.taken)
+        XCTAssertEqual(try rig.work.answer(.pathsGoOn(starts: [1])), .refused(.restGone))
+    }
+
+    /// #3682: the first search, and one that goes on; each waits at its limit when they are forgotten.
+    func testASearchWithStartsThatEndsAfterTheyWereForgottenKeepsNoRest() throws {
+        for isMore in [false, true] {
+            var same: LabHanded?
+            let old = Old(more: isMore ? 191 : 192), rig = try isMore ? stopped(old, most: 1, same: &same) : rig(), limit: UInt64 = 2
+            XCTAssertEqual(try take(1, old, rig, same), Self.taken)
+            XCTAssertEqual(try isMore ? rig.work.answer(.pathsGoOn(starts: [1])) : search(rig, [1], most: 2), .started)
+            XCTAssertEqual(rig.next(), Tool.asks(1, limit))
+            XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
+            XCTAssertEqual(rig.next(), Tool.found(limit, .paths))
+            XCTAssertNil(rig.restAt.value, "and the window hears so")
+            XCTAssertFalse(rig.work.paths.hasRest)
+            XCTAssertEqual(try rig.page()?.rows.count, 2, "what was found stays")
+            XCTAssertEqual(try rig.work.answer(.pathsGoOn()), .refused(.restGone))
+            // The next one is not touched by it.
+            XCTAssertEqual(try take(1, old, rig), Self.taken)
+            XCTAssertEqual(try search(rig, [1], most: 2), .started)
+            XCTAssertEqual(rig.next(), Tool.asks(1, 2))
+            rig.work.cancel()
+            XCTAssertEqual(rig.next(), Tool.found(2, .paths))
+            XCTAssertTrue(rig.work.paths.hasRest)
+        }
+    }
+
+    /// #3682: one that goes on and comes to nothing: what it went on from is gone too.
+    func testForgettingWhileAStoppedSearchComparesAgainTakesItsRest() throws {
+        var same: LabHanded?
+        let old = Old(more: 193), rig = try stopped(old, same: &same), stop = ReadStop()
+        rig.work.paths.onComparing = { stop.hold() }
+        XCTAssertEqual(try take(1, old, rig, same), Self.taken)
+        XCTAssertEqual(try rig.work.answer(.pathsGoOn(starts: [1])), .started)
+        XCTAssertTrue(stop.waitUntilHeld())
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
+        stop.letGo()
+        XCTAssertEqual(rig.next(), .pathsStopped(.cancelled, limit: 0))
+        XCTAssertFalse(rig.work.paths.hasRest)
+        XCTAssertEqual(try rig.page()?.rows.count, 2)
+    }
+
+    /// #3682: also when it runs at that moment: it is not cancelled, and what it has left is its own.
+    func testTheRestOfASearchWithoutStartsOutlivesForgetting() throws {
+        let rig = try stopped(nil)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
+        XCTAssertTrue(rig.work.paths.hasRest)
+        XCTAssertEqual(try rig.work.answer(.pathsGoOn()), .started)
+        XCTAssertEqual(rig.next(), Tool.asks(1, 4))
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
+        XCTAssertEqual(try rig.work.answer(.pathsAnswer(1, goOn: false)), .heard, "it still waits")
+        XCTAssertEqual(rig.next(), Tool.found(4, .paths))
+        XCTAssertNotNil(rig.restAt.value)
+        XCTAssertEqual(try rig.work.answer(.pathsGoOn()), .started)
+        XCTAssertEqual(rig.next(), Tool.found(5, .done))
+        XCTAssertEqual(try rig.page()?.rows.map(\.offsets), Tool.known.map(\.offsets))
+    }
+
     func testAnotherVersionAndAMissingLibraryAreTold() throws {
         let rig = try rig(also: [ProgramModuleFound(path: "/Users/example/libOwn.dylib", header: Tool.heap + 20 * MapMakerRig.page)]), old = Old(uuid: UUID(), more: 120)
         XCTAssertEqual(try take(1, old, rig), .startTaken(isOtherBuild: true))
@@ -396,7 +487,7 @@ final class ProcessMemoryToolStartsTests: XCTestCase {
             let before = open(size)
             XCTAssertEqual(try take(3, Old(), rig, file), .startTaken(isOtherBuild: false))
             XCTAssertEqual(open(size), before + 1)
-            XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+            XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: false)), .forgotten)
             XCTAssertEqual(open(size), before)
         }
         XCTAssertEqual(try search(rig, [3]), .refused(.noStart))

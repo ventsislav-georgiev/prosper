@@ -18,6 +18,6 @@ package protocol MemoryStartsTool: MemoryTool {
     func takeStart(_ number: Int, address: UInt64, _ file: any MemoryStartFile, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void)
     /// In place of the list that is there. `cancel` ends it.
     func takePaths(_ file: any MemoryStartFile, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void)
-    /// All starts go, and the list when it came from one. The answer is `forgotten`.
-    func letGoStarts(_ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void)
+    /// All starts go, and the list when it came from one. The answer is `forgotten`. `restToo`: also what a stopped search with starts has left.
+    func letGoStarts(restToo: Bool, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void)
 }

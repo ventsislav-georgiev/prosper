@@ -173,7 +173,8 @@ twice as high. What ends this early (no room, a cancel while it copies, other st
 
 The rest goes with its map, with the next search, with a list that is taken or checked, and with the program; then the answer is `restGone`. A search
 with saved starts goes on with the same ones, which the app hands over again, for the tool lets go of them at each end; any others give `otherStarts`.
-At 2^26 paths there is no rest. In the window Go On stands behind the count while there is one; Search begins anew.
+With Forget Starts the rest of such a search goes as well, for it knows where the value was in each of them, and one that still runs then leaves none
+(`letGoStarts(restToo:)`, #3682); the rest of a search without starts stays. At 2^26 paths there is no rest. In the window Go On stands behind the count while there is one; Search begins anew.
 
 `pathsTaken` also says whether the list is of another version of the program, and the line of the starts tells it.
 

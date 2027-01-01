@@ -47,7 +47,7 @@ extension LabCall: SizesOnly {
         case .takeStart(let number, _, let handed): "takeStart, \(number), \(handed.sizes)"
         case .takePaths(let handed): "takePaths, \(handed.sizes)"
         case .checkPaths: "checkPaths"
-        case .letGoStarts: "letGoStarts"
+        case .letGoStarts(let restToo): "letGoStarts, \(restToo)"
         }
     }
 }

@@ -221,7 +221,9 @@ package enum LabCall: Equatable, Sendable {
     case checkPaths(UInt64)
     /// #3617: the person forgets the saved starts: those that are held here go, and the list of paths when it was taken from one or a check made it of
     /// such a list. What works on them ends and says so. The answer is `forgotten`, also when there was nothing.
-    case letGoStarts
+    /// #3682: `restToo`: what a stopped search with starts has left goes as well. false: the app takes back what it handed in for a search that came
+    /// to nothing, and nobody forgot anything.
+    case letGoStarts(restToo: Bool)
 
     /// #3559: what a tool that was started as only reading answers; any other call is refused. A list of what is allowed, without a default: a
     /// new call does not compile until somebody decides.

@@ -496,17 +496,17 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
             size.value = old.size
             XCTAssertEqual(try rig.work.answer(.takePaths(old)), .pathsTaken(count: UInt64(8 + more), depth: UInt8(PointerSearchSettings().depth)))
         }
-        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten, "nothing is there")
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten, "nothing is there")
         try taken(31)
         XCTAssertEqual(open(size.value), 1)
-        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
         XCTAssertTrue(rig.work.paths.found == nil)
         XCTAssertEqual(open(size.value), 0)
 
         try taken(32)
         XCTAssertEqual(try check(rig), .started)
         XCTAssertEqual(rig.next(), Self.checked(40, 6))
-        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
         XCTAssertTrue(rig.work.paths.found == nil, "what a check made of it")
 
         // While the check runs, also when its list is whole already.
@@ -515,7 +515,7 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
             let stop = hold(rig, at: moment)
             XCTAssertEqual(try check(rig), .started)
             XCTAssertTrue(stop.waitUntilHeld())
-            XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+            XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
             stop.letGo()
             XCTAssertEqual(rig.next(), .checkStopped(.cancelled, limit: 0), "\(moment)")
             XCTAssertTrue(rig.work.paths.found == nil, "\(moment)")
@@ -529,7 +529,7 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
         XCTAssertEqual(try rig.work.answer(.pathsStart(Tool.wish(1_000_000))), .started)
         XCTAssertTrue(rig.next() != nil)
         let own = try XCTUnwrap(rig.work.paths.found)
-        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts(restToo: true)), .forgotten)
         XCTAssertTrue(rig.work.paths.found === own)
     }
 }

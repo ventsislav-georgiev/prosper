@@ -15,7 +15,9 @@ final class LabMadeUpTool: MemoryStartsTool, @unchecked Sendable {
     func handPaths(_ answer: @escaping @Sendable (FileAnswer) -> Void) { startsAsked.append(.paths); givers.append(answer) }
     func takeStart(_ number: Int, address: UInt64, _ file: any MemoryStartFile, _ answer: @escaping @Sendable (Answer) -> Void) { startsAsked.append(.start(number, address, file.size)); tellers.append(answer) }
     func takePaths(_ file: any MemoryStartFile, _ answer: @escaping @Sendable (Answer) -> Void) { startsAsked.append(.list(file.size)); tellers.append(answer) }
-    func letGoStarts(_ answer: @escaping @Sendable (Answer) -> Void) { startsAsked.append(.letGo); answer(.success(.forgotten)) }
+    /// #3682: of each `letGo`, in its order.
+    private(set) var letGoRests: [Bool] = []
+    func letGoStarts(restToo: Bool, _ answer: @escaping @Sendable (Answer) -> Void) { startsAsked.append(.letGo); letGoRests.append(restToo); answer(.success(.forgotten)) }
     func give(_ answer: FileAnswer) { if !givers.isEmpty { givers.removeFirst()(answer) } }
     func tell(_ answer: Answer) { if !tellers.isEmpty { tellers.removeFirst()(answer) } }
 

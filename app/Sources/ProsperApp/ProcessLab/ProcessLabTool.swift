@@ -224,7 +224,7 @@ extension ProcessLabOpening: MemoryStartsTool {
     func takePaths(_ file: any MemoryStartFile, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
         switch forStarts { case .success(let tool): tool.takePaths(file, answer); case .failure(let no): answer(.failure(no)) }
     }
-    func letGoStarts(_ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
-        switch forStarts { case .success(let tool): tool.letGoStarts(answer); case .failure(let no): answer(.failure(no)) }
+    func letGoStarts(restToo: Bool, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        switch forStarts { case .success(let tool): tool.letGoStarts(restToo: restToo, answer); case .failure(let no): answer(.failure(no)) }
     }
 }

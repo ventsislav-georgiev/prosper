@@ -92,6 +92,9 @@ final class ProcessLabStarts: ObservableObject {
     @Published private var isListOfOther = false
     /// #3628: the starts of the search that was stopped, the one it searched first; none: that was one without starts.
     private(set) var restRuns: [ProcessIdentity] = []
+    /// #3682: as `restRuns`, of the search that runs in the tool. Forget Starts leaves it: the end that is on its way may still tell of a rest, and
+    /// then it is known that this is one of starts that are gone.
+    private var searchedRuns: [ProcessIdentity] = []
 
     /// #3618: the end of a saving, a search or a check, for VoiceOver. Only while the window can be seen.
     var speak: (String) -> Void = {
@@ -302,14 +305,14 @@ final class ProcessLabStarts: ObservableObject {
             case nil: return end()
             }
         }
-        isFinding = true
+        (isFinding, searchedRuns) = (true, [here.run] + others.map(\.run))
         if let paths { find(paths, Array(1..<others.count + 1)) }
     }
 
     /// Of every search of the window, also of one without starts.
     func searchEnded(_ how: SearchEnd) {
-        let wasMine = isFinding
-        isFinding = false
+        let wasMine = isFinding, searched = searchedRuns
+        (isFinding, searchedRuns) = (false, [])
         if case .refused = how {
             // The tool has what it had. The starts that it took were for this search.
             if wasMine {
@@ -318,14 +321,13 @@ final class ProcessLabStarts: ObservableObject {
             }
             return
         }
-        (list, checked, isListRefused, isListOfOther, isHandedIn, isTaken, restRuns) = (nil, nil, false, false, false, false, [])
+        (list, checked, isListRefused, isListOfOther, isHandedIn, isTaken, restRuns) = (nil, nil, false, false, false, false, searched)
         guard wasMine else { return }
         // A search that did not even begin leaves the starts in the tool.
         guard case .found(let found) = how else {
             door.letGo()
             return done()
         }
-        if found.restAt != nil, let here { restRuns = [here.run] + starts.map(\.run).filter { $0 != here.run } }
         let runs = Set(starts.map(\.run)), depth = paths?.depth ?? 0, mine = turn
         Task { [weak self] in
             guard let self else { return }
@@ -466,7 +468,7 @@ final class ProcessLabStarts: ObservableObject {
         }
         drop()
         guard session.state == .open else { return }
-        door.letGo()
+        door.letGo(restToo: true)
         if hadTaken || wasWorking == .taking { dropShown() }
     }
     private func dropShown() {
@@ -484,7 +486,7 @@ final class ProcessLabStarts: ObservableObject {
     /// The starts stay, and so does a check that waits for the person. Without a way left there is nothing to decide.
     func programGone() {
         end()
-        (note, hasNoRoom, isOtherBuild, isListOfOther, isHandedIn, wasTried, isTaken, restRuns) = (nil, false, false, false, false, false, false, [])
+        (note, hasNoRoom, isOtherBuild, isListOfOther, isHandedIn, wasTried, isTaken, restRuns, searchedRuns) = (nil, false, false, false, false, false, false, [], [])
         if checked?.file == nil { checked = nil }
     }
     func programBegan() { look() }

@@ -21,7 +21,7 @@ extension MemoryToolClient: MemoryStartsTool {
         guard let file = file as? MemoryHeldFile else { return answer(.failure(.cannotTake)) }
         takePaths(file.handed, answer)
     }
-    package func letGoStarts(_ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) { call(.letGoStarts) { answer(MemoryAnswer.of($0)) } }
+    package func letGoStarts(restToo: Bool, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) { call(.letGoStarts(restToo: restToo)) { answer(MemoryAnswer.of($0)) } }
 
     private static func file(_ reply: Reply) -> Result<any MemoryStartFile, MemoryNo> {
         if case .success(.handed(let handed)) = reply { return .success(MemoryHeldFile(handed)) }

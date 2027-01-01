@@ -23,6 +23,8 @@ package struct PointerPathsRest: Sendable, PointerMapPrivate {
     let sources: [PointerResultsWriter.Source]
     /// To go on is the answer "go on" to the limit it ended at.
     let limits: PointerResultsWriter.Limits, most: Int
+    /// #3682: of a search with saved starts: it knows where the value was in each.
+    package var isOfStarts: Bool { !mark.compared.isEmpty }
 }
 
 /// #3478: one search for paths on an open map, from its start to the open file of what was found. It works on the map alone and never

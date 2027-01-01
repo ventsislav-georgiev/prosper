@@ -28,6 +28,8 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     private var held: PointerPathsHeld?
     /// #3628: what the search that found `held` has left. In here only, and never without `held`.
     private var rest: PointerPathsRest?
+    /// #3682: the person forgot the starts while `search` ran: what that leaves of them is not kept.
+    private var wasForgotten = false
     private var isClosed = false
 
     init(_ settings: ScanSettings, limits: PointerResultsWriter.Limits = .init(), starts: LabStarts) { (self.settings, self.limits, self.starts) = (settings, limits, starts) }
@@ -52,7 +54,7 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         if chosen.isEmpty { search.goesOn(with: PointerPathsJob(map, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace)) }
         let isFirst = lock.withLock {
             guard self.search == nil, check == nil, !isClosed else { return false }
-            (self.search, held, rest, isTaken) = (search, nil, nil, false)
+            (self.search, held, rest, isTaken, wasForgotten) = (search, nil, nil, false, false)
             return true
         }
         guard isFirst else { return false }
@@ -72,7 +74,7 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         let begun: (LabPathsSearch, PointerPathsRest)? = lock.withLock {
             guard search == nil, check == nil, !isClosed, let rest, let held else { return nil }
             let new = LabPathsSearch(chosen, from: (rest, held))
-            search = new
+            (search, wasForgotten) = (new, false)
             return (new, rest)
         }
         guard let (new, rest) = begun else { return false }
@@ -99,8 +101,9 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
             self.search = nil
             guard let done, !isClosed else { return why }
             (held, rest) = (done.held, done.rest)
+            if wasForgotten, rest?.isOfStarts == true { rest = nil }
             return .pathsFound(MemoryPathsFound(count: UInt64(done.held.count), end: done.end, missing: UInt32(clamping: done.missing), changed: UInt32(clamping: done.changed),
-                                                restAt: done.rest?.share))
+                                                restAt: rest?.share))
         }
     }
 
@@ -218,8 +221,14 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     }
 
     /// #3617: the person forgets the saved starts. A search without one goes on, and what it found stays.
-    func letGoOfStarts() {
+    /// #3682: `restToo`: also what a search with starts has left, or will have when it ends. false: they were handed in for a search that came to
+    /// nothing, and it can still go on.
+    func letGoOfStarts(restToo: Bool) {
         let search = lock.withLock {
+            if restToo {
+                wasForgotten = true     // also when nothing runs: each search begins with false
+                if rest?.isOfStarts == true { rest = nil }
+            }
             if isTaken {
                 check?.cancel()     // in here: at its end it asks for that under this lock, and would put its list there
                 (held, rest, isTaken) = (nil, nil, false)

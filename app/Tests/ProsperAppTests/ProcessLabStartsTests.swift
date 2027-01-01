@@ -315,6 +315,7 @@ final class ProcessLabStartsTests: XCTestCase {
             XCTAssertEqual(s.starts.list?.count, 5, "what was found is still there")
             XCTAssertEqual(s.model.countWords, "5 ways, each held in 2 starts, cancelled: there may be more")
             XCTAssertTrue(s.model.canGoOn)
+            XCTAssertEqual(s.tool.letGoRests, [false], "the tool keeps what is left, for nobody forgot anything")
         }
         await stop(9, .done, restAt: nil)
         XCTAssertEqual(s.model.countWords, "9 ways, each held in 2 starts")
@@ -324,6 +325,55 @@ final class ProcessLabStartsTests: XCTestCase {
         await stop(5, .cancelled, restAt: 400)
         s.starts.press(.forget)
         XCTAssertFalse(s.model.canGoOn, "its starts are gone")
+        XCTAssertEqual(s.tool.letGoRests, [false, true])
+    }
+
+    /// #3682: the end of the search was on its way when the starts were forgotten, and says that there is a rest. In the tool that is gone by now.
+    func testForgettingWhileItSearchesOffersNoGoOn() async {
+        for isMore in [false, true] {
+            let s = await two()
+            await beginSearch(s)
+            await s.rig.answer(.success(.started))
+            if isMore {
+                await s.rig.say(.pathsFound(MemoryPathsFound(count: 5, end: .cancelled, restAt: 400)))
+                await until("the list is asked for") { s.tool.startsAsked.last == .paths && !s.tool.givers.isEmpty }
+                await s.give(5000)
+                await until("the list is kept") { s.starts.list?.count == 5 && !s.starts.isBusy }
+                s.model.goOn()
+                await until("the start is handed in") { !s.tool.tellers.isEmpty }
+                s.tool.tell(.success(.startTaken(isOtherBuild: false)))
+                await until("it goes on") { s.tool.asked.last == .goOnPaths(starts: [1]) && !s.tool.open.isEmpty }
+                await s.rig.answer(.success(.started))
+            }
+            s.starts.press(.forget)
+            XCTAssertEqual(s.tool.letGoRests, [true])
+            await s.rig.say(.pathsFound(MemoryPathsFound(count: 7, end: .cancelled, restAt: 600)))
+            XCTAssertEqual(s.model.restAt, 600, "it was said")
+            XCTAssertFalse(s.model.isBusy || s.starts.isBusy)
+            XCTAssertEqual(s.model.count, 7, "the list stays")
+            XCTAssertFalse(s.model.canGoOn)
+            let asked = s.tool.asked.count
+            s.model.goOn()
+            await s.rig.settle()
+            XCTAssertEqual(s.tool.asked.count, asked)
+        }
+    }
+
+    /// #3682: a search without starts has nothing of them, whether it runs or was stopped when they are forgotten.
+    func testForgettingLeavesGoOnOfASearchWithoutStarts() async {
+        for runs in [false, true] {
+            let s = await two()
+            s.model.search()
+            await until("the search") { if case .findPaths(_, starts: [])? = s.tool.asked.last { true } else { false } }
+            await s.rig.answer(.success(.started))
+            if runs { s.starts.press(.forget) }
+            await s.rig.say(.pathsFound(MemoryPathsFound(count: 5, end: .cancelled, restAt: 400)))
+            if !runs { s.starts.press(.forget) }
+            XCTAssertEqual(s.starts.starts.count, 0)
+            XCTAssertTrue(s.model.canGoOn, "\(runs)")
+            s.model.goOn()
+            await until("it goes on") { s.tool.asked.last == .goOnPaths(starts: []) }
+        }
     }
 
     /// #3617: the ways of an earlier start stay when a search did not even begin.
@@ -1133,7 +1183,7 @@ final class ProcessLabStartsTests: XCTestCase {
             opening.handPaths { if case .failure(let no) = $0 { refused.all.append(no) } }
             opening.takeStart(1, address: 2, file) { if case .failure(let no) = $0 { refused.all.append(no) } }
             opening.takePaths(file) { if case .failure(let no) = $0 { refused.all.append(no) } }
-            opening.letGoStarts { if case .failure(let no) = $0 { refused.all.append(no) } }
+            opening.letGoStarts(restToo: true) { if case .failure(let no) = $0 { refused.all.append(no) } }
             if owner == .lab {
                 XCTAssertEqual(tool?.startsAsked, [.map(1), .paths, .start(1, 2, 5), .list(5), .letGo])
                 XCTAssertEqual(refused.all, [])
