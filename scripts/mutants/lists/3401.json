@@ -3,13 +3,13 @@
   "filter": "ProcessMemoryToolForgetTests|ProcessMemoryToolSizesTests|ProcessLabSessionTests",
   "mutants": [
     {"name": "m1_forget_is_not_sent", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "            ask(.forget) { session, answer in", "new": "            if turn >= 0 { return }\n            ask(.forget) { session, answer in",
+     "old": "            ask(.forget(set: set.number)) { session, answer in", "new": "            if turn >= 0 { return }\n            ask(.forget(set: set.number)) { session, answer in",
      "expect": "killed", "filter": "ProcessLabSessionTests/testNewSearchCanBeTakenBackForAWhile", "note": "20 GB of hits nobody sees"},
     {"name": "m2_the_step_back_stays", "file": "app/Sources/ProcessMemoryCore/ScanShelf.swift",
      "old": "defer { (entries, dropped, canGoBack) = ([], [], false) }", "new": "defer { (entries, dropped, canGoBack) = (Array(entries.dropLast().suffix(1)), [], false) }",
      "expect": "killed", "filter": "ProcessMemoryToolForgetTests/testTheHitsAndTheStepBackGoWithTheirFiles", "note": "its file keeps the room"},
     {"name": "m3_a_late_forget_takes_the_new_hits", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
-     "old": "            if session.progress != nil { return .refused(.alreadyScanning) }\n            session.clear()", "new": "            session.clear()",
+     "old": "            if sets.isSearching(one) { return .refused(.alreadyScanning) }\n            one.session.clear()", "new": "            one.session.clear()",
      "expect": "killed", "filter": "ProcessMemoryToolForgetTests/testDuringASearchItIsRefusedAndTheNewHitsStay", "note": "clear ends the running search"},
     {"name": "m4_a_rule_prints_its_text", "file": "app/Sources/ProcessMemoryCore/SizesOnly.swift",
      "old": "\\(what), \\(first.count) characters\"", "new": "\\(what), \\(first) characters\"",
@@ -18,7 +18,7 @@
      "old": "public protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {", "new": "public protocol SizesOnly: CustomStringConvertible, CustomDebugStringConvertible {",
      "expect": "killed", "filter": "ProcessMemoryToolSizesTests/testNoWayToWriteOneOutShowsWhatItHolds", "note": "only dump and a debugger see it"},
     {"name": "m6_any_answer_fits_a_forget", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolClient.swift",
-     "old": "(.scanUndo, .undone), (.forget, .forgotten): true", "new": "(.scanUndo, .undone), (.forget, _): true",
+     "old": "(.scanUndo, .undone), (.forget, .forgotten), (.dropSet, .forgotten): true", "new": "(.scanUndo, .undone), (.forget, _), (.dropSet, .forgotten): true",
      "expect": "killed", "filter": "ProcessMemoryToolClientTests/testAnAnswerThatDoesNotFitItsCallEndsTheTool", "note": "sec-1, K2"}
   ]
 }

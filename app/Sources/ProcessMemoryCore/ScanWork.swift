@@ -52,6 +52,8 @@ final class ScanWork: @unchecked Sendable {
     /// #3458: what else is kept, and which of it is compared with when that is not the scan before. Nil for a first scan.
     /// Weak: a session that goes takes its results along, also while the work of its last scan is still there.
     private weak var shelf: ScanShelf?
+    /// #3600: what other sessions hold. Called under the lock below.
+    private let beside: @Sendable () -> ScanBeside
     let chosen: Int?
 
     private let lock = NSLock()
@@ -78,7 +80,8 @@ final class ScanWork: @unchecked Sendable {
     private var dropped = 0
 
     init(rule: ScanRule, step: Int, ending: ScanEnding? = nil, base: ScanResult?, before: ScanResult? = nil, shelf: ScanShelf? = nil,
-         chosen: Int? = nil, memory: any TargetMemory, settings: ScanSettings) {
+         chosen: Int? = nil, memory: any TargetMemory, settings: ScanSettings, beside: @escaping @Sendable () -> ScanBeside = { ScanBeside() }) {
+        self.beside = beside
         (self.before, self.shelf, self.chosen) = (before === base ? nil : before, shelf, chosen)
         self.rule = rule
         self.step = step
@@ -142,8 +145,8 @@ final class ScanWork: @unchecked Sendable {
         }
         // The ranges lie apart, so their sum fits.
         let all = found.reduce(UInt64(0)) { $0 + $1.size }
-        // "Unknown" keeps everything, so it is known before the start whether that fits.
-        if rule.kind == .unknown, let full = refusal(of: all, pending: 0, used: 0) { throw full }
+        // "Unknown" keeps everything, so it is known before the start whether that fits. #3600: not what lies beside: that may go meanwhile.
+        if rule.kind == .unknown, let full = refusal(of: all, pending: 0, used: 0, others: 0) { throw full }
         lock.withLock { (ranges, allBytes, at) = (found, all, (0, found.first?.start ?? 0)) }
         let piece = UInt64(settings.pieceSize)
         return found.reduce(0) { $0 + Int($1.size / piece) + 1 }
@@ -394,9 +397,9 @@ final class ScanWork: @unchecked Sendable {
     }
 
     /// Why these bytes may not go to the disk; nil when they may.
-    private func refusal(of bytes: UInt64, pending: UInt64, used: UInt64) -> ScanStop? {
-        let limits = settings.limits
-        if bytes > limits.disk - min(limits.disk, used) { return .disk(limit: limits.disk) }
+    private func refusal(of bytes: UInt64, pending: UInt64, used: UInt64, others: UInt64) -> ScanStop? {
+        let limits = settings.limits, left = limits.disk - min(limits.disk, others)
+        if bytes > left - min(left, used) { return .disk(limit: limits.disk) }
         let (needed, over) = limits.mustStayFree.addingReportingOverflow(bytes)
         let (sum, overToo) = needed.addingReportingOverflow(pending)
         return over || overToo || settings.freeSpace() < sum ? .freeSpace(mustStay: limits.mustStayFree) : nil
@@ -410,13 +413,18 @@ final class ScanWork: @unchecked Sendable {
         return nil
     }
 
-    private var others: (disk: UInt64, memory: Int) { shelf?.counted ?? (0, 0) }
+    /// #3600: all of other sessions, and of our own what stays beside this scan.
+    private var others: (disk: UInt64, memory: Int) {
+        let own = shelf?.counted ?? (disk: 0, memory: 0), beside = beside()
+        let (disk, isOver) = own.disk.addingReportingOverflow(beside.disk), (memory, isOverToo) = own.memory.addingReportingOverflow(beside.memory)
+        return (isOver ? .max : disk, isOverToo ? .max : memory)
+    }
 
     func write(_ copy: inout OldCopy, _ now: UnsafeRawBufferPointer) throws(ScanStop) {
         let bytes = UInt64(copy.stored)
         guard bytes > 0 else { return }
         let target: Result<OldValueFile, ScanStop> = lock.withLock {
-            if let full = withRoom({ refusal(of: bytes, pending: pendingDisk, used: others.disk + usedDisk) }) { return .failure(full) }
+            if let full = withRoom({ refusal(of: bytes, pending: pendingDisk, used: usedDisk, others: others.disk) }) { return .failure(full) }
             do throws(OldValueFault) {
                 let file: OldValueFile
                 if let made = self.file { file = made } else {

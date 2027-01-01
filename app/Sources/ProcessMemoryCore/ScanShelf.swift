@@ -8,6 +8,8 @@ final class ScanShelf: @unchecked Sendable {
 
     /// More than this many are of no use in a list.
     static let most = 100
+    /// #3600: of all sets of one tool together: each may hold a file open, and macOS gives a program 256. Every set keeps its last two in any case.
+    static let mostOfAll = 160
 
     private let lock = NSLock()
     private var entries: [Entry] = []
@@ -67,6 +69,14 @@ final class ScanShelf: @unchecked Sendable {
         lock.withLock { Self.sum(entries.enumerated().filter { !canGoBack || $0.offset != entries.count - 2 }.map(\.element)) }
     }
 
+    /// #3600: what counts for the other sets: all of it.
+    var held: ScanBeside {
+        lock.withLock {
+            let sum = Self.sum(entries)
+            return ScanBeside(disk: sum.disk, memory: sum.memory, kept: entries.count)
+        }
+    }
+
     private static func sum(_ entries: [Entry]) -> (disk: UInt64, memory: Int) {
         // Each is within the limits, and there are a hundred at most.
         entries.reduce((0, 0)) { ($0.0 + $1.result.diskBytes, $0.1 + $1.result.memoryBytes) }
@@ -87,12 +97,15 @@ final class ScanShelf: @unchecked Sendable {
     }
 
     /// After a search: all that is kept fits the limits, or only the last two are left, and the chosen one while it is `isInUse`.
-    func trim(_ limits: ScanLimits, chosen: Int?, isInUse: Bool = false) -> [ScanResult] {
-        lock.withLock {
+    /// #3600: with what lies `beside`, which can be over the limits by itself: this search and its step back were kept in any case.
+    func trim(_ limits: ScanLimits, beside: ScanBeside = ScanBeside(), chosen: Int?, isInUse: Bool = false) -> [ScanResult] {
+        let disk = limits.disk - min(limits.disk, beside.disk), memory = max(0, limits.memory - beside.memory)
+        let most = min(Self.most, max(0, Self.mostOfAll - beside.kept))
+        return lock.withLock {
             var freed: [ScanResult] = []
             while true {
                 let all = Self.sum(entries)
-                guard all.disk > limits.disk || all.memory > limits.memory || entries.count > Self.most,
+                guard all.disk > disk || all.memory > memory || entries.count > most,
                       let one = drop(chosen, isInUse: isInUse) else { return freed }
                 freed.append(one)
             }

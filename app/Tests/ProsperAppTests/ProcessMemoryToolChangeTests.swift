@@ -651,9 +651,9 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
                 case .news(.progress):
                     if !isMet, it.seam.looks.value >= from + 200 {
                         isMet = true
-                        it.rig.say(.cancel)
+                        it.rig.say(.cancel())
                     }
-                case .news(.scanDone), .news(.scanStopped(.cancelled, _)): isOver = true
+                case .news(.scanDone), .news(.scanStopped(.cancelled, _, _)): isOver = true
                 case let other: return XCTFail("\(String(describing: other))")
                 }
             }

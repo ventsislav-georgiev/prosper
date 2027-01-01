@@ -12,7 +12,7 @@
      "old": "        guard from == turn else { return }\n", "new": "",
      "expect": "killed", "filter": "ProcessLabSessionTests/testNothingOfAnOlderToolCounts", "note": "sec-1, G1"},
     {"name": "m4_an_end_said_before_the_search_began", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "        case .done(let found):\n            guard let running, running.hasStarted else", "new": "        case .done(let found):\n            guard let running else",
+     "old": "        case .done(let found, _):\n            guard let running, running.hasStarted else", "new": "        case .done(let found, _):\n            guard let running else",
      "expect": "killed", "filter": "ProcessLabSessionTests/testNothingLateOfAnEndedSearchReachesTheNext", "note": "the wire has no numbers"},
     {"name": "m5_rows_of_the_hits_before", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
      "old": "            guard session.listTurn == list else { return session.pump() }\n            if from == wanted.lowerBound", "new": "            if from == wanted.lowerBound",

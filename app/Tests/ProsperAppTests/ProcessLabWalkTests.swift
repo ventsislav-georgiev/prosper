@@ -22,7 +22,7 @@ private final class LabWorkTool: MemoryTool, @unchecked Sendable {   // `work` o
     /// All that was asked for is answered.
     func rest() async { await withCheckedContinuation { done in queue.async { done.resume() } } }
     func stop() {}
-    func cancel() {}
+    func cancel(set: Int?) {}
     func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
         queue.async { [self] in
             if case .regions(_, let from) = question {

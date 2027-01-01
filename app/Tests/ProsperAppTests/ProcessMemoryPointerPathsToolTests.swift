@@ -84,6 +84,8 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
     }
 
     private static let search = LabCall.scanStart(LabRule(.exact, .int32, first: "\(0x0505_0505)", locale: "en_US"), step: 0, .usual)
+    /// #3600: after a refusal, which has used the number.
+    private static let search2 = LabCall.scanStart(LabRule(.exact, .int32, first: "\(0x0505_0505)", locale: "en_US"), step: 0, .usual, set: 2)
     private static func wish(_ most: Int = 1_000_000) -> MemoryPathsWish { MemoryPathsWish(target: target, settings: SearchRig.settings { $0.mostPaths = most }) }
     private static func asks(_ number: UInt32, _ limit: UInt64) -> LabNews { .pathsAsk(MemoryPathsAsk(number: number, why: .paths, limit: limit, paths: limit)) }
     private static func found(_ count: UInt64, _ end: MemoryPathsFound.End) -> LabNews { .pathsFound(MemoryPathsFound(count: count, end: end)) }
@@ -202,7 +204,7 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         XCTAssertEqual(rig.next(), Self.found(1, .paths))
 
         rig.holdScan()
-        XCTAssertEqual(try rig.work.answer(Self.search), .started)
+        XCTAssertEqual(try rig.work.answer(Self.search2), .started)
         XCTAssertTrue(rig.stop.waitUntilHeld())
         XCTAssertEqual(try rig.work.answer(start), .refused(.alreadyScanning))
         rig.stop.letGo()
@@ -433,7 +435,7 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         rig.say(.call(3, .pathsAnswer(1, goOn: true)))
         let more = [try word(rig), try word(rig)]
         XCTAssertTrue(more.contains(.reply(3, .heard)) && more.contains(.news(Self.asks(2, 2))), "\(more)")
-        rig.say(.cancel)
+        rig.say(.cancel())
         XCTAssertEqual(try word(rig), .news(Self.found(2, .paths)))
         rig.say(.call(4, .paths(from: 1, count: 5, bytes: 1)))
         guard case .reply(4, .paths(let page))? = try word(rig) else { return XCTFail("no page") }

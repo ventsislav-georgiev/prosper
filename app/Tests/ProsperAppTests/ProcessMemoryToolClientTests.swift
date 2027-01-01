@@ -44,10 +44,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         XCTAssertEqual(pieces, .success(.pieces([littleEndian(Int32(111111)), nil, nil, nil])))
 
         // Refused, and the tool goes on.
-        XCTAssertEqual(client.answer(.scanNext(exact("1"))), .success(.refused(.needsEarlierScan)))
-        XCTAssertEqual(client.answer(.scanUndo), .success(.refused(.nothingToUndo)))
-        XCTAssertEqual(client.answer(.scanStart(exact("1.5"), step: 0, RegionFilter())), .success(.refused(.badRule)))
-        XCTAssertEqual(client.answer(.scanStart(exact("1"), step: 3, RegionFilter())), .success(.refused(.badStep)))
+        XCTAssertEqual(client.answer(.scanNext(exact("1"))), .success(.refused(.setGone)))
+        XCTAssertEqual(client.answer(.scanUndo()), .success(.refused(.setGone)))
         XCTAssertEqual(client.answer(.readMany([LabPiece(address: 0, count: UInt32(LabWire.mostBytes) + 1)])), .failure(.tooMuch))
 
         func scan(_ call: LabCall) -> LabHits? {
@@ -56,7 +54,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             let end = Date(timeIntervalSinceNow: 60)
             while Date() < end {
                 for event in events.all.value.dropFirst(seen) {
-                    if case .news(.scanDone(let hits)) = event { return hits }
+                    if case .news(.scanDone(let hits, _)) = event { return hits }
                     if case .news(.progress) = event { continue }
                     XCTFail("\(event)")
                     return nil
@@ -71,13 +69,16 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         }
         func row(_ old: Int32, _ now: Int32) -> LabRow { LabRow(address: place, old: littleEndian(old), now: littleEndian(now)) }
         let first = try XCTUnwrap(scan(.scanStart(exact("111111"), step: 0, RegionFilter())))
+        // After the first one: a start that is refused has used its number (#3600), and here are all with the same one.
+        XCTAssertEqual(client.answer(.scanStart(exact("1.5"), step: 0, RegionFilter())), .success(.refused(.badRule)))
+        XCTAssertEqual(client.answer(.scanStart(exact("1"), step: 3, RegionFilter())), .success(.refused(.badStep)))
         XCTAssertEqual(rows().count, Int(min(first.count, 1000)))
         XCTAssertTrue(rows().contains(row(111_111, 111_111)))
         XCTAssertEqual(try practice.child.ask("set i32 222222"), "ok i32 222222")
         let wrong = try XCTUnwrap(scan(.scanNext(exact("222223"))))
         XCTAssertEqual(wrong.count, 0, "a value that is nowhere")
         XCTAssertEqual(rows(), [])
-        guard case .success(.undone(let again))? = client.answer(.scanUndo) else { return XCTFail("no undo") }
+        guard case .success(.undone(let again))? = client.answer(.scanUndo()) else { return XCTFail("no undo") }
         XCTAssertEqual(again.count, first.count)
         let second = try XCTUnwrap(scan(.scanNext(exact("222222"))))
         XCTAssertEqual(second.count, 1)
@@ -85,7 +86,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         XCTAssertEqual(client.answer(.results(from: 0, count: 1000)), .success(.results([row(222_222, 333_333)])))
         XCTAssertEqual(client.answer(.results(from: 1, count: 1000)), .success(.results([])))
         XCTAssertEqual(client.answer(.results(from: .max, count: 1)), .success(.results([])))
-        guard case .success(.undone(let back))? = client.answer(.scanUndo) else { return XCTFail("no undo") }
+        guard case .success(.undone(let back))? = client.answer(.scanUndo()) else { return XCTFail("no undo") }
         XCTAssertEqual(back.count, first.count)
         XCTAssertTrue(rows().contains(row(111_111, 333_333)))
 
@@ -95,15 +96,15 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         XCTAssertNotNil(scan(.scanNext(LabRule(.upBy, .int32, first: "111111", locale: Self.locale))))
         XCTAssertEqual(try practice.child.ask("set i32 555555"), "ok i32 555555")
         XCTAssertTrue(rows().contains(row(444_444, 555_555)), "only 333333, out of the file, makes it one that rose by so much")
-        XCTAssertEqual(client.answer(.forget), .success(.forgotten))
+        XCTAssertEqual(client.answer(.forget()), .success(.forgotten))
         XCTAssertEqual(rows(), [])
-        XCTAssertEqual(client.answer(.scanUndo), .success(.refused(.nothingToUndo)), "the step back went too")
+        XCTAssertEqual(client.answer(.scanUndo()), .success(.refused(.nothingToUndo)), "the step back went too")
         XCTAssertNotNil(scan(.scanStart(exact("555555"), step: 0, RegionFilter())), "a new search as ever")
 
         client.stop()
         XCTAssertEqual(events.end, .ended(.stopped))
         XCTAssertEqual(tool.ended(), StageExit.done.rawValue)
-        XCTAssertEqual(client.answer(.scanUndo), .failure(.ended(.stopped)))
+        XCTAssertEqual(client.answer(.scanUndo()), .failure(.ended(.stopped)))
     }
 
     func testTheTargetsEndIsTheEndOfTheTool() throws {
@@ -165,7 +166,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         var isRunning = false
         while !isRunning, Date() < end {
             for event in events.all.value.dropFirst(seen) {
-                guard case .news(.progress(let done, let whole)) = event else { return XCTFail("the scan was over too soon: \(event)") }
+                guard case .news(.progress(let done, let whole, _)) = event else { return XCTFail("the scan was over too soon: \(event)") }
                 if done > 0, done < whole { isRunning = true }
             }
             usleep(1000)
@@ -180,7 +181,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
     // MARK: a made-up tool in this process
 
     /// The tool's end of the pipe, held by the test.
-    private final class MadeUp: @unchecked Sendable {
+    final class MadeUp: @unchecked Sendable {
         let events = LabEvents(), isGone = Shared(false), pipe = Shared<Int32>(-1), ended = Shared(0)
         /// The client asks for the token of a tool that is gone only after its end of the pipe is closed, however slow this Mac is.
         private let closed = DispatchSemaphore(value: 0)
@@ -250,8 +251,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         for (last, want) in [([LabMessage.failed(.targetEnded)], MemoryToolEnd.failed(.targetEnded)), ([.stopped], .stopped), ([], .lost)] {
             let tool = MadeUp(), reply = Shared<MemoryToolClient.Reply?>(nil)
             try tool.open()
-            tool.client.call(.scanUndo) { reply.value = $0 }
-            XCTAssertEqual(try tool.next(), .call(1, .scanUndo))
+            tool.client.call(.scanUndo()) { reply.value = $0 }
+            XCTAssertEqual(try tool.next(), .call(1, .scanUndo()))
             tool.isGone.value = true
             tool.say([.reply(1, .undone(hits)), .news(.scanDone(hits))] + last)
             tool.close()
@@ -293,9 +294,9 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         let onePath = MemoryPath(library: 0, distance: 1, offsets: [1], now: .at(1, [1]))
         let oneText = MemoryText(address: 1, length: 2, form: .utf8, now: .text([65, 66]))
         let wrong: [(String, LabCall, LabReply)] = [
-            ("another kind", .scanUndo, .started), ("another kind", start, .undone(hits)), ("another kind", next, .results([])), ("another kind", list, .pieces([])),
+            ("another kind", .scanUndo(), .started), ("another kind", start, .undone(hits)), ("another kind", next, .results([])), ("another kind", list, .pieces([])),
             ("another kind", read, .regions(regions)), ("another kind", rows, .pieces([])),
-            ("another kind", .forget, .undone(hits)), ("another kind", .forget, .started), ("another kind", .scanUndo, .forgotten),
+            ("another kind", .forget(), .undone(hits)), ("another kind", .forget(), .started), ("another kind", .scanUndo(), .forgotten),
             ("another kind", .askToChange, .takenBack), ("another kind", .takeBack, .asking), ("another kind", change, .holding(1)), ("another kind", hold, .changed([])), ("another kind", .letGo([1]), .takenBack),
             ("too few changes", change, .changed([])), ("too many changes", change, .changed([.written(old: [3, 4]), .written(old: [3, 4])])),
             ("other old bytes than expected", change, .changed([.written(old: [3, 5])])), ("the expected bytes as others", change, .changed([.otherBytes([3, 4])])),
@@ -324,7 +325,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             tool.close()
         }
         let right: [(LabCall, LabReply)] = [
-            (.scanUndo, .undone(hits)), (.forget, .forgotten), (start, .started), (next, .started), (list, .regions(regions)), (read, .pieces([[1, 2], nil])), (rows, .results([])),
+            (.scanUndo(), .undone(hits)), (.forget(), .forgotten), (start, .started), (next, .started), (list, .regions(regions)), (read, .pieces([[1, 2], nil])), (rows, .results([])),
             (rows, .results([row(nil)])), (rows, .results([row([3, 4])])),
             (.askToChange, .asking), (.takeBack, .takenBack), (change, .changed([.written(old: [3, 4])])), (change, .changed([.otherBytes([3, 5])])), (change, .changed([.notWritable(.protected)])),
             (change, .changed([.notConfirmed(now: [1, 9])])), (change, .changed([.notConfirmed(now: nil)])), (hold, .holding(1)), (hold, .holding(100)), (.letGo([1]), .holding(0)), (.letGo([1]), .holding(100)),
@@ -333,7 +334,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             (.texts(number: 1, from: .max, count: 2), .texts(MemoryTextsPage(number: 1, count: 3, rows: []))),
             (.paths(from: 1, count: 2, bytes: 1), .paths(MemoryPathsPage(count: 3, libraries: [MemoryPathsLibrary(name: "a", isProgram: true)], rows: [onePath, onePath]))),
             (.modulesStamp, .modulesStamp(1)), (modules, .modules(page(1, 1))), (modules, .changing), (.modules(from: 1), .modules(page(1, 0))),
-        ] + [LabCall.scanUndo, .forget, start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1]), .modulesStamp, modules, .pause, .goOn].map { ($0, .refused(.unreadable)) }
+        ] + [LabCall.scanUndo(), .forget(), start, next, list, read, rows, .askToChange, .takeBack, change, hold, .letGo([1]), .modulesStamp, modules, .pause, .goOn].map { ($0, .refused(.unreadable)) }
         let tool = MadeUp()
         try tool.open()
         for (index, (call, reply)) in right.enumerated() {
@@ -401,10 +402,10 @@ final class ProcessMemoryToolClientTests: XCTestCase {
 
     func testCallsNeedAnOpenProgramAndHaveALimit() throws {
         let tool = MadeUp()
-        XCTAssertEqual(tool.client.answer(.scanUndo), .failure(.notOpen))
+        XCTAssertEqual(tool.client.answer(.scanUndo()), .failure(.notOpen))
         try tool.open()
-        for _ in 0..<LabWire.mostOpen { tool.client.call(.scanUndo) { _ in } }
-        XCTAssertEqual(tool.client.answer(.scanUndo), .failure(.tooManyCalls))
+        for _ in 0..<LabWire.mostOpen { tool.client.call(.scanUndo()) { _ in } }
+        XCTAssertEqual(tool.client.answer(.scanUndo()), .failure(.tooManyCalls))
         tool.close()
         XCTAssertEqual(tool.events.end, .ended(.lost))
     }
@@ -419,8 +420,8 @@ final class ProcessMemoryToolClientTests: XCTestCase {
             XCTAssertEqual(tool.client.answer(.scanStart(rule, step: 0, RegionFilter())), .failure(.badRule))
             XCTAssertEqual(tool.client.answer(.scanNext(rule)), .failure(.badRule))
         }
-        tool.client.call(.scanUndo) { _ in }
-        XCTAssertEqual(try tool.next(), .call(1, .scanUndo))
+        tool.client.call(.scanUndo()) { _ in }
+        XCTAssertEqual(try tool.next(), .call(1, .scanUndo()))
         tool.close()
     }
 
@@ -433,7 +434,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         var everyOther = PointerResultsRig.settings(10)
         (everyOther.offsetsPerStep, everyOther.startsInProgram, everyOther.startsInOwnLibraries) = (9, false, false)
         let calls: [LabCall] = [.regions(filter, from: 5), .readMany([LabPiece(address: .max, count: 1), LabPiece(address: 2, count: 3)]),
-                                .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo, .forget,
+                                .scanStart(LabRule(.between, .double, first: "1,5", second: "2,5", locale: "bg_BG"), step: 4, filter), .scanNext(exact("7")), .scanUndo(), .forget(),
                                 .results(from: .max, count: 1000), .askToChange, .takeBack, .letGo([0, .max]), .pause, .goOn, .mapStart(MemoryMapWish()), .mapStart(MemoryMapWish(step: 4, readOnlyToo: true, mappedFiles: true, systemLibraries: true)),
                                 .pathsStart(MemoryPathsWish(target: .max)), .pathsStart(MemoryPathsWish(target: 1, settings: everyOther)), .pathsAnswer(.max, goOn: false), .paths(from: .max, count: 1000, bytes: 64),
                                 .textsStart(MemoryTextsWish(number: .max, filter: filter, least: 64, typed: String(repeating: "\u{1F600}", count: 64))), .textsStart(MemoryTextsWish(number: 1)), .textsStop(keeps: true), .textsStop(keeps: false), .texts(number: .max, from: .max, count: 1000),
@@ -458,7 +459,7 @@ final class ProcessMemoryToolClientTests: XCTestCase {
         let open = LabSession.allCases.flatMap { session in
             LabReach.allCases.map { LabMessage.open(LabOpen(target: LabTarget(pid: -1, unique: .max, version: .max, path: "/ä"), asker: "ö", session: session, reach: $0)) }
         }
-        let all: [LabMessage] = open + [.ask, .opened(pageSize: 16_384), .cancel, .stop, .stopped] + calls.map { .call(.max, $0) } + replies.map { .reply(1, $0) }
+        let all: [LabMessage] = open + [.ask, .opened(pageSize: 16_384), .cancel(), .stop, .stopped] + calls.map { .call(.max, $0) } + replies.map { .reply(1, $0) }
             + news.map(LabMessage.news) + LabFailure.allCases.map(LabMessage.failed)
         var decoder = LabDecoder(longest: LabWire.longestReply), got: [LabMessage] = []
         for byte in all.flatMap(LabWire.frame) {

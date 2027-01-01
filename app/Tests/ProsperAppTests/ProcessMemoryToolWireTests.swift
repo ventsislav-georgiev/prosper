@@ -42,7 +42,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                 guard case .success(.call(7, let back)?) = decoded(LabWire.frame(.call(7, call)), LabWire.longestCall) else { return XCTFail(call.told) }
                 XCTAssertEqual(back, call)
                 switch back {
-                case .scanNext(let got, _, _), .scanStart(let got, _, _, _, _):
+                case .scanNext(let got, _, _, _), .scanStart(let got, _, _, _, _, _, _):
                     for (now, was) in [(got.first, rule.first), (got.second, rule.second), (got.locale, rule.locale)] { XCTAssertEqual(Array(now.utf8), Array(was.utf8)) }
                 default: XCTFail("\(back)")
                 }
@@ -63,8 +63,8 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         }
         let whole = LabCall.scanStart(rule, step: 0, .usual, range: .all, ending: ScanEnding(0x10, digits: 2)), frame = LabWire.frame(.call(1, whole))
         XCTAssertEqual(isTaken(frame), whole)
-        // Where they lie: 4 for the length, version, message, 4 for the number, call; then pages, step, range, ending, rule.
-        let pages = 11, digits = pages + 2 + 4 + 16, rounding = digits + 3 + 2
+        // Where they lie: 4 for the length, version, message, 4 for the number, call; then set (4), small, pages, step, range, ending, rule.
+        let pages = 16, digits = pages + 2 + 4 + 16, rounding = digits + 3 + 2
         func taken(_ at: Int) -> [UInt8] {
             (UInt8.min...UInt8.max).filter {
                 var changed = frame
@@ -120,7 +120,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .reply(33, .texts(MemoryTextsPage(number: 3, count: 9, rows: [MemoryText(address: 5, length: 2000, form: .utf8, now: .text([65, 66])), MemoryText(address: 6, length: 4, form: .utf16, now: .text([65, 0])),
                                                                           MemoryText(address: 7, length: 8, form: .utf8, now: .noText), MemoryText(address: 7, length: 8, form: .utf16, now: .unreadable)]))),
             .news(.textsProgress(MemoryTextsProgress(number: 1, done: 5, all: 9, texts: 3))), .news(.textsFound(MemoryTextsFound(number: 1, count: 5, end: .cancelled, notRead: 7))), .news(.textsStopped(number: 1, .unreadable)),
-            .reply(5, .refused(.otherSubject)), .call(8, .forget), .reply(9, .forgotten),
+            .reply(5, .refused(.otherSubject)), .call(8, .forget()), .reply(9, .forgotten),
             .call(10, .modulesStamp), .call(11, .modules(from: 3)), .reply(12, .modulesStamp(5)), .reply(13, .changing),
             .reply(14, .modules(ProgramModulePage(stamp: 5, count: 2, cache: ProgramSharedCache(id: UUID(), slide: 1), files: [ProgramModuleFound(path: "/Zoë", header: 9, isMain: true), ProgramModuleFound(path: "", header: 1)]))),
             .reply(15, .modules(ProgramModulePage(stamp: 5, count: 0, cache: nil, files: []))),
@@ -281,7 +281,10 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         var number: UInt32 = 0
         func answer(_ call: LabCall) throws -> LabMessage? {
             number += 1
-            rig.say(.call(number, call))
+            // #3600: one that was refused has used its number.
+            if case .scanStart(let rule, let step, let filter, let range, let ending, _, _) = call {
+                rig.say(.call(number, .scanStart(rule, step: step, filter, range: range, ending: ending, set: number)))
+            } else { rig.say(.call(number, call)) }
             return try rig.next()
         }
         for rule in allRules where !rule.makesSense {
@@ -309,7 +312,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
                      .scanStart(LabRule(.exact, searchText: "a"), step: 0, .usual, ending: eight)] {
             XCTAssertEqual(try answer(call), .reply(number, .refused(.badRule)), call.told)
         }
-        XCTAssertEqual(try answer(.scanUndo), .reply(number, .refused(.nothingToUndo)))
+        XCTAssertEqual(try answer(.scanUndo()), .reply(number, .refused(.setGone)))
     }
 
     // MARK: the real tool
@@ -321,7 +324,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         let end = Date(timeIntervalSinceNow: 60)
         while Date() < end {
             for event in events.all.value.dropFirst(seen) {
-                if case .news(.scanDone(let hits)) = event { return hits }
+                if case .news(.scanDone(let hits, _)) = event { return hits }
                 if case .news(.progress) = event { continue }
                 XCTFail("\(event)", line: line)
                 return nil
@@ -410,7 +413,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
         XCTAssertEqual(scan(client, events, .scanStart(LabRule(.exact, searchText: text), step: 0, RegionFilter()))?.count, 2)
         XCTAssertEqual(rows(client), both)
         XCTAssertEqual(scan(client, events, .scanNext(LabRule(.exact, searchText: "zOË 漢😀")))?.count, 0)
-        guard case .success(.undone) = client.answer(.scanUndo) else { return XCTFail("no undo") }
+        guard case .success(.undone) = client.answer(.scanUndo()) else { return XCTFail("no undo") }
         XCTAssertEqual(scan(client, events, .scanNext(LabRule(.exact, searchText: "zOË 漢😀", ignoresCase: true)))?.count, 2)
         XCTAssertEqual(rows(client), both)
         try put(utf16(later), writer, at: two)

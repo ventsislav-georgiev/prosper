@@ -71,6 +71,8 @@ final class ProcessMemoryPointerMapToolTests: XCTestCase {
     }
 
     private static let search = LabCall.scanStart(LabRule(.exact, .int32, first: "\(0x0505_0505)", locale: "en_US"), step: 0, .usual)
+    /// #3600: after a refusal, which has used the number.
+    private static let search2 = LabCall.scanStart(LabRule(.exact, .int32, first: "\(0x0505_0505)", locale: "en_US"), step: 0, .usual, set: 2)
 
     private func rights(_ path: URL) -> mode_t? {
         var info = stat()
@@ -124,7 +126,7 @@ final class ProcessMemoryPointerMapToolTests: XCTestCase {
         guard case .mapMade? = rig.end() else { return XCTFail("no map") }
 
         rig.holdScan()
-        XCTAssertEqual(try rig.work.answer(Self.search), .started)
+        XCTAssertEqual(try rig.work.answer(Self.search2), .started)
         XCTAssertTrue(rig.stop.waitUntilHeld())
         XCTAssertEqual(try rig.work.answer(.mapStart(MemoryMapWish())), .refused(.alreadyScanning))
         XCTAssertTrue(rig.work.map.made != nil, "a refusal takes nothing away")
@@ -274,7 +276,7 @@ final class ProcessMemoryPointerMapToolTests: XCTestCase {
             guard case .news(.mapProgress)? = try rig.next() else { return XCTFail("\(number)") }
         }
         XCTAssertGreaterThanOrEqual(Double(DispatchTime.now().uptimeNanoseconds - from) / 1e9, 0.49)
-        rig.say(.cancel)
+        rig.say(.cancel())
         rig.say(.call(2, .modulesStamp))
         // Its answer comes behind the cancel, so that is heard before the read goes on.
         var last = try rig.next()

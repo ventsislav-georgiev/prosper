@@ -14,6 +14,14 @@ public struct ScanLimits: Equatable, Sendable {
     public init() {}
 }
 
+/// #3600: what other sessions of the same program hold already. It counts in the limits of this one, and nothing of it is ever dropped here.
+package struct ScanBeside: Equatable, Sendable {
+    package var disk: UInt64, memory: Int
+    /// Finished searches, each with a file of its own perhaps.
+    package var kept: Int
+    package init(disk: UInt64 = 0, memory: Int = 0, kept: Int = 0) { (self.disk, self.memory, self.kept) = (disk, memory, kept) }
+}
+
 /// Why a scan ended early. Nothing of it is kept.
 public enum ScanStop: Error, Equatable, Sendable {
     case cancelled
@@ -101,6 +109,7 @@ public struct ScanSettings: Sendable {
 public final class ScanSession: @unchecked Sendable {
     private let memory: any TargetMemory
     private let settings: ScanSettings
+    private let beside: @Sendable () -> ScanBeside
     private let lock = NSLock()
     let shelf = ScanShelf()
     /// Between two runs of a repeated scan the one that is over, so that nothing else starts and `cancel` is heard.
@@ -115,10 +124,15 @@ public final class ScanSession: @unchecked Sendable {
     }
     private var repeated: Repeat?
 
-    public init(memory: any TargetMemory, settings: ScanSettings) {
-        self.memory = memory
-        self.settings = settings
+    public convenience init(memory: any TargetMemory, settings: ScanSettings) { self.init(memory: memory, settings: settings) { ScanBeside() } }
+
+    /// #3600: `beside` is asked at each write, from any thread and under the lock of a scan: it asks no session for more than `held`.
+    package init(memory: any TargetMemory, settings: ScanSettings, beside: @escaping @Sendable () -> ScanBeside) {
+        (self.memory, self.settings, self.beside) = (memory, settings, beside)
     }
+
+    /// #3600: all that is kept here, the step back too. Takes the lock of the shelf alone.
+    package var held: ScanBeside { shelf.held }
 
     deinit { running?.stop(.cancelled) }
 
@@ -155,7 +169,7 @@ public final class ScanSession: @unchecked Sendable {
         guard !rule.needsOldBytes else { throw .needsEarlierScan }
         guard rule.subject.isNumber || !rule.isNot else { throw .badRule }
         try start(done) { _ throws(ScanRefusal) in
-            ScanWork(rule: rule, step: step, ending: ending, base: nil, memory: memory, settings: settings)
+            ScanWork(rule: rule, step: step, ending: ending, base: nil, memory: memory, settings: settings, beside: beside)
         }
     }
 
@@ -181,7 +195,7 @@ public final class ScanSession: @unchecked Sendable {
             guard let old = shelf.result(chosen) else { throw .baseGone }
             base = old
         }
-        return ScanWork(rule: rule, step: base.step, base: base, before: last, shelf: shelf, chosen: chosen, memory: memory, settings: settings)
+        return ScanWork(rule: rule, step: base.step, base: base, before: last, shelf: shelf, chosen: chosen, memory: memory, settings: settings, beside: beside)
     }
 
     /// Ends the running scan within one piece; `result` stays as it is. Nothing happens when none runs.
@@ -256,12 +270,13 @@ public final class ScanSession: @unchecked Sendable {
         // Freed after the lock.
         var freed: [ScanResult] = []
         defer { withExtendedLifetime(freed) {} }
+        let others = session.beside()   // before the lock: it asks other sessions
         return session.lock.withLock {
             guard let work = session.running, let again = session.repeated else { return .stopped(.cancelled) }
-            if let why = work.stopped { return session.ended(why, &freed) }
-            guard let last = session.shelf.current else { return session.ended(.cancelled, &freed) }
+            if let why = work.stopped { return session.ended(why, others, &freed) }
+            guard let last = session.shelf.current else { return session.ended(.cancelled, others, &freed) }
             // The one way to fail: the chosen one is not kept any more.
-            guard let next = try? session.work(again.rule, last, again.chosen) else { return session.ended(.baseGone, &freed) }
+            guard let next = try? session.work(again.rule, last, again.chosen) else { return session.ended(.baseGone, others, &freed) }
             session.running = next
             session.launch(next, done)
             return nil
@@ -270,9 +285,9 @@ public final class ScanSession: @unchecked Sendable {
 
     /// Under the lock. A repeated scan that was stopped after its first run is done: what it found is the result.
     /// The one it compared with was in use until now, and may have to make room.
-    private func ended(_ why: ScanStop, _ freed: inout [ScanResult]) -> ScanEnd {
+    private func ended(_ why: ScanStop, _ others: ScanBeside, _ freed: inout [ScanResult]) -> ScanEnd {
         let hasRun = (repeated?.runs ?? 0) > 0 && shelf.current != nil
-        if hasRun { freed += shelf.trim(settings.limits, chosen: repeated?.chosen) }
+        if hasRun { freed += shelf.trim(settings.limits, beside: others, chosen: repeated?.chosen) }
         (running, repeated) = (nil, nil)
         return hasRun && why == .cancelled ? .done : .stopped(why)
     }
@@ -281,15 +296,16 @@ public final class ScanSession: @unchecked Sendable {
         // Freed after the lock: closing a large file takes a moment.
         var freed: [ScanResult] = []
         defer { withExtendedLifetime(freed) {} }
+        let others = beside()   // before the lock: it asks other sessions
         return lock.withLock {
             // Asked again under the lock: a cancel that came before this line counts, one after it finds no scan.
-            guard let made, work.stopped == nil else { return .over(ended(work.stopped ?? .cancelled, &freed)) }
+            guard let made, work.stopped == nil else { return .over(ended(work.stopped ?? .cancelled, others, &freed)) }
             let runs = repeated?.runs ?? 0
             freed = shelf.put(made, work.isFirst ? .first : runs > 0 ? .again : .next)
             // Without a hit no run finds anything any more.
             let tell = made.count > 0 ? repeated?.tell : nil
             // #3483: the next run compares with the chosen one too.
-            freed += shelf.trim(settings.limits, chosen: work.chosen, isInUse: tell != nil)
+            freed += shelf.trim(settings.limits, beside: others, chosen: work.chosen, isInUse: tell != nil)
             if let tell {
                 repeated?.runs = runs + 1
                 return .again(made, tell)

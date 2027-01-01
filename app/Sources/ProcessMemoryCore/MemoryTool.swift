@@ -9,16 +9,30 @@ package protocol MemoryTool: AnyObject, Sendable {
     func start()
     /// `.over` follows.
     func stop()
-    /// Ends the opening, or the search or map that is being made. What a search for paths has found stays.
-    func cancel()
+    /// nil: ends the opening, or the search or map that is being made. What a search for paths has found stays. #3600: else the search of this
+    /// set of results, and nothing else.
+    func cancel(set: Int?)
     func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void)
 }
 
+extension MemoryTool {
+    package func cancel() { cancel(set: nil) }
+}
+
+/// #3600: `set` is a set of results by the number that Prosper gives: from 1 on, going up, none twice in the life of a tool. The first search
+/// with a new number makes it. A number is used once it was sent: after a first search that was refused and made no set, take a new one.
+/// Prosper names it in every question; the 1 is for what has one set only.
 package enum MemoryAsk: Equatable, Sendable {
     /// `rows`: `base` as in MemorySearch: of which search the old values are. `MemorySearch.most` at most. The answer may have fewer: go on behind them. None is the end.
-    case first(MemorySearch), next(MemorySearch), undo, rows(from: Int, count: Int, base: Int = 0), values([MemorySpot])
+    /// `isSmall`, when the set is made: it has a share of the limits only.
+    case first(MemorySearch, set: Int = 1, isSmall: Bool = false), next(MemorySearch, set: Int = 1), undo(set: Int = 1)
+    case rows(from: Int, count: Int, base: Int = 0, set: Int = 1), values([MemorySpot])
     /// All hits and the step back are of no more use. Not while a search runs: cancel it first.
-    case forget
+    /// The set stays, and counts on.
+    case forget(set: Int = 1)
+    /// #3600: the set is of no more use, also while it searches. Always heard: with too many questions open it waits for a place and is not
+    /// refused as busy, so the answer is `forgotten`, or the tool has ended. A set nobody drops would keep its memory and its disk.
+    case drop(set: Int)
     /// #3411: whether the program may be changed too. The answer is `asking`; MemoryNews.mayChange says how it ended.
     /// `takeBack`: the question that stands, or the yes.
     case askToChange, takeBack
@@ -162,6 +176,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case pathsRun, noMap, noLimit, badPaths
     /// #3514
     case textsRun, textsGone, badTexts
+    /// #3600: no set has this number; there are too many.
+    case setGone, tooManySets
     /// `MemoryNews.over` says why.
     case over
 
@@ -194,6 +210,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .textsRun: "Prosper is looking for texts. Wait until it is done, or stop it."
         case .textsGone: "These texts are not kept any more. Look for them again."
         case .badTexts: "Texts cannot be looked for with these settings."
+        case .setGone: "The results of this search are not kept any more. Search again."
+        case .tooManySets: "There are too many searches at a time. Close one first."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }
@@ -201,14 +219,14 @@ package enum MemoryNo: Error, Equatable, Sendable {
 
 package enum MemoryNews: Equatable, Sendable {
     case opened
-    /// Of the one search that runs.
-    case progress(done: UInt64, all: UInt64), done(found: Int)
+    /// Of the one search that runs. #3600: `set`, in the five of a search: whose it is.
+    case progress(done: UInt64, all: UInt64, set: Int = 1), done(found: Int, set: Int = 1)
     /// #3458: one run of a repeated search is over, and it goes on.
-    case repeated(found: Int)
+    case repeated(found: Int, set: Int = 1)
     /// Earlier searches that are not kept any more, by their numbers: there was no more room. Before the end of the search.
-    case forgot([Int])
+    case forgot([Int], set: Int = 1)
     /// `words`: said instead of those of ScanWords.
-    case stopped(ScanStop, words: String? = nil)
+    case stopped(ScanStop, words: String? = nil, set: Int = 1)
     case mayChange(MemoryMayChange)
     /// This row is not held any more; the others are.
     case letGo(id: UInt32, MemoryObstacle)

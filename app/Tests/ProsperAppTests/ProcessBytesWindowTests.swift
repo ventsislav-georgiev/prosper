@@ -27,7 +27,7 @@ private final class BytesTool: MemoryTool, @unchecked Sendable {
 
     func start() { lock.withLock { words.append("start") } }
     func stop() { lock.withLock { words.append("stop") } }
-    func cancel() { lock.withLock { words.append("cancel") } }
+    func cancel(set: Int?) { lock.withLock { words.append("cancel") } }
     func ask(_ question: MemoryAsk, _ answer: @escaping Answer) {
         let isHeld = lock.withLock {
             asked.append(question)

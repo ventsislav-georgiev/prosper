@@ -631,7 +631,7 @@ final class ProcessLabHotkeysTests: XCTestCase {
             if s.rig.session.panel.phase == .before { await lab.search(9) }
             press(act)
             XCTAssertEqual(s.rig.session.panel.fields.rule, rule)
-            guard case .next(let search)? = lab.tool.asked.last else { return XCTFail("\(act) asked nothing") }
+            guard case .next(let search, _)? = lab.tool.asked.last else { return XCTFail("\(act) asked nothing") }
             XCTAssertEqual(search.rule.kind, rule)
             XCTAssertEqual(s.world.sounds, [ProcessLabHotkeys.sounds.done])
             press(.next)
@@ -642,7 +642,7 @@ final class ProcessLabHotkeysTests: XCTestCase {
             await lab.say(.done(found: 9))
         }
         press(.undo)
-        XCTAssertEqual(lab.tool.asked.last, .undo)
+        XCTAssertEqual(lab.tool.asked.last, .undo())
         await lab.answer(.success(.undone(found: 9)))
         press(.newSearch)
         XCTAssertEqual(s.rig.session.panel.phase, .before)

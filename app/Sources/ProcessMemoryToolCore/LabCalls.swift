@@ -149,17 +149,23 @@ package enum LabCall: Equatable, Sendable {
     case regions(RegionFilter, from: UInt32)
     case readMany([LabPiece])
     /// `step` 0: the size of the type, or what the ending says: with one there is no step.
-    case scanStart(LabRule, step: UInt16, RegionFilter, range: ScanRange = .all, ending: ScanEnding? = nil)
+    /// #3600. `set`, here and below: whose results, by the number that Prosper gives, from 1 on. One above all before makes the set; one that is
+    /// not there any more is refused (setGone), so a late call wakes none. `isSmall` counts when the set is made: a script's share of the limits.
+    /// Prosper names the set in every call; the 1 here is for what has one only.
+    case scanStart(LabRule, step: UInt16, RegionFilter, range: ScanRange = .all, ending: ScanEnding? = nil, set: UInt32 = 1, isSmall: Bool = false)
     /// #3458. `base`: the number of the finished search of this tool to compare with, from 1 on; 0: the last one. `repeats`: again and
     /// again until it is cancelled or nothing is left, as one step back.
-    case scanNext(LabRule, base: UInt32 = 0, repeats: Bool = false)
-    case scanUndo
+    case scanNext(LabRule, base: UInt32 = 0, repeats: Bool = false, set: UInt32 = 1)
+    case scanUndo(set: UInt32 = 1)
     /// Frees all hits with their files, the step back too. While a scan runs it is refused (alreadyScanning): cancel that first.
-    case forget
+    /// The set and its counting stay.
+    case forget(set: UInt32 = 1)
+    /// #3600: the set is of no more use: its search ends and all of it is freed. A set that is not there is forgotten too.
+    case dropSet(UInt32)
     /// The answer may have fewer rows than asked for, when they are long: go on at `from` and the rows that came. Without a
     /// row it is the end, always.
     /// #3458. `base`: as in scanNext: of which search the old values are.
-    case results(from: UInt64, count: UInt16, base: UInt32 = 0)
+    case results(from: UInt64, count: UInt16, base: UInt32 = 0, set: UInt32 = 1)
     /// #3411: the person is asked whether the program may be changed too. Reading goes on; the end comes as LabNews.mayChange.
     case askToChange
     /// The question goes away, or the yes that was given: then nothing is changed or held any more.
@@ -199,7 +205,7 @@ package enum LabCall: Equatable, Sendable {
     package var isOnlyReading: Bool {
         switch self {
         case .regions, .readMany, .textsStart, .textsStop, .texts: true
-        case .scanStart, .scanNext, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn,
+        case .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn,
              .mapStart, .pathsStart, .pathsAnswer, .paths: false
         }
     }
@@ -207,7 +213,8 @@ package enum LabCall: Equatable, Sendable {
     /// Both ends ask it: Prosper before it sends, the tool of whatever came.
     package var fits: Bool {
         switch self {
-        case .regions, .scanUndo, .forget, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop: true
+        case .scanUndo(let set), .forget(let set), .dropSet(let set): set != 0
+        case .regions, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop: true
         case .textsStart(let wish): wish.typed.utf8.count <= LabWire.longestFilter
         case .texts(_, _, let count): (1...MemoryTextsPage.most).contains(Int(count))
         case .pathsStart(let wish): wish.settings.lastOffsets.count <= PointerSearchSettings.depths.upperBound
@@ -219,22 +226,21 @@ package enum LabCall: Equatable, Sendable {
         case .readMany(let pieces):
             (1...LabWire.mostPieces).contains(pieces.count) && pieces.allSatisfy { $0.count > 0 }
                 && pieces.reduce(UInt64(0)) { $0 + UInt64($1.count) } <= UInt64(LabWire.mostBytes)   // 1,000 times 4 GB at most
-        case .scanStart(let rule, _, _, _, _), .scanNext(let rule, _, _):
-            rule.fits
-        case .results(_, let count, _): (1...LabWire.mostRows).contains(Int(count))
+        case .scanStart(let rule, _, _, _, _, let set, _), .scanNext(let rule, _, _, let set): set != 0 && rule.fits
+        case .results(_, let count, _, let set): set != 0 && (1...LabWire.mostRows).contains(Int(count))
         }
     }
 
     /// Prosper asks it before it sends. The tool does not end over it: it answers badRule.
     package var makesSense: Bool {
         switch self {
-        case .scanStart(let rule, let step, _, let range, let ending):
+        case .scanStart(let rule, let step, _, let range, let ending, _, _):
             rule.makesSense && range.start < range.end && (ending == nil || step == 0 && rule.subject == .number)
-        case .scanNext(let rule, _, _): rule.makesSense
+        case .scanNext(let rule, _, _, _): rule.makesSense
         case .mapStart(let wish): wish.makesSense
         case .pathsStart(let wish): wish.makesSense
         case .textsStart(let wish): wish.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts: true
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts: true
         }
     }
 }
@@ -304,6 +310,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case badPaths
     /// #3514: texts are being looked for; the texts asked for are not kept any more; a wish that contradicts itself.
     case textsRun, textsGone, badTexts
+    /// #3600: no set has this number any more, or none had it yet; over LabWire.mostSets.
+    case setGone, tooManySets
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -344,10 +352,11 @@ package enum LabStop: UInt8, Sendable, CaseIterable {
 }
 
 package enum LabNews: Equatable, Sendable {
-    case progress(done: UInt64, all: UInt64)
-    case scanDone(LabHits)
+    /// #3600: `set`, in the five of a search: whose it is.
+    case progress(done: UInt64, all: UInt64, set: UInt32 = 1)
+    case scanDone(LabHits, set: UInt32 = 1)
     /// `limit`: of what it ran into; 0 without one.
-    case scanStopped(LabStop, limit: UInt64)
+    case scanStopped(LabStop, limit: UInt64, set: UInt32 = 1)
     /// Also right after the opening, when the person allowed both at once.
     case mayChange(MemoryMayChange)
     /// This row is not held any more; the others are.
@@ -357,9 +366,9 @@ package enum LabNews: Equatable, Sendable {
     /// `limit` as in scanStopped.
     case mapStopped(MemoryMapStop, limit: UInt64)
     /// #3458: one run of a repeated search is over, and it goes on.
-    case repeated(LabHits)
+    case repeated(LabHits, set: UInt32 = 1)
     /// The numbers of earlier searches that made room. Said before the end of the search that needed it.
-    case forgot([UInt32])
+    case forgot([UInt32], set: UInt32 = 1)
     /// #3478: as often as mapProgress; none while it waits for an answer.
     case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound)
     case pathsStopped(MemoryPathsStop, limit: UInt64)

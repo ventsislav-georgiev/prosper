@@ -143,10 +143,10 @@ final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the
         news(.over(over))
     }
 
-    func cancel() {
+    func cancel(set: Int?) {
         switch state {
-        case .made(let tool): tool.cancel()
-        case .new, .waiting: end(MemoryOver(.cancelled, "The program was not opened."))
+        case .made(let tool): tool.cancel(set: set)
+        case .new, .waiting: if set == nil { end(MemoryOver(.cancelled, "The program was not opened.")) }
         case .over: break
         }
     }

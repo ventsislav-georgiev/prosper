@@ -70,7 +70,7 @@ final class ProcessLabWindowTests: XCTestCase {
     /// Answers what is asked for rows, until nothing but values is.
     private func feed(_ s: Stage) async {
         for _ in 0..<8 {
-            guard case .rows(let from, let count, _)? = s.rig.tool.open.first?.ask else { break }
+            guard case .rows(let from, let count, _, _)? = s.rig.tool.open.first?.ask else { break }
             await s.rig.answer(Rig.rows(from..<from + count, now: from == 0 ? nil : 0))
             await draw(s)
         }
@@ -220,7 +220,7 @@ final class ProcessLabWindowTests: XCTestCase {
         XCTAssertNotNil(s.session.panel.note(.value))
         type("12", value)
         value.sendAction(value.action, to: value.target)
-        guard case .first(let search)? = s.rig.tool.asked.last else { return XCTFail("Return did not search") }
+        guard case .first(let search, _, _)? = s.rig.tool.asked.last else { return XCTFail("Return did not search") }
         XCTAssertEqual(search.first, "12")
         await s.rig.answer(.success(.started))
         s.window.cancelOperation(nil)
@@ -232,7 +232,7 @@ final class ProcessLabWindowTests: XCTestCase {
         await s.rig.answer(.success(.started))
         await s.rig.say(.done(found: 1))
         XCTAssertTrue(s.window.performKeyEquivalent(with: try key("z", 6, [.command, .option])))
-        XCTAssertTrue(s.rig.tool.asked.contains(.undo))
+        XCTAssertTrue(s.rig.tool.asked.contains(.undo()))
         XCTAssertFalse(s.model.key(try key("z", 6, [.command])), "the text's own undo")
         // With no field in use Return still searches.
         let before = s.rig.tool.asked.count
@@ -281,7 +281,7 @@ final class ProcessLabWindowTests: XCTestCase {
         await s.rig.answer(.success(.started))
         await s.rig.say(.done(found: 2))
         await draw(s)
-        XCTAssertTrue(s.rig.tool.asked.contains { if case .first(let search) = $0 { search.first == secret } else { false } })
+        XCTAssertTrue(s.rig.tool.asked.contains { if case .first(let search, _, _) = $0 { search.first == secret } else { false } })
         s.model.keep([0])
         for text in [s.window.title, s.window.frameAutosaveName, s.session.status, s.model.note, s.model.kept.problem, s.model.libraryText] { XCTAssertFalse(text?.contains(secret) == true) }
         for control in ScanControl.allCases where control != .value {
@@ -305,7 +305,7 @@ final class ProcessLabWindowTests: XCTestCase {
         await feed(s)
         XCTAssertTrue(s.session.hits.contains { $0.id == 5_000_000 })
         XCTAssertLessThan(pane.made, 200)
-        for case .rows(_, let count, _) in s.rig.tool.asked { XCTAssertLessThanOrEqual(count, MemorySearch.most) }
+        for case .rows(_, let count, _, _) in s.rig.tool.asked { XCTAssertLessThanOrEqual(count, MemorySearch.most) }
         XCTAssertEqual(s.rig.ticks.count, 1)
         s.hands.isCovered = true
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: s.window)
@@ -678,7 +678,7 @@ final class ProcessLabWindowTests: XCTestCase {
                 }
                 XCTAssertEqual(try XCTUnwrap(s.window.contentView).bounds.width, ProcessLabView.smallestSize(scale: size).width, accuracy: 0.5)
                 s.session.send(.search)
-                guard case .first(let search)? = s.rig.tool.open.first?.ask else { return XCTFail("no search") }
+                guard case .first(let search, _, _)? = s.rig.tool.open.first?.ask else { return XCTFail("no search") }
                 XCTAssertEqual(search.first, "value > 100 and value % 5 = 0")
                 s.lab.close()
             }

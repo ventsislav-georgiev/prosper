@@ -68,21 +68,23 @@ final class ProcessMemoryToolForgetTests: XCTestCase {
     private func isEmpty(_ rig: Rig, line: UInt = #line) throws {
         XCTAssertEqual(rig.files, 0, "the disk is free", line: line)
         XCTAssertEqual(try rig.rows(), 0, line: line)
-        XCTAssertEqual(try rig.work.answer(.scanUndo), .refused(.nothingToUndo), line: line)
+        XCTAssertEqual(try rig.work.answer(.scanUndo()), .refused(.nothingToUndo), line: line)
         XCTAssertEqual(try rig.work.answer(.scanNext(Self.fives)), .refused(.needsEarlierScan), line: line)
     }
 
     func testNothingHeld() throws {
         let rig = try Rig(tempDir())
-        for _ in 0..<2 { XCTAssertEqual(try rig.work.answer(.forget), .forgotten) }
-        try isEmpty(rig)
+        for _ in 0..<2 { XCTAssertEqual(try rig.work.answer(.forget()), .forgotten) }
+        // #3600: before the first search there is no set.
+        for call in [LabCall.results(from: 0, count: 1000), .scanUndo(), .scanNext(Self.fives)] { XCTAssertEqual(try rig.work.answer(call), .refused(.setGone)) }
+        XCTAssertEqual(rig.files, 0)
     }
 
     func testTheHitsAndTheStepBackGoWithTheirFiles() throws {
         let rig = try Rig(tempDir())
         try rig.scan(Self.first(Self.unknown))
         XCTAssertEqual(rig.files, 1)
-        XCTAssertEqual(try rig.work.answer(.forget), .forgotten)
+        XCTAssertEqual(try rig.work.answer(.forget()), .forgotten)
         try isEmpty(rig)
         XCTAssertEqual(try rig.names(), [])
 
@@ -91,7 +93,7 @@ final class ProcessMemoryToolForgetTests: XCTestCase {
         try rig.scan(.scanNext(Self.fives))
         XCTAssertGreaterThan(rig.files, 0)
         XCTAssertGreaterThan(try rig.rows(), 0)
-        XCTAssertEqual(try rig.work.answer(.forget), .forgotten)
+        XCTAssertEqual(try rig.work.answer(.forget()), .forgotten)
         try isEmpty(rig)
         XCTAssertEqual(try rig.names(), [])
         try rig.scan(Self.first(Self.fives))
@@ -115,14 +117,14 @@ final class ProcessMemoryToolForgetTests: XCTestCase {
         let rig = try Rig(tempDir())
         try rig.scan(Self.first(Self.fives))
         XCTAssertEqual(try rig.work.answer(.scanNext(Self.fives, repeats: true)), .started)
-        guard case .repeated(let hits)? = rig.end() else { return XCTFail("no word of the first run") }
+        guard case .repeated(let hits, _)? = rig.end() else { return XCTFail("no word of the first run") }
         XCTAssertGreaterThan(hits.count, 0)
         rig.work.cancel()
         var end = rig.end()
         while case .repeated? = end { end = rig.end() }
         XCTAssertEqual(end, .scanDone(hits))
-        guard case .undone = try rig.work.answer(.scanUndo) else { return XCTFail("no step back") }
-        XCTAssertEqual(try rig.work.answer(.scanUndo), .refused(.nothingToUndo), "one step for the whole run")
+        guard case .undone = try rig.work.answer(.scanUndo()) else { return XCTFail("no step back") }
+        XCTAssertEqual(try rig.work.answer(.scanUndo()), .refused(.nothingToUndo), "one step for the whole run")
     }
 
     /// One that comes late: the running search was asked for before it, so its hits are not those meant.
@@ -130,10 +132,10 @@ final class ProcessMemoryToolForgetTests: XCTestCase {
         let rig = try Rig(tempDir())
         try rig.scan(Self.first(Self.unknown))
         try rig.whileHeld(Self.first(Self.fives)) {
-            XCTAssertEqual(try rig.work.answer(.forget), .refused(.alreadyScanning))
+            XCTAssertEqual(try rig.work.answer(.forget()), .refused(.alreadyScanning))
             XCTAssertEqual(rig.files, 1, "nothing has changed")
         }
-        guard case .scanDone(let hits) = rig.end() else { return XCTFail("the search was ended") }
+        guard case .scanDone(let hits, _) = rig.end() else { return XCTFail("the search was ended") }
         XCTAssertGreaterThan(hits.count, 0)
         XCTAssertGreaterThan(try rig.rows(), 0)
     }
@@ -144,7 +146,7 @@ final class ProcessMemoryToolForgetTests: XCTestCase {
         try rig.whileHeld(Self.first(Self.unknown)) { rig.work.cancel() }
         XCTAssertEqual(rig.end(), .scanStopped(.cancelled, limit: 0))
         XCTAssertEqual(rig.files, 1, "the hits before it")
-        XCTAssertEqual(try rig.work.answer(.forget), .forgotten)
+        XCTAssertEqual(try rig.work.answer(.forget()), .forgotten)
         try isEmpty(rig)
     }
 }

@@ -42,7 +42,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         let paths = MemoryPathsPage(count: 1, libraries: [MemoryPathsLibrary(name: text, isProgram: true)], rows: [MemoryPath(library: 0, distance: number, offsets: [Int64(bitPattern: number)], now: .at(number, bytes))])
         let look = MemoryTextsWish(number: 1, typed: text), memoryTexts = [MemoryText.Now.text(bytes), .noText, .unreadable].map { MemoryText(address: number, length: 400, form: .utf8, now: $0) }
         let texts = MemoryTextsPage(number: 1, count: 3, rows: memoryTexts)
-        let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo, .forget, .results(from: 1, count: 2),
+        let calls = rules.flatMap { [LabCall.scanStart($0, step: 0, .usual, range: area), .scanNext($0)] } + [.readMany([piece]), .regions(.usual, from: 1), .scanUndo(), .forget(), .results(from: 1, count: 2),
             .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn, .mapStart(MemoryMapWish()),
             .pathsStart(MemoryPathsWish(target: number, settings: secret)), .pathsAnswer(1, goOn: true), .paths(from: 1, count: 2, bytes: 4),
             .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2)]
@@ -67,14 +67,15 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
         XCTAssertTrue(out.send(.reply(1, .pieces(Array(repeating: bytes, count: 100_000))), to: ends[0]))
         XCTAssertFalse(out.isEmpty)
         let client = MemoryToolClient(open, spawner: { _, _ in nil }, onEvent: { _ in })
+        let ofSets: [MemoryAsk] = [.undo(), .forget(), .drop(set: 2), .rows(from: 1, count: 2)]
         return [
             "LabTarget": [target], "LabOpen": [open], "LabRule": rules, "LabPiece": [piece], "LabCall": calls, "LabRow": [row, gone], "LabRegions": [regions], "LabReply": replies,
             "LabMessage": [LabMessage.open(open)] + calls.map { LabMessage.call(1, $0) } + replies.map { LabMessage.reply(1, $0) },
             "LabDecoder": [decoder], "LabOutbox": [out], "MemoryToolClient": [client],
             "MemoryChange": [change], "MemoryChanged": changed, "MemoryHold": holds, "LabHand": [hand],
-            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .undo, .forget, .rows(from: 1, count: 2), .askToChange, .takeBack, .pause, .goOn, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .regions(.all, from: 1), .makeMap(MemoryMapWish()),
+            "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .askToChange, .takeBack, .pause, .goOn, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .regions(.all, from: 1), .makeMap(MemoryMapWish()),
                 .findPaths(MemoryPathsWish(target: number, settings: secret)), .answerPaths(number: 1, goOn: false), .paths(from: 1, count: 2, bytes: 4),
-                .findTexts(look), .stopTexts(keeps: false), .texts(number: 1, from: 1, count: 2)],
+                .findTexts(look), .stopTexts(keeps: false), .texts(number: 1, from: 1, count: 2)] + ofSets,
             "MemoryTextsWish": [look], "MemoryText": memoryTexts, "Now": memoryTexts.map(\.now), "MemoryTextsPage": [texts],
             "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1)] as [MemoryAnswer],
             "ProgramModulePage": [page], "List": [ProgramModuleReader.List(stamp: number, cache: page.cache, files: page.files)],

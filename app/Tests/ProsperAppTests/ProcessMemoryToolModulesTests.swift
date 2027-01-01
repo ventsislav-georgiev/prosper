@@ -74,7 +74,7 @@ final class LabServingTool: MemoryTool, @unchecked Sendable {   // all under `lo
     var held: [@Sendable (Answer) -> Void] { lock.withLock { kept } }
     func start() {}
     func stop() {}
-    func cancel() {}
+    func cancel(set: Int?) {}
     func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Answer) -> Void) {
         lock.withLock { asks.append(question) }
         queue.async { [self] in

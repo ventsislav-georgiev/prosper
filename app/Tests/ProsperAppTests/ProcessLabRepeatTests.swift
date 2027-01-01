@@ -27,8 +27,8 @@ final class ProcessLabRepeatTests: XCTestCase {
         await rig.answer(.success(.started))
         await rig.say(.done(found: found))
     }
-    private func lastNext(_ rig: Rig) -> MemorySearch? { if case .next(let search)? = rig.tool.asked.last { search } else { nil } }
-    private func undos(_ rig: Rig) -> Int { rig.tool.asked.filter { $0 == .undo }.count }
+    private func lastNext(_ rig: Rig) -> MemorySearch? { if case .next(let search, _)? = rig.tool.asked.last { search } else { nil } }
+    private func undos(_ rig: Rig) -> Int { rig.tool.asked.filter { $0 == .undo() }.count }
 
     // MARK: again and again
 
@@ -167,11 +167,11 @@ final class ProcessLabRepeatTests: XCTestCase {
         XCTAssertTrue(titles[2].hasPrefix("2: \(ScanWords.name(.changed, shape: .whole4, isPercent: false)), "), titles[2])
         XCTAssertTrue(titles[3].contains(":") && titles[3].last?.isLetter == true, "with its time: \(titles[3])")
         rig.session.show(0..<3)
-        guard case .rows(_, _, 0)? = rig.tool.asked.last else { return XCTFail("rows of the last search") }
+        guard case .rows(_, _, 0, _)? = rig.tool.asked.last else { return XCTFail("rows of the last search") }
         await rig.answer(Rig.rows(0..<4))
         rig.session.send(.base(.first))
         await rig.settle()
-        XCTAssertTrue(rig.tool.asked.contains { if case .rows(_, _, 1) = $0 { true } else { false } }, "the old values shown are those of the first")
+        XCTAssertTrue(rig.tool.asked.contains { if case .rows(_, _, 1, _) = $0 { true } else { false } }, "the old values shown are those of the first")
         while !rig.tool.open.isEmpty { await rig.answer(Rig.rows(0..<4)) }
         rig.session.show(nil)
         rig.session.send(.rule(.up))

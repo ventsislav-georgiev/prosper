@@ -5,7 +5,7 @@
   {
    "name": "a-search-runs-beside-a-map",
    "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
-   "old": "if session.progress != nil { return .refused(.alreadyScanning) }\n            return map.start(",
+   "old": "if sets.isSearching { return .refused(.alreadyScanning) }\n            return map.start(",
    "new": "return map.start(",
    "filter": "ProcessMemoryPointerMapToolTests/testAMapAndASearchNeverRunTogether",
    "expect": "killed"
@@ -13,8 +13,8 @@
   {
    "name": "cancel-does-not-reach-the-map",
    "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
-   "old": "        session.cancel()\n        map.cancel()",
-   "new": "        session.cancel()",
+   "old": "        guard number == 0 else { return }\n        map.cancel()",
+   "new": "        guard number == 0 else { return }",
    "filter": "ProcessMemoryPointerMapToolTests/testCancelEndsItAtEachStepAndLeavesNothing",
    "expect": "killed"
   },
@@ -29,8 +29,8 @@
   {
    "name": "the-map-stays-after-the-end",
    "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
-   "old": "        session.clear()\n        map.clear()",
-   "new": "        session.clear()",
+   "old": "        sets.clear()\n        map.clear()",
+   "new": "        sets.clear()",
    "filter": "ProcessMemoryPointerMapToolTests/testWithTheProgramTheMapGoes",
    "expect": "killed"
   },

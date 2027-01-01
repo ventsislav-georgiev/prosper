@@ -59,7 +59,7 @@ final class ProcessMemoryToolPauseTests: XCTestCase {
         XCTAssertEqual(it.rig.controls.value, 1)
         XCTAssertEqual(try it.ask(.readMany([LabPiece(address: place, count: 4)])), .pieces([littleEndian(Int32(111_111))]))
         XCTAssertEqual(try it.ask(.scanStart(LabRule(.exact, .int32, first: "111111", locale: "en_US"), step: 0, RegionFilter())), .started)
-        guard case .scanDone(let hits)? = try it.nextNews() else { return XCTFail("no search") }
+        guard case .scanDone(let hits, _)? = try it.nextNews() else { return XCTFail("no search") }
         XCTAssertGreaterThan(hits.count, 0)
         XCTAssertEqual(try it.ask(it.change(place, 5, over: 111_111)), .changed([.written(old: littleEndian(Int32(111_111)))]))
         XCTAssertEqual(it.practice.suspendCount, 1, "a write gives back only its own hold")
@@ -206,8 +206,8 @@ final class ProcessMemoryToolPauseTests: XCTestCase {
     // MARK: the wire
 
     func testAnOlderSideIsRefused() {
-        XCTAssertEqual(LabWire.version, 15, "raise it with each change of the wire")
-        for old in [UInt8(0), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16] {
+        XCTAssertEqual(LabWire.version, 16, "raise it with each change of the wire")
+        for old in [UInt8(0), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] {
             var frame = LabWire.frame(.call(1, .pause)), decoder = LabDecoder(longest: LabWire.longestCall)
             frame[4] = old
             decoder.push(frame)

@@ -14,19 +14,25 @@ extension MemoryToolClient: MemoryTool {
 extension LabCall {
     /// The one place where an order of the panel becomes a call. A next search looks where the first one looked.
     package static func of(_ question: MemoryAsk) throws(MemoryNo) -> LabCall {
+        // 0 is no set (LabCall.fits).
+        func number(_ set: Int) throws(MemoryNo) -> UInt32 {
+            guard let number = UInt32(exactly: set), number != 0 else { throw .setGone }
+            return number
+        }
         switch question {
-        case .first(let search):
+        case .first(let search, let set, let isSmall):
             guard let step = UInt16(exactly: search.step ?? 0) else { throw .scan(.badStep) }
-            return .scanStart(LabRule(search), step: step, search.area.pages, range: search.area.range, ending: search.area.ending)
-        case .next(let search):
+            return .scanStart(LabRule(search), step: step, search.area.pages, range: search.area.range, ending: search.area.ending, set: try number(set), isSmall: isSmall)
+        case .next(let search, let set):
             guard let base = UInt32(exactly: search.base) else { throw .scan(.baseGone) }
-            return .scanNext(LabRule(search), base: base, repeats: search.repeats)
-        case .undo: return .scanUndo
-        case .forget: return .forget
-        case .rows(let from, let count, let base):
+            return .scanNext(LabRule(search), base: base, repeats: search.repeats, set: try number(set))
+        case .undo(let set): return .scanUndo(set: try number(set))
+        case .forget(let set): return .forget(set: try number(set))
+        case .drop(let set): return .dropSet(try number(set))
+        case .rows(let from, let count, let base, let set):
             guard let from = UInt64(exactly: from), let count = UInt16(exactly: count) else { throw .tooLong }
             guard let base = UInt32(exactly: base) else { throw .scan(.baseGone) }
-            return .results(from: from, count: count, base: base)
+            return .results(from: from, count: count, base: base, set: try number(set))
         case .values(let spots):
             var pieces: [LabPiece] = []
             for spot in spots {
@@ -147,6 +153,8 @@ extension MemoryNo {
         case .textsRun: .textsRun
         case .textsGone: .textsGone
         case .badTexts: .badTexts
+        case .setGone: .setGone
+        case .tooManySets: .tooManySets
         }
     }
 }
@@ -155,26 +163,26 @@ extension MemoryNews {
     package init(_ event: MemoryToolEvent) {
         self = switch event {
         case .opened: .opened
-        case .news(.progress(let done, let all)): .progress(done: done, all: all)
-        case .news(.scanDone(let hits)): .done(found: Int(clamping: hits.count))
-        case .news(.scanStopped(let why, let limit)):
+        case .news(.progress(let done, let all, let set)): .progress(done: done, all: all, set: Int(set))
+        case .news(.scanDone(let hits, let set)): .done(found: Int(clamping: hits.count), set: Int(set))
+        case .news(.scanStopped(let why, let limit, let set)):
             switch why {
-            case .cancelled: .stopped(.cancelled)
-            case .noRegions: .stopped(.noRegions)
-            case .results: .stopped(.results(limit: Int(clamping: limit)))
-            case .memory: .stopped(.memory(limit: Int(clamping: limit)))
-            case .disk: .stopped(.disk(limit: limit))
-            case .freeSpace: .stopped(.freeSpace(mustStay: limit))
-            case .baseGone: .stopped(.baseGone)
-            case .file: .stopped(.someFile, words: "The search stopped: its values could not be kept on the disk.")
+            case .cancelled: .stopped(.cancelled, set: Int(set))
+            case .noRegions: .stopped(.noRegions, set: Int(set))
+            case .results: .stopped(.results(limit: Int(clamping: limit)), set: Int(set))
+            case .memory: .stopped(.memory(limit: Int(clamping: limit)), set: Int(set))
+            case .disk: .stopped(.disk(limit: limit), set: Int(set))
+            case .freeSpace: .stopped(.freeSpace(mustStay: limit), set: Int(set))
+            case .baseGone: .stopped(.baseGone, set: Int(set))
+            case .file: .stopped(.someFile, words: "The search stopped: its values could not be kept on the disk.", set: Int(set))
             }
         case .news(.mayChange(let how)): .mayChange(how)
         case .news(.letGo(let id, let why)): .letGo(id: id, why)
         case .news(.mapProgress(let now)): .mapProgress(now)
         case .news(.mapMade(let made)): .mapMade(made)
         case .news(.mapStopped(let why, let limit)): .mapStopped(words: why.words(limit: limit))
-        case .news(.repeated(let hits)): .repeated(found: Int(clamping: hits.count))
-        case .news(.forgot(let numbers)): .forgot(numbers.map(Int.init))
+        case .news(.repeated(let hits, let set)): .repeated(found: Int(clamping: hits.count), set: Int(set))
+        case .news(.forgot(let numbers, let set)): .forgot(numbers.map(Int.init), set: Int(set))
         case .news(.pathsProgress(let now)): .pathsProgress(now)
         case .news(.pathsAsk(let ask)): .pathsAsk(ask)
         case .news(.pathsFound(let found)): .pathsFound(found)

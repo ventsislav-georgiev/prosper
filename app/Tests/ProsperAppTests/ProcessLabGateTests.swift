@@ -581,9 +581,9 @@ final class ProcessLabSessionAnswerTests: XCTestCase {
             XCTAssertTrue(hands.beat == nil, "the clock is over")
             tool.cancel()
             tool.stop()
-            tool.ask(.undo) { _ in }
+            tool.ask(.undo()) { _ in }
             XCTAssertEqual(hands.tools.last?.said, ["start", "cancel", "stop"])
-            XCTAssertEqual(hands.tools.last?.asked, [.undo])
+            XCTAssertEqual(hands.tools.last?.asked, [.undo()])
             XCTAssertEqual(news.all, [])
         }
     }

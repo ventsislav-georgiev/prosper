@@ -57,7 +57,7 @@ final class ProcessLabKindsTests: XCTestCase {
     /// Answers the questions for rows that stand open.
     private func answer(_ s: Stage, _ rows: [MemoryRow]) async {
         for _ in 0..<8 {
-            guard case .rows(let from, let count, _)? = s.rig.tool.open.first?.ask else { return }
+            guard case .rows(let from, let count, _, _)? = s.rig.tool.open.first?.ask else { return }
             await s.rig.answer(.success(.rows(Array(rows.dropFirst(from).prefix(count)))))
         }
     }

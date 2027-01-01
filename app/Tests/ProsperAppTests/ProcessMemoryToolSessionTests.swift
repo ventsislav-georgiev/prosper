@@ -56,8 +56,8 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
             XCTAssertEqual(got?.makesSense, true, what)
             XCTAssertEqual(got?.fits, true, what)
         }
-        XCTAssertEqual(try? LabCall.of(.undo), .scanUndo)
-        XCTAssertEqual(try? LabCall.of(.forget), .forget)
+        XCTAssertEqual(try? LabCall.of(.undo()), .scanUndo())
+        XCTAssertEqual(try? LabCall.of(.forget()), .forget())
         XCTAssertEqual(MemoryAnswer.of(.success(.forgotten)), .success(.forgotten))
         XCTAssertEqual(try? LabCall.of(.rows(from: 7, count: 1000)), .results(from: 7, count: 1000))
         XCTAssertEqual(try? LabCall.of(.rows(from: 7, count: 1, base: 3)), .results(from: 7, count: 1, base: 3))
@@ -171,15 +171,15 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
 
     /// #3496: from the end of the search in the tool to the line in the window.
     func testAStopForAnEarlierSearchThatIsGoneIsSaidAsThat() throws {
-        let news = try XCTUnwrap(LabWork.news(.stopped(.baseGone), nil))
+        let news = try XCTUnwrap(LabWork.news(.stopped(.baseGone), nil, set: 1))
         XCTAssertEqual(news, .scanStopped(.baseGone, limit: 0))
         var decoder = LabDecoder(longest: LabWire.longestReply)
         decoder.push(LabWire.frame(.news(news)))
-        guard case .news(let came)? = try decoder.next(), case .stopped(let why, nil) = MemoryNews(.news(came)) else { return XCTFail("other news") }
+        guard case .news(let came)? = try decoder.next(), case .stopped(let why, nil, _) = MemoryNews(.news(came)) else { return XCTFail("other news") }
         var panel = ScanPanel(locale: Locale(identifier: "en_US"))
         for event in [.program(.opened), .value("5"), .search, .finished(1, .done(found: 9)), .rule(.changed), .repeats(true), .next, .repeated(2, found: 4), .finished(2, .stopped(why))] as [ScanEvent] { _ = panel.handle(event) }
         XCTAssertEqual(panel.status, "The repeat stopped: the search it compares with is not kept any more. Your 4 results are still here.")
-        XCTAssertEqual(LabWork.news(.stopped(.file(OldValueFault(step: .read, code: 5))), nil), .scanStopped(.file, limit: 0), "a file is still a file")
+        XCTAssertEqual(LabWork.news(.stopped(.file(OldValueFault(step: .read, code: 5))), nil, set: 1), .scanStopped(.file, limit: 0), "a file is still a file")
     }
 
     func testEveryRefusalAndEveryStopIsSaid() {
@@ -191,7 +191,7 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         XCTAssertEqual(MemoryAnswer.of(.success(.refused(.badStep))), .failure(.scan(.badStep)))
         let ends: [(MemoryToolTrouble, MemoryNo)] = [(.tooMuch, .tooLong), (.badRule, .scan(.badRule)), (.tooManyCalls, .busy), (.notOpen, .notOpen), (.ended(.lost), .over)]
         for (trouble, want) in ends { XCTAssertEqual(MemoryAnswer.of(.failure(trouble)), .failure(want)) }
-        let stops: [ScanStop] = LabStop.allCases.compactMap { if case .stopped(let why, _) = MemoryNews(.news(.scanStopped($0, limit: 5))) { why } else { nil } }
+        let stops: [ScanStop] = LabStop.allCases.compactMap { if case .stopped(let why, _, _) = MemoryNews(.news(.scanStopped($0, limit: 5))) { why } else { nil } }
         XCTAssertEqual(stops, [.cancelled, .noRegions, .results(limit: 5), .memory(limit: 5), .disk(limit: 5), .freeSpace(mustStay: 5), .someFile, .baseGone])
         XCTAssertEqual(MemoryNews(.news(.scanStopped(.results, limit: .max))), .stopped(.results(limit: .max)), "no number of the tool traps")
         XCTAssertEqual(MemoryNews(.news(.scanDone(LabHits(count: .max, notReadBytes: 0, dropped: 0)))), .done(found: .max))

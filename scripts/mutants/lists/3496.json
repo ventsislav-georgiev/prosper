@@ -21,7 +21,7 @@
      "old": "(first, second, ignoresCase) = (fields.formula, \"\", false)", "new": "(first, second, ignoresCase) = (String(fields.formula.map { $0 == \",\" ? \".\" : $0 }), \"\", false)",
      "expect": "killed", "filter": "ProcessMemoryToolSessionTests/testEachSearchBecomesTheCallThatWasTyped", "note": "as the numbers of a person with a decimal comma"},
     {"name": "m7_an_earlier_search_that_is_gone_is_a_file", "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
-     "old": "case .stopped(.baseGone): .scanStopped(.baseGone, limit: 0)", "new": "case .stopped(.baseGone): .scanStopped(.file, limit: 0)",
+     "old": "case .stopped(.baseGone): .scanStopped(.baseGone, limit: 0, set: number)", "new": "case .stopped(.baseGone): .scanStopped(.file, limit: 0, set: number)",
      "expect": "killed", "filter": "ProcessMemoryToolSessionTests/testAStopForAnEarlierSearchThatIsGoneIsSaidAsThat", "note": "the wrong reason"},
     {"name": "m8_the_field_keeps_its_first_spoken_name", "file": "app/Sources/ProsperApp/AgentIsland/ScaledTextField.swift",
      "old": "if let voice, field.accessibilityLabel() != voice {", "new": "if let voice, field.window == nil {",

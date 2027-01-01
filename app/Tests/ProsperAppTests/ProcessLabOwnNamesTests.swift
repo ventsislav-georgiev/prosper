@@ -80,7 +80,7 @@ final class ProcessLabOwnNamesTests: XCTestCase {
             switch s.rig.tool.open.first?.ask {
             case .values(let spots)?:
                 await s.rig.answer(.success(.values(spots.map { spot in s.hands.memory[spot.address].map { number in withUnsafeBytes(of: number.littleEndian) { Array($0) } } })))
-            case .rows(let from, let count, _)?: await s.rig.answer(Rig.rows(from..<from + count))
+            case .rows(let from, let count, _, _)?: await s.rig.answer(Rig.rows(from..<from + count))
             default: break
             }
         }

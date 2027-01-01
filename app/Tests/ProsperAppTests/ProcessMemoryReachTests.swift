@@ -28,7 +28,7 @@ final class ProcessMemoryReachTests: XCTestCase {
             var asked: [MemoryAsk] = []
             func start() {}
             func stop() {}
-            func cancel() {}
+            func cancel(set: Int?) {}
             func ask(_ question: MemoryAsk, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) { asked.append(question) }
         }
         let tool = Tool(), spot = MemorySpot(address: 0x1000, count: 4), wish = MemoryTextsWish(number: 3)

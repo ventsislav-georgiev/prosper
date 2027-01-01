@@ -341,7 +341,7 @@ final class ProcessMemoryScanTogetherTests: XCTestCase {
         var fields = ScanFields()
         func sent(_ rule: ScanRule, _ typed: String) throws -> LabRule {
             fields.value = typed
-            guard case .scanNext(let sent, _, _) = try LabCall.of(.next(MemorySearch(rule, step: nil, area: ScanArea(), fields: fields, locale: bulgarian))) else { throw CancellationError() }
+            guard case .scanNext(let sent, _, _, _) = try LabCall.of(.next(MemorySearch(rule, step: nil, area: ScanArea(), fields: fields, locale: bulgarian))) else { throw CancellationError() }
             return sent
         }
         XCTAssertEqual(try sent(ScanRule(.exact, allNumbers: "12,5", rounding: .near, locale: bulgarian), "12,5"),

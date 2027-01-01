@@ -135,11 +135,27 @@ Limits, which nothing here sees:
   question back, twice at most; only a yes to macOS itself allows something.
 - `LabTaps.runners` is a list made by hand. A program of macOS that runs scripts of the person and is not in it counts as one of macOS.
 
+## Several sets of results (#3600)
+
+Version 16 of the wire. The tool holds up to 20 sets of results (`LabSets`), each with pages, a range and searches of its own. Prosper gives each a
+number, from 1 on, going up, none twice in the life of a tool; 0 is no set. `scanStart`, `scanNext`, `scanUndo`, `results` and `forget` name theirs,
+and so do the five news of a search. Today Prosper uses one set only, so nobody sees a difference.
+
+- **The first search makes the set.** A number above all before makes one. One that is not there any more is refused, `setGone`, so a late call wakes
+  none. A number is used once it was sent: after a first search that was refused and made no set, Prosper takes the next one.
+- **`forget` frees the results**, and the set counts on. **`dropSet` takes the set away**, also while it searches; until that search has ended no other
+  one begins. Prosper keeps a `dropSet` for which there is no place until an answer makes one: a set that nobody drops would stay as long as the tool.
+- **`cancel` has a number:** 0 ends whatever runs, as before; another one only the search of that set.
+- **One search at a time over all sets, and one limit for all.** What the others hold is asked at each write. The search that runs makes room from its
+  own older steps only; with none left it ends and says which limit. 100 searches are kept for a set and 160 for all, since each may hold a file open
+  and macOS gives a program 256. Each set keeps its last two in any case. Sets that were made with `isSmall` share 5 GB on the disk and 128 MB of memory.
+- **Locks:** a search asks for the others under its own lock. So `LabSets` copies its list under its lock, lets go, and only then calls a session.
+
 ## Comparing with an earlier search, and repeating (#3458)
 
 A finished search never changes, so an earlier one is kept by holding on to it. The tool counts them from 1 on and never gives a number
 twice; the panel counts the same way, and `scanNext` and `results` name one by its number (0: the last). One that is not kept is refused,
-`baseGone`. The limits on disk and memory hold for all kept ones together: the oldest goes first, the first search only when no other is
+`baseGone`. The limits on disk and memory hold for all kept ones together: of the set that searches the oldest goes first, the first search only when no other is
 left, and the news `forgot` says which. All of them go with `forget`, a new first search and the end of the tool.
 
 A repeated search runs in the tool, with 0.4 seconds between two runs, as one step back. The pause is longer after a run that wrote

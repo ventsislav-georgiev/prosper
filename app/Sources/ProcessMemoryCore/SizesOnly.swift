@@ -39,11 +39,12 @@ extension MemoryRow: SizesOnly { package var sizes: String { Self.hit(old, now, 
 extension MemoryAsk: SizesOnly {
     package var sizes: String {
         switch self {
-        case .first(let search): "first, \(search.sizes)"
-        case .next(let search): "next, \(search.sizes)"
+        case .first(let search, _, _): "first, \(search.sizes)"
+        case .next(let search, _): "next, \(search.sizes)"
         case .undo: "undo"
         case .forget: "forget"
-        case .rows(let from, let count, _): "rows, \(count) from \(from)"
+        case .drop(let set): "drop, \(set)"
+        case .rows(let from, let count, _, _): "rows, \(count) from \(from)"
         case .values(let spots): "values, \(spots.count) spots"
         case .askToChange: "askToChange"
         case .takeBack: "takeBack"

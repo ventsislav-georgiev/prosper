@@ -143,13 +143,13 @@ package final class LabServer: @unchecked Sendable {
         case .open(let open):
             guard state == .waiting else { return finish(.broken) }
             judge(open)
-        case .cancel:
+        case .cancel(let set):
             switch state {
-            case .judging, .asking, .opening: leave(.failed(.cancelled))
+            case .judging, .asking, .opening: if set == 0 { leave(.failed(.cancelled)) }
             case .open:
                 // Now for a scan that runs, and once more behind the calls before this one, which may just start one.
-                work?.cancel()
-                reads.async { [work] in work?.cancel() }
+                work?.cancel(set: set)
+                reads.async { [work] in work?.cancel(set: set) }
             case .new, .waiting, .leaving, .ended: break
             }
         case .call(let number, let call):
@@ -177,7 +177,7 @@ package final class LabServer: @unchecked Sendable {
                 guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
                 hand.pause(mayChange, reply)
             case .goOn: hand.goOn(reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts:
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts:
                 reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)

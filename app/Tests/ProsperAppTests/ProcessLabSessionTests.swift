@@ -482,12 +482,47 @@ final class ProcessLabSessionTests: XCTestCase {
 
     // MARK: orders and answers
 
+    /// #3600: a number that was sent is used. After a no that made no set the next first search has a new one; else all stay with theirs.
+    func testAFirstSearchThatWasRefusedGivesItsNumberUp() async {
+        let rig = Rig(), session = rig.session
+        func number() -> Int? {
+            switch rig.tool.asked.last {
+            case .first(_, let set, _)?, .next(_, let set)?, .undo(let set)?: set
+            default: nil
+            }
+        }
+        await rig.open()
+        session.send(.value("5"))
+        for want in [1, 2] {
+            session.send(.search)
+            XCTAssertEqual(number(), want)
+            await rig.answer(.failure(.scan(.alreadyScanning)))
+        }
+        session.send(.search)
+        XCTAssertEqual(number(), 3)
+        await rig.answer(.success(.started))
+        await rig.say(.done(found: 9, set: 3))
+        session.send(.next)
+        XCTAssertEqual(number(), 3)
+        await rig.answer(.failure(.scan(.badRule)))
+        session.send(.search)   // New Search
+        session.send(.search)
+        guard case .first(_, 3, _)? = rig.tool.asked.last else { return XCTFail("its set is there") }
+        await rig.answer(.failure(.scan(.badRule)))
+
+        // Another tool counts anew.
+        session.close()
+        await rig.open()
+        session.send(.search)
+        XCTAssertEqual(number(), 1)
+    }
+
     func testEachOrderIsAskedOnceAndEachAnswerReachesThePanel() async {
         let rig = Rig(), session = rig.session
         await rig.open()
         session.send(.value("5"))
         session.send(.search)
-        guard case .first(let first)? = rig.tool.asked.last else { return XCTFail("\(rig.tool.asked.count) questions") }
+        guard case .first(let first, _, _)? = rig.tool.asked.last else { return XCTFail("\(rig.tool.asked.count) questions") }
         XCTAssertEqual([first.first, first.second], ["5", ""])
         XCTAssertEqual(first.step, 4)
         XCTAssertEqual(first.area, ScanArea())
@@ -501,13 +536,13 @@ final class ProcessLabSessionTests: XCTestCase {
 
         session.send(.value("6"))
         session.send(.next)
-        guard case .next(let next)? = rig.tool.asked.last else { return XCTFail("no next") }
+        guard case .next(let next, _)? = rig.tool.asked.last else { return XCTFail("no next") }
         XCTAssertEqual(next.first, "6")
         await rig.answer(.success(.started))
         await rig.say(.done(found: 2))
         XCTAssertEqual(session.count, 2)
         session.send(.undo)
-        XCTAssertEqual(rig.tool.asked.last, .undo)
+        XCTAssertEqual(rig.tool.asked.last, .undo())
         await rig.answer(.success(.undone(found: 9)))
         XCTAssertEqual(session.count, 9)
         XCTAssertEqual(session.state, .open)
@@ -601,7 +636,7 @@ final class ProcessLabSessionTests: XCTestCase {
         XCTAssertEqual(rig.alarms.count, 0)
         session.send(.undo)
         XCTAssertEqual(session.count, 0, "too late")
-        XCTAssertEqual(rig.tool.asked.last, .forget)
+        XCTAssertEqual(rig.tool.asked.last, .forget())
         await rig.answer(.success(.forgotten))
         XCTAssertEqual(rig.tool.said, ["start"])
         XCTAssertEqual(session.state, .open)
@@ -610,7 +645,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
     func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
         func kinds(_ rig: LabSessionRig) -> [String] {
-            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .findPaths, .answerPaths, .paths: "paths"; case .findTexts, .stopTexts, .texts: "texts"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .drop: "drop"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .findPaths, .answerPaths, .paths: "paths"; case .findTexts, .stopTexts, .texts: "texts"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
         }
         // The time runs out, and a new search starts before the answer.
         let rig = Rig()
@@ -667,7 +702,7 @@ final class ProcessLabSessionTests: XCTestCase {
         await rig.search(3)
         await rig.open(Rig.program(8))
         XCTAssertEqual(rig.tools.map(\.said), [["start", "stop"], ["start"]])
-        XCTAssertFalse(rig.tools.contains { $0.asked.contains(.forget) })
+        XCTAssertFalse(rig.tools.contains { $0.asked.contains(.forget()) })
     }
 
     // MARK: the hits
@@ -898,7 +933,7 @@ final class ProcessLabSessionTests: XCTestCase {
             rig.session.send(.shape(.text))
             rig.session.send(.value(secret))
             rig.session.send(.search)
-            guard case .first(let search)? = rig.tool.asked.last else { return XCTFail("not asked") }
+            guard case .first(let search, _, _)? = rig.tool.asked.last else { return XCTFail("not asked") }
             XCTAssertEqual(search.first, secret)
             await rig.answer(.failure(no))
             XCTAssertEqual(rig.session.status?.isEmpty, false, "\(no)")

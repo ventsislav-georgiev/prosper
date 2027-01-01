@@ -161,7 +161,9 @@ final class ProcessLabSession: ObservableObject {
         /// #3458: of a repeated one, at least one run is over: the hits are those of the last.
         var hasRun = false
     }
-    /// The wire has no numbers: whatever the tool says of a search is said of this one.
+    /// #3600: whose results the tool holds for us, and whether it made that set.
+    private var set = (number: 1, isThere: false)
+    /// There is one set: whatever the tool says of a search is said of this one.
     private var running: Running? { didSet { if running == nil, oldValue != nil { pause.searchEnded() } } }
 
     /// Which hits these are: another edition after each search and each step back.
@@ -229,6 +231,7 @@ final class ProcessLabSession: ObservableObject {
         close()
         program = choice
         state = .opening
+        set = (1, false)
         words = "Prosper asks you whether it may read \u{201C}\(ProcessText.shown(choice.name))\u{201D}. After your yes, macOS may ask too."
         let mine = turn
         tool = make(choice) { [weak self] news in
@@ -561,22 +564,22 @@ final class ProcessLabSession: ObservableObject {
     private func carryOut(_ order: ScanOrder) {
         switch order {
         case .first(let number, let rule, let step, let area):
-            search(number, isFirst: true, .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)), rule)
+            search(number, isFirst: true, .first(MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale), set: set.number), rule)
         case .next(let number, let rule, let step, let area, let base, let repeats):
             var next = MemorySearch(rule, step: step, area: area, fields: panel.fields, locale: panel.locale)
             (next.base, next.repeats) = (base, repeats)
-            search(number, isFirst: false, .next(next), rule)
+            search(number, isFirst: false, .next(next, set: set.number), rule)
         case .cancel(let number):
             if afterTexts?.number == number {
                 afterTexts = nil
                 handle(.finished(number, .stopped(.cancelled)))
             } else if pause.cancelWaiting() { handle(.finished(number, .stopped(.cancelled))) }      // it had not begun
-            else if running?.number == number { tool?.cancel() }
+            else if running?.number == number { tool?.cancel(set: set.number) }
         case .undo:
             edition += 1
             sought = soughtBefore
             let want = panel.found
-            ask(.undo) { session, answer in
+            ask(.undo(set: set.number)) { session, answer in
                 if case .success(.undone(let found)) = answer, found == want { return }
                 if answer != .failure(.over) { session.disagree() }
             }
@@ -584,7 +587,7 @@ final class ProcessLabSession: ObservableObject {
             // The panel orders it only while no search runs, and calls are done in their order, so it cannot meet the hits of a
             // later search. Of a tool that was dropped nobody asks it: that one ends. After a no the tool still holds hits that
             // nobody sees, until the next first search is done.
-            ask(.forget) { session, answer in
+            ask(.forget(set: set.number)) { session, answer in
                 switch answer {
                 case .success(.forgotten), .failure: break
                 case .success: session.disagree()
@@ -616,11 +619,14 @@ final class ProcessLabSession: ObservableObject {
         ask(question) { session, answer in
             guard session.running?.number == number else { return }
             switch answer {
-            case .success(.started): session.running?.hasStarted = true
+            case .success(.started):
+                session.running?.hasStarted = true
+                session.set.isThere = true
             case .success: session.disagree()
             case .failure(.over): break   // the news of it come next
             case .failure(let no):
                 session.running = nil
+                if !session.set.isThere { session.set.number += 1 }   // the number was sent and made no set: it is used
                 session.words = no.words
                 if case .scan(let why) = no { session.handle(.refused(number, why)) } else { session.handle(.refused(number, .badRule)) }
             }
@@ -844,23 +850,23 @@ final class ProcessLabSession: ObservableObject {
             state = .open
             words = nil
             handle(.program(.opened))
-        case .progress(let done, let all):
+        case .progress(let done, let all, _):
             guard let running, running.hasStarted else { return }
             handle(.progress(running.number, .at(done, of: all)))
-        case .done(let found):
+        case .done(let found, _):
             guard let running, running.hasStarted else { return }
             self.running = nil
             if !running.hasRun { land(running) }
             edition += 1
             handle(.finished(running.number, .done(found: found)))
-        case .repeated(let found):
+        case .repeated(let found, _):
             guard let running, running.hasStarted else { return }
             if !running.hasRun { land(running) }
             self.running?.hasRun = true
             edition += 1
             handle(.repeated(running.number, found: found))
-        case .forgot(let numbers): handle(.forgot(numbers))
-        case .stopped(let why, let own):
+        case .forgot(let numbers, _): handle(.forgot(numbers))
+        case .stopped(let why, let own, _):
             guard let running, running.hasStarted else { return }
             self.running = nil
             words = own
@@ -967,7 +973,7 @@ final class ProcessLabSession: ObservableObject {
         }
         isAsking = true
         let list = listTurn
-        ask(.rows(from: from, count: wanted.upperBound - from, base: panel.baseNumber)) { session, answer in
+        ask(.rows(from: from, count: wanted.upperBound - from, base: panel.baseNumber, set: set.number)) { session, answer in
             session.isAsking = false
             guard session.listTurn == list else { return session.pump() }
             if from == wanted.lowerBound { session.page = Page(wanted: wanted) }
@@ -1002,7 +1008,7 @@ final class ProcessLabSession: ObservableObject {
         var taken: [ProcessLabHit] = [], next = places.first
         while let from = next, from < count {
             let last = places.integerLessThanOrEqualTo(from + min(count - from, MemorySearch.most) - 1) ?? from
-            guard case .success(.rows(let rows))? = await reply(.rows(from: from, count: last - from + 1, base: base)), !rows.isEmpty else { break }
+            guard case .success(.rows(let rows))? = await reply(.rows(from: from, count: last - from + 1, base: base, set: set.number)), !rows.isEmpty else { break }
             guard list == listTurn, running == nil else { return nil }   // #3483: a search that began meanwhile finds others
             for (index, row) in rows.prefix(last - from + 1).enumerated() where places.contains(from + index) { taken.append(hit(from + index, row)) }
             next = places.integerGreaterThan(from + rows.count - 1)

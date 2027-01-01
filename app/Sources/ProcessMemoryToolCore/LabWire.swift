@@ -10,8 +10,8 @@ package enum LabMessage: Equatable, Sendable {
     /// Prosper's first word, once it has proven the tool. Once only.
     case open(LabOpen)
     case opened(pageSize: UInt32)
-    /// Ends the opening, or the running scan. Without either it does nothing.
-    case cancel
+    /// `set` 0: ends the opening, or whatever runs. #3600: else the search of this set, and nothing else.
+    case cancel(set: UInt32 = 0)
     case call(UInt32, LabCall)
     case reply(UInt32, LabReply)
     case news(LabNews)
@@ -41,9 +41,12 @@ package enum LabWire {
     /// #3560: a word of its own for the end after ten minutes without a call.
     /// 14, #3570: a search, a list of regions and the texts can keep to changed pages, one byte more in the kinds of pages.
     /// 15, #3564: a look for texts says which forms it keeps and whose memory it goes through, a byte each.
-    package static let version: UInt8 = 15
+    /// 16, #3600: several sets of results, each call and news of a search says which.
+    package static let version: UInt8 = 16
     /// Of one search: no more are kept at a time (ScanShelf).
     package static let mostForgotten = 1000
+    /// #3600: sets of results at a time. A fence against a fault of ours, no number a person meets.
+    package static let mostSets = 20
     package static let mostPieces = 1000, mostBytes = 1 << 20, mostRows = 1000, mostRegions = 1000
     /// Calls without an answer yet.
     /// Four for the hits, their list and what the person presses, and one that the names of the program use (ProgramToolSource).
@@ -82,7 +85,7 @@ package enum LabWire {
         case .ask: (1, [])
         case .open(let o): (2, self.open(o))
         case .opened(let size): (3, bytes(size))
-        case .cancel: (4, [])
+        case .cancel(let set): (4, bytes(set))
         case .call(let number, let call): (5, bytes(number) + self.call(call))
         case .reply(let number, let reply): (6, bytes(number) + self.reply(reply))
         case .news(let news): (7, self.news(news))
@@ -117,12 +120,12 @@ package enum LabWire {
         switch call {
         case .regions(let filter, let from): [1] + flags(filter) + bytes(from)
         case .readMany(let pieces): [2] + self.pieces(pieces)
-        case .scanStart(let rule, let step, let filter, let range, let ending):
-            [3] + flags(filter) + bytes(UInt32(step)) + bytes(range.start) + bytes(range.end) + self.ending(ending) + self.rule(rule)
-        case .scanNext(let rule, let base, let repeats): [4] + bytes(base) + [repeats ? 1 : 0] + self.rule(rule)
-        case .scanUndo: [5]
-        case .results(let from, let count, let base): [6] + bytes(from) + bytes(UInt32(count)) + bytes(base)
-        case .forget: [7]
+        case .scanStart(let rule, let step, let filter, let range, let ending, let set, let isSmall):
+            [3] + bytes(set) + [isSmall ? 1 : 0] + flags(filter) + bytes(UInt32(step)) + bytes(range.start) + bytes(range.end) + self.ending(ending) + self.rule(rule)
+        case .scanNext(let rule, let base, let repeats, let set): [4] + bytes(set) + bytes(base) + [repeats ? 1 : 0] + self.rule(rule)
+        case .scanUndo(let set): [5] + bytes(set)
+        case .results(let from, let count, let base, let set): [6] + bytes(set) + bytes(from) + bytes(UInt32(count)) + bytes(base)
+        case .forget(let set): [7] + bytes(set)
         case .askToChange: [8]
         case .takeBack: [9]
         case .change(let list): [10] + changes(list)
@@ -139,6 +142,7 @@ package enum LabWire {
         case .textsStart(let wish): [21] + bytes(wish.number) + [wish.forms.rawValue, wish.memory.rawValue] + flags(wish.filter) + [UInt8(clamping: wish.least)] + text(wish.typed)
         case .textsStop(let keeps): [22, keeps ? 1 : 0]
         case .texts(let number, let from, let count): [23] + bytes(number) + bytes(from) + bytes(count)
+        case .dropSet(let set): [24] + bytes(set)
         }
     }
 
@@ -288,16 +292,16 @@ package enum LabWire {
 
     private static func news(_ news: LabNews) -> [UInt8] {
         switch news {
-        case .progress(let done, let all): [1] + bytes(done) + bytes(all)
-        case .scanDone(let hits): [2] + self.hits(hits)
-        case .scanStopped(let why, let limit): [3, why.rawValue] + bytes(limit)
+        case .progress(let done, let all, let set): [1] + bytes(set) + bytes(done) + bytes(all)
+        case .scanDone(let hits, let set): [2] + bytes(set) + self.hits(hits)
+        case .scanStopped(let why, let limit, let set): [3] + bytes(set) + [why.rawValue] + bytes(limit)
         case .mayChange(let how): [4, how.rawValue]
         case .letGo(let id, let why): [5] + bytes(id) + [why.rawValue]
         case .mapProgress(let p): [6] + bytes(p.done) + bytes(p.all) + bytes(p.pointers)
         case .mapMade(let made): [7] + bytes(made.pointers) + bytes(made.size) + [made.hasGaps ? 1 : 0, made.hasLoaded ? 1 : 0]
         case .mapStopped(let why, let limit): [8, why.rawValue] + bytes(limit)
-        case .repeated(let hits): [9] + self.hits(hits)
-        case .forgot(let numbers): [10] + bytes(UInt32(clamping: numbers.count)) + numbers.flatMap { bytes($0) }
+        case .repeated(let hits, let set): [9] + bytes(set) + self.hits(hits)
+        case .forgot(let numbers, let set): [10] + bytes(set) + bytes(UInt32(clamping: numbers.count)) + numbers.flatMap { bytes($0) }
         case .pathsProgress(let p): [11] + bytes(p.addresses) + bytes(p.paths) + bytes(p.share)
         case .pathsAsk(let ask): [12] + bytes(ask.number) + [ask.why.rawValue] + bytes(ask.limit) + bytes(ask.paths)
         case .pathsFound(let found): [13] + bytes(found.count) + [found.end.rawValue]
@@ -380,7 +384,7 @@ package struct LabDecoder: StageTaking, Sendable, SizesOnly {
             guard StageWire.isPath(path) else { throw .payload }
             message = .open(LabOpen(target: LabTarget(pid: pid, unique: unique, version: version, path: path), asker: try parts.text(LabWire.longestAsker), session: session, reach: reach))
         case 3: message = .opened(pageSize: try parts.number(UInt32.self))
-        case 4: message = .cancel
+        case 4: message = .cancel(set: try parts.number(UInt32.self))
         case 5:
             let number = try parts.number(UInt32.self), call = try parts.call()
             guard call.fits else { throw .payload }
@@ -518,19 +522,19 @@ private struct LabParts: SizesOnly {
             for _ in 0..<(try count(LabWire.mostPieces)) { pieces.append(LabPiece(address: try number(UInt64.self), count: try number(UInt32.self))) }
             return .readMany(pieces)
         case 3:
-            let filter = try filter()
+            let set = try number(UInt32.self), isSmall = try flag(), filter = try filter()
             guard let step = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
             let range = ScanRange(start: try number(UInt64.self), end: try number(UInt64.self)), ending = try ending()
-            return .scanStart(try rule(), step: step, filter, range: range, ending: ending)
+            return .scanStart(try rule(), step: step, filter, range: range, ending: ending, set: set, isSmall: isSmall)
         case 4:
-            let base = try number(UInt32.self), repeats = try flag()
-            return .scanNext(try rule(), base: base, repeats: repeats)
-        case 5: return .scanUndo
+            let set = try number(UInt32.self), base = try number(UInt32.self), repeats = try flag()
+            return .scanNext(try rule(), base: base, repeats: repeats, set: set)
+        case 5: return .scanUndo(set: try number(UInt32.self))
         case 6:
-            let from = try number(UInt64.self)
+            let set = try number(UInt32.self), from = try number(UInt64.self)
             guard let count = UInt16(exactly: try number(UInt32.self)) else { throw .payload }
-            return .results(from: from, count: count, base: try number(UInt32.self))
-        case 7: return .forget
+            return .results(from: from, count: count, base: try number(UInt32.self), set: set)
+        case 7: return .forget(set: try number(UInt32.self))
         case 8: return .askToChange
         case 9: return .takeBack
         case 10:
@@ -572,6 +576,7 @@ private struct LabParts: SizesOnly {
             return .textsStart(MemoryTextsWish(number: number, forms: forms, memory: memory, filter: filter, least: least, typed: try text(LabWire.longestFilter)))
         case 22: return .textsStop(keeps: try flag())
         case 23: return .texts(number: try number(UInt32.self), from: try number(UInt64.self), count: try number(UInt16.self))
+        case 24: return .dropSet(try number(UInt32.self))
         default: throw .payload
         }
     }
@@ -709,21 +714,37 @@ private struct LabParts: SizesOnly {
         return ProgramModulePage(stamp: stamp, count: all, cache: cache, files: files)
     }
 
+    /// #3600: 0 is no set.
+    mutating func set() throws(Problem) -> UInt32 {
+        let set = try number(UInt32.self)
+        guard set != 0 else { throw .payload }
+        return set
+    }
+
     mutating func news() throws(Problem) -> LabNews {
         switch try byte() {
-        case 1: return .progress(done: try number(UInt64.self), all: try number(UInt64.self))
-        case 2: return .scanDone(try hits())
-        case 3: return .scanStopped(try named(LabStop.self), limit: try number(UInt64.self))
+        case 1:
+            let set = try self.set()
+            return .progress(done: try number(UInt64.self), all: try number(UInt64.self), set: set)
+        case 2:
+            let set = try self.set()
+            return .scanDone(try hits(), set: set)
+        case 3:
+            let set = try self.set()
+            return .scanStopped(try named(LabStop.self), limit: try number(UInt64.self), set: set)
         case 4: return .mayChange(try named(MemoryMayChange.self))
         case 5: return .letGo(id: try number(UInt32.self), try named(MemoryObstacle.self))
         case 6: return .mapProgress(try mapProgress())
         case 7: return .mapMade(try mapMade())
         case 8: return .mapStopped(try named(MemoryMapStop.self), limit: try number(UInt64.self))
-        case 9: return .repeated(try hits())
+        case 9:
+            let set = try self.set()
+            return .repeated(try hits(), set: set)
         case 10:
+            let set = try self.set()
             var numbers: [UInt32] = []
             for _ in 0..<(try count(LabWire.mostForgotten)) { numbers.append(try number(UInt32.self)) }
-            return .forgot(numbers)
+            return .forgot(numbers, set: set)
         case 11: return .pathsProgress(try pathsProgress())
         case 12: return .pathsAsk(try pathsAsk())
         case 13: return .pathsFound(try pathsFound())

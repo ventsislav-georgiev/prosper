@@ -1,28 +1,12 @@
 import Foundation
 import ProcessMemoryCore
 
-/// #3053: the opened program: its memory and one search in it. `answer` may wait for the target's memory, so it runs on a
+/// #3053: the opened program: its memory and the searches in it (#3600: LabSets), one at a time. `answer` may wait for the target's memory, so it runs on a
 /// queue of its own, one call after the other; `cancel` and `clear` come from any thread.
-final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` in `answer` only
-    /// The regions of the filter that is set, for ScanSession.
-    private final class Memory: TargetMemory, @unchecked Sendable {
-        let reader: MachReader
-        private let lock = NSLock()
-        private var held = RegionFilter()
-        var filter: RegionFilter {
-            get { lock.withLock { held } }
-            set { lock.withLock { held = newValue } }
-        }
-        init(_ reader: MachReader) { self.reader = reader }
-        var pageSize: Int { reader.pageSize }
-        func regions() throws(ReadFault) -> [MemoryRegion] { try reader.map(filter).regions.map(\.memory) }
-        func read(_ address: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int { try reader.read(address, into: buffer) }
-    }
-
-    private let memory: Memory
-    /// The same, cut to the range of the scan.
-    private let ranged: RangedMemory
-    private let session: ScanSession
+final class LabWork: @unchecked Sendable {   // `list` in `answer` only
+    private let reader: MachReader
+    /// #3600
+    private let sets: LabSets
     /// #3467
     let map: LabMap
     /// #3478
@@ -40,9 +24,9 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     /// #3478 each question of the search for paths.
     init(_ reader: MachReader, settings: ScanSettings, mapSource: PointerMapJob.Source? = nil, pathLimits: PointerResultsWriter.Limits = .init(),
          textSource: MemoryTextsJob.Source? = nil, textLimits: MemoryTextsLimits = .init(), onScanEnd: @escaping @Sendable (LabNews?) -> Void) {
-        memory = Memory(reader)
-        ranged = RangedMemory(memory)
-        session = ScanSession(memory: ranged, settings: settings)
+        self.reader = reader
+        sets = LabSets(LabSets.Source(pageSize: reader.pageSize, regions: { filter throws(ReadFault) in try reader.map(filter).regions.map(\.memory) },
+                                      read: { address, buffer throws(ReadFault) in try reader.read(address, into: buffer) }), settings: settings)
         map = LabMap(mapSource ?? PointerMapJob.Source(reader), settings: settings)
         paths = LabPaths(settings, limits: pathLimits)
         texts = LabTexts(textSource ?? MemoryTextsJob.Source(reader), limits: textLimits)
@@ -53,15 +37,17 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     private var other: LabNo? { map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : texts.isRunning ? .textsRun : nil }
 
     /// How far the scan, the map or the search for paths or texts is; nil: none runs.
-    var telling: LabNews? { map.news ?? paths.news ?? texts.news ?? session.progress.map { .progress(done: $0.done, all: $0.all) } }
-    func cancel() {
-        session.cancel()
+    var telling: LabNews? { map.news ?? paths.news ?? texts.news ?? sets.telling }
+    /// #3600: `set` 0: whatever runs. Else the search of this set, and nothing when another one runs.
+    func cancel(set number: UInt32 = 0) {
+        sets.cancel(number)
+        guard number == 0 else { return }
         map.cancel()
         paths.cancel()
         texts.stop(keeps: true)
     }
     func clear() {
-        session.clear()
+        sets.clear()
         map.clear()
         paths.clear()
         texts.clear()
@@ -72,7 +58,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         switch call {
         case .regions(let filter, let from):
             do throws(ReadFault) {
-                if from == 0 { list = try memory.reader.map(filter) }
+                if from == 0 { list = try reader.map(filter) }
             } catch {
                 if error == .targetGone { throw error }
                 return .refused(.unreadable)
@@ -85,34 +71,51 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             var found: [[UInt8]?] = []
             for piece in pieces { found.append(try bytes(piece.address, Int(piece.count))) }
             return .pieces(found)
-        case .scanStart(let rule, let step, let filter, let range, let ending):
+        case .scanStart(let rule, let step, let filter, let range, let ending, let number, let isSmall):
+            // Before any other no: a number that was sent is used. After a no without a set Prosper takes a new one.
+            let place = sets.first(number)
+            if case .gone = place { return .refused(.setGone) }
             guard call.makesSense, let rule = Self.rule(rule) else { return .refused(.badRule) }
-            if session.progress != nil { return .refused(.alreadyScanning) }   // before the filter: the running one may still ask for it
+            if sets.isSearching { return .refused(.alreadyScanning) }   // before the filter: the running one may still ask for it
             if let other { return .refused(other) }
-            (memory.filter, ranged.range) = (filter, range)
-            return start { done throws(ScanRefusal) in try self.session.first(rule, step: step == 0 ? nil : Int(step), ending: ending, done: done) }
-        case .scanNext(let rule, let base, let repeats):
+            let found: LabSets.One? = if case .there(let one) = place { one } else { sets.make(number, isSmall: isSmall) }
+            guard let one = found else { return .refused(.tooManySets) }
+            one.look(in: filter, range)
+            let reply = start(one) { done throws(ScanRefusal) in try one.session.first(rule, step: step == 0 ? nil : Int(step), ending: ending, done: done) }
+            if case .new = place, reply != .started { sets.drop(number) }
+            return reply
+        case .scanNext(let rule, let base, let repeats, let number):
             guard let rule = Self.rule(rule) else { return .refused(.badRule) }
+            if let other { return .refused(other) }
+            guard let one = sets[number] else { return .refused(.setGone) }
+            if sets.isSearching { return .refused(.alreadyScanning) }
             let chosen = base == 0 ? nil : Int(base)
-            let tell: @Sendable (ScanResult) -> Void = { [weak self, onScanEnd] result in
-                self?.tellForgotten()
-                onScanEnd(.repeated(Self.hits(result)))
+            let tell: @Sendable (ScanResult) -> Void = { [weak one, onScanEnd] result in
+                Self.tellForgotten(one, onScanEnd)
+                onScanEnd(.repeated(Self.hits(result), set: number))
             }
-            return start { done throws(ScanRefusal) in try self.session.next(rule, base: chosen, again: repeats ? tell : nil, done: done) }
-        case .scanUndo:
-            guard session.undo() else { return .refused(session.progress == nil ? .nothingToUndo : .alreadyScanning) }
-            return .undone(Self.hits(session.result))
-        case .forget:
+            return start(one) { done throws(ScanRefusal) in try one.session.next(rule, base: chosen, again: repeats ? tell : nil, done: done) }
+        case .scanUndo(let number):
+            guard let one = sets[number] else { return .refused(.setGone) }
+            guard !sets.isSearching(one) else { return .refused(.alreadyScanning) }
+            guard one.session.undo() else { return .refused(.nothingToUndo) }
+            return .undone(Self.hits(one.session.result))
+        case .dropSet(let number):
+            sets.drop(number)
+            return .forgotten
+        case .forget(let number):
+            guard let one = sets[number] else { return .forgotten }   // nothing is held: as ever no fault
             // Calls come one after the other, so no scan starts between these two lines. One that runs was asked for before
             // this call: its hits are not those meant.
-            if session.progress != nil { return .refused(.alreadyScanning) }
-            session.clear()
+            if sets.isSearching(one) { return .refused(.alreadyScanning) }
+            one.session.clear()
             return .forgotten
-        case .results(let from, let count, let base):
+        case .results(let from, let count, let base, let number):
+            guard let one = sets[number] else { return .refused(.setGone) }
             guard let from = Int(exactly: from) else { return .results([]) }
             let places: [ScanPlace]
             do {
-                guard case .success(let found) = try session.places(from: from, limit: Int(count), base: base == 0 ? nil : Int(base)) else { return .refused(.baseGone) }
+                guard case .success(let found) = try one.session.places(from: from, limit: Int(count), base: base == 0 ? nil : Int(base)) else { return .refused(.baseGone) }
                 places = found
             } catch { return .refused(.file) }
             // As many whole rows as fit, and always one: it takes 2 KB at most. The caller goes on behind them.
@@ -125,21 +128,21 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             }
             return .results(rows)
         case .modulesStamp:
-            return try listed { () throws(ProgramModuleFault) in .modulesStamp(try memory.reader.modules.stamp()) }
+            return try listed { () throws(ProgramModuleFault) in .modulesStamp(try reader.modules.stamp()) }
         case .modules(let from):
             if from == 0 { modules = nil }
             return try listed { () throws(ProgramModuleFault) in
-                if from == 0 { modules = try memory.reader.modules.list() }
+                if from == 0 { modules = try reader.modules.list() }
                 return modules.map { .modules($0.page(from: Int(from))) } ?? .changing
             }
         case .mapStart(let wish):
             guard call.makesSense else { return .refused(.badStep) }
             if let other, other != .mapRuns { return .refused(other) }
-            if session.progress != nil { return .refused(.alreadyScanning) }
+            if sets.isSearching { return .refused(.alreadyScanning) }
             return map.start(wish, onEnd: onScanEnd) ? .started : .refused(.mapRuns)
         case .pathsStart(let wish):
             guard call.makesSense else { return .refused(.badPaths) }
-            if session.progress != nil { return .refused(.alreadyScanning) }
+            if sets.isSearching { return .refused(.alreadyScanning) }
             if let other { return .refused(other) }
             guard let made = map.made else { return .refused(.noMap) }
             return paths.start(wish, on: made, onNews: onScanEnd) ? .started : .refused(.pathsRun)
@@ -149,7 +152,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
             return try paths.page(from: from, count: Int(count), bytes: Int(size)) { address, count throws(ReadFault) in try bytes(address, count) }
         case .textsStart(let wish):
             guard call.makesSense else { return .refused(.badTexts) }
-            if session.progress != nil { return .refused(.alreadyScanning) }
+            if sets.isSearching { return .refused(.alreadyScanning) }
             if let other, other != .textsRun { return .refused(other) }
             return texts.start(wish, onEnd: onScanEnd) ? .started : .refused(.textsGone)   // closed: no call comes here any more
         case .textsStop(let keeps):
@@ -183,7 +186,7 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
     private func bytes(_ address: UInt64, _ count: Int) throws(ReadFault) -> [UInt8]? {
         var bytes = [UInt8](repeating: 0, count: count), fault: ReadFault?, got = 0
         bytes.withUnsafeMutableBytes { room in
-            do throws(ReadFault) { got = try memory.read(address, into: room) } catch { fault = error }
+            do throws(ReadFault) { got = try reader.read(address, into: room) } catch { fault = error }
         }
         if fault == .targetGone { throw .targetGone }
         return fault == nil && got == count ? bytes : nil
@@ -207,16 +210,21 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         }
     }
 
-    private func start(_ scan: (@escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) -> Void) -> LabReply {
+    private func start(_ one: LabSets.One, _ scan: (@escaping @Sendable (ScanEnd) -> Void) throws(ScanRefusal) -> Void) -> LabReply {
         if let other { return .refused(other) }
+        let number = one.number
+        sets.begin(one)
         do throws(ScanRefusal) {
-            try scan { [weak self, onScanEnd] end in
-                self?.tellForgotten()
-                let news = Self.news(end, self?.session.result)   // a line of its own: who hears of the end holds no result by it
+            // Weak: a tool that goes takes the search along.
+            try scan { [weak sets, weak one, onScanEnd] end in
+                Self.tellForgotten(one, onScanEnd)
+                let news = Self.news(end, one?.session.result, set: number)   // a line of its own: who hears of the end holds no result by it
+                sets?.ended(number)
                 onScanEnd(news)
             }
             return .started
         } catch {
+            sets.ended(number)
             let no: LabNo = switch error {
             case .alreadyScanning: .alreadyScanning
             case .badStep: .badStep
@@ -231,27 +239,28 @@ final class LabWork: @unchecked Sendable {   // `filter` under its lock, `list` 
         }
     }
 
-    private func tellForgotten() {
-        let gone = session.takeDropped()
-        if !gone.isEmpty { onScanEnd(.forgot(gone.map { UInt32(clamping: $0) })) }
+    private static func tellForgotten(_ one: LabSets.One?, _ tell: @Sendable (LabNews?) -> Void) {
+        guard let one else { return }
+        let gone = one.session.takeDropped()
+        if !gone.isEmpty { tell(.forgot(gone.map { UInt32(clamping: $0) }, set: one.number)) }
     }
 
     private static func hits(_ result: ScanResult?) -> LabHits {
         LabHits(count: UInt64(result?.count ?? 0), notReadBytes: result?.notReadBytes ?? 0, dropped: UInt64(result?.droppedCount ?? 0))
     }
 
-    static func news(_ end: ScanEnd, _ result: ScanResult?) -> LabNews? {
+    static func news(_ end: ScanEnd, _ result: ScanResult?, set number: UInt32) -> LabNews? {
         switch end {
-        case .done: .scanDone(hits(result))
+        case .done: .scanDone(hits(result), set: number)
         case .stopped(.targetGone): nil
-        case .stopped(.cancelled): .scanStopped(.cancelled, limit: 0)
-        case .stopped(.noRegions): .scanStopped(.noRegions, limit: 0)
-        case .stopped(.results(let limit)): .scanStopped(.results, limit: UInt64(clamping: limit))
-        case .stopped(.memory(let limit)): .scanStopped(.memory, limit: UInt64(clamping: limit))
-        case .stopped(.disk(let limit)): .scanStopped(.disk, limit: limit)
-        case .stopped(.freeSpace(let limit)): .scanStopped(.freeSpace, limit: limit)
-        case .stopped(.file): .scanStopped(.file, limit: 0)
-        case .stopped(.baseGone): .scanStopped(.baseGone, limit: 0)
+        case .stopped(.cancelled): .scanStopped(.cancelled, limit: 0, set: number)
+        case .stopped(.noRegions): .scanStopped(.noRegions, limit: 0, set: number)
+        case .stopped(.results(let limit)): .scanStopped(.results, limit: UInt64(clamping: limit), set: number)
+        case .stopped(.memory(let limit)): .scanStopped(.memory, limit: UInt64(clamping: limit), set: number)
+        case .stopped(.disk(let limit)): .scanStopped(.disk, limit: limit, set: number)
+        case .stopped(.freeSpace(let limit)): .scanStopped(.freeSpace, limit: limit, set: number)
+        case .stopped(.file): .scanStopped(.file, limit: 0, set: number)
+        case .stopped(.baseGone): .scanStopped(.baseGone, limit: 0, set: number)
         }
     }
 }

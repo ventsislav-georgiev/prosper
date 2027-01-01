@@ -15,7 +15,7 @@
      "old": "runs > 0 ? .again : .next", "new": ".next",
      "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testARepeatedScanIsOneStepUntilItIsCancelled", "note": "One step back goes back one run"},
     {"name": "m5_it_goes_on_after_stop", "file": "app/Sources/ProcessMemoryCore/ScanSession.swift",
-     "old": "            if let why = work.stopped { return session.ended(why, &freed) }\n", "new": "",
+     "old": "            if let why = work.stopped { return session.ended(why, others, &freed) }\n", "new": "",
      "expect": "killed", "filter": "ProcessMemoryScanBaseTests/testARepeatedScanIsOneStepUntilItIsCancelled", "note": "a Stop between two runs is lost; the row's hits run out, so it ends"},
     {"name": "m6_it_goes_on_after_the_window_closed", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
      "old": "    func close() {\n        dropTool()\n", "new": "    func close() {\n",

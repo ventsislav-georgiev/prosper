@@ -166,7 +166,7 @@ final class ProcessLabStructuresViewTests: XCTestCase {
         await rig.lab.search(3)
         let task = lab.structure([1], adds: false)
         await rig.lab.settle()
-        while case .rows(let from, let count, _)? = rig.lab.tool.open.first?.ask { await rig.lab.answer(LabSessionRig.rows(from..<from + count)) }
+        while case .rows(let from, let count, _, _)? = rig.lab.tool.open.first?.ask { await rig.lab.answer(LabSessionRig.rows(from..<from + count)) }
         await task?.value
         XCTAssertEqual(opened.all.first?.0, [0x1004])
 

@@ -277,7 +277,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
     func testCancelAndStopWorkWhileThePortCallWaits() throws {
         let practice = try PracticeRig()
         defer { practice.end() }
-        for (said, want) in [(LabMessage.cancel, LabMessage.failed(.cancelled)), (.stop, .stopped)] {
+        for (said, want) in [(LabMessage.cancel(), LabMessage.failed(.cancelled)), (.stop, .stopped)] {
             let port = try practice.readPort(), before = PracticeRig.rights(port), wait = DispatchSemaphore(value: 0)
             let rig = try LabToolRig(LabToolRig.system { _ in
                 wait.wait()
@@ -297,7 +297,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         let asker = LabToolRig.Asker(nil), rig = try LabToolRig(LabToolRig.system(), asker: asker, folder: tempDir())
         try rig.open(reach: .lab)
         XCTAssertTrue(rig.waitFor { asker.asked.value.count == 1 })
-        rig.say(.cancel)
+        rig.say(.cancel())
         XCTAssertEqual(try rig.next(), .failed(.cancelled))
         XCTAssertEqual([rig.ports.value, asker.withdrawn.value], [0, 1])
     }
@@ -383,7 +383,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
             case .repeated?:
                 runs += 1
                 if runs == 1 { isFull.value = true }
-            case .forgot(let numbers)?:
+            case .forgot(let numbers, _)?:
                 XCTAssertEqual(numbers, [1])
                 hasForgotten = true
             default: return XCTFail("it ended: \(String(describing: news))")
@@ -391,7 +391,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
         }
         XCTAssertTrue(hasForgotten)
         XCTAssertTrue(goesOn, "no progress after \(runs) runs")
-        rig.say(.cancel)
+        rig.say(.cancel())
         var last = try news().0
         while case .repeated? = last { last = try news().0 }
         guard case .scanDone? = last else { return XCTFail("no end: \(String(describing: last))") }
@@ -440,7 +440,7 @@ final class ProcessMemoryToolServerTests: XCTestCase {
     func testAnythingButTheAgreedWordsIsTheEnd() throws {
         let open = LabMessage.open(LabOpen(target: LabToolRig.target, asker: "", session: .none, reach: .lab))
         let rows: [(String, [LabMessage], StageExit)] = [
-            ("a call before open", [.call(1, .scanUndo)], .broken), ("the tool's own word", [.stopped], .broken),
+            ("a call before open", [.call(1, .scanUndo())], .broken), ("the tool's own word", [.stopped], .broken),
             ("a second open", [open, open], .broken), ("stop at once", [.stop], .done),
         ]
         for (what, words, want) in rows {

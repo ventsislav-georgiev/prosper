@@ -118,7 +118,7 @@ final class ProcessMemoryToolTextsTests: XCTestCase {
     func testOneLongWorkAtATimeAndTheHitsStay() throws {
         let rig = try Rig(tempDir())
         XCTAssertEqual(try rig.work.answer(Self.search), .started)
-        guard case .scanDone(let hits)? = rig.end() else { return XCTFail("no search") }
+        guard case .scanDone(let hits, _)? = rig.end() else { return XCTFail("no search") }
         XCTAssertEqual(hits.count, 2)
         rig.holds.value = true
         XCTAssertEqual(try rig.work.answer(.textsStart(MemoryTextsWish(number: 1))), .started)

@@ -17,7 +17,7 @@ final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
 
     func start() { said.append("start") }
     func stop() { said.append("stop") }
-    func cancel() { said.append("cancel") }
+    func cancel(set: Int?) { said.append("cancel") }
     /// #3447: what the program has. Asked for whenever a search can begin, so it is answered at once and kept apart.
     var memory = [MemoryRegion(start: 0x1000, size: 0x3000), MemoryRegion(start: 0x8000, size: 0x1000)]
     /// #3570: what of it is changed.
