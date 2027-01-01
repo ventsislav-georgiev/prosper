@@ -1,0 +1,24 @@
+{
+  "entry": 3226,
+  "filter": "AgentMapMenuTests",
+  "mutants": [
+    {"name": "m1_a_question_stays_under_the_map", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        case .restart, .stop, .kill, .rename, .remove: true\n", "new": "        case .restart, .stop, .kill, .rename, .remove: false\n",
+     "expect": "killed", "filter": "AgentMapMenuTests/testAnEntryThatAsksClosesTheMapAndAsksAboutItsOwnSession", "note": "the map lies over the card"},
+    {"name": "m2_an_ended_session_is_still_acted_on", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        guard store?.sessions.contains(where: { $0.key == key }) == true else { return }\n        guard uncovers else {", "new": "        guard uncovers else {",
+     "expect": "killed", "filter": "AgentMapMenuTests/testAnEntryOfASessionThatEndedMeanwhileDoesNothing", "note": "it ended while its menu was open"},
+    {"name": "m3_its_opening_leaves_the_limits_open", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "        closeLimits()\n        levelInFocus = nil\n        select(key)\n", "new": "        levelInFocus = nil\n        select(key)\n",
+     "expect": "killed", "filter": "AgentMapMenuTests/testItsOpeningSelectsTheTileAndClosesTheLimits", "note": "a popover under a menu"},
+    {"name": "m4_new_group_asks_in_a_hidden_sidebar", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        if newGroup?.session?.key == key, !sidebarShown { toggleSidebar() }", "new": "",
+     "expect": "killed", "filter": "AgentMapMenuTests/testNewGroupShowsAHiddenSidebarAsItsFieldIsThere", "note": "the field is drawn nowhere"},
+    {"name": "m5_the_row_stays_folded", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        if let s = sections.first(where: { $0.rows.contains { $0.id == id } }), isCollapsed(s.id) { setCollapsed(s.id, false) }\n        rowToShow = id\n", "new": "        rowToShow = id\n",
+     "expect": "killed", "filter": "AgentMapMenuTests/testItsRowIsUnfoldedAndScrolledTo", "note": "nothing to scroll to"},
+    {"name": "m6_the_keys_go_to_nobody", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        if keysBack, selectedUnder { focusSelection() }\n", "new": "",
+     "expect": "killed", "filter": "AgentMapMenuTests/testTheKeysGoToTheSessionThatAnEntrySelectedUnderTheMap", "note": "their terminal is no longer shown"}
+  ]
+}

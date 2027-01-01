@@ -75,15 +75,15 @@
   {
    "name": "row-menu-move-omitted",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "AgentSidebarMenuEntries(entries: snap.move) { m.runMove($0, s) }",
+   "old": "AgentSidebarMenuEntries(entries: snap.move) { v in m.fromRowMenu(s.key, uncovers: v == .newGroup) { m.runMove(v, s) } }",
    "new": "EmptyView()",
    "expect": "killed"
   },
   {
    "name": "row-menu-open-not-selecting",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "open: { m.select(.live(s.key)); m.openSelected() }, side: { m.openToTheSide(row.id) },",
-   "new": "open: { m.openSelected() }, side: { m.openToTheSide(row.id) },",
+   "old": "open: { m.fromRowMenu(s.key) { m.select(.live(s.key)); m.openSelected() } },",
+   "new": "open: { m.fromRowMenu(s.key) { m.openSelected() } },",
    "expect": "killed"
   }
  ]

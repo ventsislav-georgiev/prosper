@@ -1019,19 +1019,22 @@ struct AgentRowMenu: View {
         if let store = model.store, let row = model.row(id) {
             let snap = Self.snapshot(row, store: store, model: model), m = model
             if let s = row.session {
-                AgentMenuEntries(entries: snap.entries, act: { m.ask($0, s) },
-                                 open: { m.select(.live(s.key)); m.openSelected() }, side: { m.openToTheSide(row.id) },
+                // #3226: each goes through fromRowMenu, as this is a tile's menu on the agents map too
+                let ask: (AgentWindowVerb) -> Void = { v in m.fromRowMenu(s.key, uncovers: AgentWindowModel.asksInWindow(v)) { m.ask(v, s) } }
+                AgentMenuEntries(entries: snap.entries, act: ask,
+                                 open: { m.fromRowMenu(s.key) { m.select(.live(s.key)); m.openSelected() } },
+                                 side: { m.fromRowMenu(s.key, uncovers: true) { m.openToTheSide(row.id) } },
                                  copy: { AgentWindowControls.copyCwd(s.cwd) })
                 if !snap.switches.isEmpty {
                     Divider()
-                    AgentSwitchMenus(menus: snap.switches, act: { m.ask($0, s) })
+                    AgentSwitchMenus(menus: snap.switches, act: ask)
                 }
                 if !snap.move.isEmpty {
                     Divider()
-                    AgentSidebarMenuEntries(entries: snap.move) { m.runMove($0, s) }
+                    AgentSidebarMenuEntries(entries: snap.move) { v in m.fromRowMenu(s.key, uncovers: v == .newGroup) { m.runMove(v, s) } }
                 }
                 Divider()   // #2303: that session's Stats
-                Button { m.openStats(session: s) } label: { Label(AgentWindowControls.statsLabel, systemImage: AgentMenuSymbol.stats) }
+                Button { m.fromRowMenu(s.key) { m.openStats(session: s) } } label: { Label(AgentWindowControls.statsLabel, systemImage: AgentMenuSymbol.stats) }
             } else if let r = row.record {
                 AgentMenuEntries(entries: snap.entries, act: { m.act($0, r) }, open: {}, side: {})
             } else if let r = row.remote {   // #3282

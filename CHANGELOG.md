@@ -268,6 +268,8 @@ tag from the now-released section and put it on the new top draft.
   Prosper down; the sessions already shown stay. (#3605)
 - Browser blocks: opening another address no longer says "loaded" while the old page is still shown, when that page
   keeps moving within itself; Prosper asks for the address once more, and says so when it still does not come. (#3604)
+- The agents map: a right-click on a session shows the same menu as its row in the sidebar. An entry that asks
+  something, or opens a field, closes the map first, so that you see it at that session. (#3226)
 
 ## v2.215.0
 

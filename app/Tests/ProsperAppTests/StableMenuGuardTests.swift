@@ -33,6 +33,8 @@ final class StableMenuGuardTests: XCTestCase {
         "ProsperApp/StableMenu.swift": (1, "the shared piece's own contextMenu (stableContextMenu)"),
         "ProsperApp/AgentWindow/AgentsWindow.swift":
             (1, "the sidebar row's AgentRowMenu: holds an id and the model, observes nothing, reads the store on the right-click (AgentWindowSidebarMenuTests pins it)"),
+        "ProsperApp/AgentWindow/AgentMapView.swift":
+            (1, "a tile of the agents map: that same AgentRowMenu, in a modifier that holds a key and the model (AgentMapMenuTests pins it)"),
         "ProsperApp/LayoutEditorView.swift":
             (2, "the layout editor sheet's layout and group menus: its LayoutStore binding changes only on an edit, no timer"),
     ]

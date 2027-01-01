@@ -509,6 +509,14 @@ final class AgentMapModel: ObservableObject {
 
     func select(_ key: AgentSessionKey?) { if key != selected { selected = key } }
 
+    /// #3226: a tile's menu opens: open limits close, and the tile is the selected one (Return is for it now).
+    func menuOpens(_ key: AgentSessionKey) {
+        guard isOpen, shown.tiles.contains(where: { $0.key == key }) else { return }
+        closeLimits()
+        levelInFocus = nil
+        select(key)
+    }
+
     func grid(in size: CGSize) -> AgentMapGrid {
         AgentMapGrid(slots: shown.slots, columns: shown.columns, in: size, scale: ThemeRuntime.scale)
     }

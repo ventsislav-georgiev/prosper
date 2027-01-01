@@ -46,6 +46,8 @@ struct AgentMapView: View {
     /// A tile was pressed: open its session.
     let pick: (AgentSessionKey) -> Void
     let close: () -> Void
+    /// #3226: whose sessions these are, for a tile's menu; nil: no menu.
+    var sessions: AgentWindowModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -118,6 +120,7 @@ struct AgentMapView: View {
                     pick(t.key)
                 }
                 .equatable()
+                .modifier(AgentMapTileMenus(key: t.key, sessions: sessions))
                 // Placed by its guides, not by an offset: the scroll view must find it where it is drawn.
                 .alignmentGuide(.leading) { _ in -f.minX }
                 .alignmentGuide(.top) { _ in -f.minY }
@@ -230,6 +233,29 @@ struct AgentMapTileButton: View, Equatable {
             }
         }
         .animation(AgentMapLook.motion(reduceMotion: still), value: across)
+    }
+}
+
+/// #3226: a right-click on a tile. It holds the key and the model alone, so that no redraw of the map (a poll, the selection) or
+/// of the tile declares an open menu anew.
+struct AgentMapTileMenus: ViewModifier {
+    let key: AgentSessionKey
+    let sessions: AgentWindowModel?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let sessions { content.contextMenu { AgentMapTileMenu(key: key, sessions: sessions) } } else { content }
+    }
+}
+
+/// The menu of the session's row in the sidebar, itself. Built when it opens, as that one; that is also when its tile is selected.
+struct AgentMapTileMenu: View {
+    let key: AgentSessionKey
+    let sessions: AgentWindowModel
+
+    var body: some View {
+        // On the next turn: a body changes nothing that is drawn.
+        let _ = DispatchQueue.main.async { [weak sessions] in sessions?.map?.menuOpens(key) }
+        AgentRowMenu(id: .live(key), model: sessions)
     }
 }
 

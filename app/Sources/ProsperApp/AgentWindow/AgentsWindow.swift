@@ -1507,7 +1507,7 @@ struct AgentWindowRootView: View {
                     if let stats = model.stats {
                         AgentStatsView(stats: stats, close: { model.closeStats() })
                     } else if let map = model.map {
-                        AgentMapView(map: map, pick: { model.pickOnMap($0) }, close: { model.closeMap() })
+                        AgentMapView(map: map, pick: { model.pickOnMap($0) }, close: { model.closeMap() }, sessions: model)
                     } else if let cleanup = model.cleanup {
                         CleanupView(model: cleanup, close: { model.closeCleanup() })
                     }
@@ -1913,6 +1913,17 @@ struct AgentSidebarView: View {
                           let item = AgentSidebarList.item(id, model), !model.sidebarFullyVisible.contains(item) else { return }
                     AgentSidebarList.scrollProbe?(item)
                     proxy.scrollTo(item)
+                }
+            }
+            // #3226: a row asked for from the agents map. `initial`: also when the sidebar is shown for it.
+            .onChange(of: model.rowToShow, initial: true) { _, id in
+                guard id != nil else { return }
+                DispatchQueue.main.async { [weak model] in
+                    guard let model, let id, model.rowToShow == id else { return }
+                    model.rowIsShown()
+                    guard let row = AgentSidebarList.item(id, model), !model.sidebarFullyVisible.contains(row) else { return }
+                    AgentSidebarList.scrollProbe?(row)
+                    proxy.scrollTo(row)
                 }
             }
         }

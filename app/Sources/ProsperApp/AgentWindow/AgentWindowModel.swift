@@ -1710,6 +1710,8 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     private func uncover(keysBack: Bool = true) {
         dropCovers()
         if keysBack { giveStatsKeysBack() } else { statsKeys = nil }
+        if keysBack, selectedUnder { focusSelection() }
+        selectedUnder = false
         statsLayoutChanged()
     }
 
@@ -1797,6 +1799,42 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         closeMap(keysBack: typingName)   // a name being typed keeps its field, as focusSelection leaves it too
         select(.live(key))
         focusSelection()
+    }
+
+    /// #3226: the row of a session that the sidebar is asked to bring into view, selected or not; the sidebar takes it back.
+    @Published private(set) var rowToShow: AgentSidebar.RowID?
+    func rowIsShown() { rowToShow = nil }
+    /// #3226: a tile's menu selected another session under the map: the terminal that had the keys is no longer shown, so at
+    /// the close they go to the one that is.
+    private var selectedUnder = false
+
+    /// #3226: a verb of a live row's menu that asks, or opens a field, in what the map covers.
+    static func asksInWindow(_ v: AgentWindowVerb) -> Bool {
+        switch v {
+        case .restart, .stop, .kill, .rename, .remove: true
+        case .pin, .switchTo, .resume, .resumeNoMessage: false
+        }
+    }
+
+    /// #3226: an entry chosen in the menu of `key`'s row (AgentRowMenu). With no map open it just runs. On the map, one that
+    /// `uncovers` closes it first, so that its question, its field or its pane stands where the sidebar's menu puts it, and the
+    /// row is brought into view; any other runs and the map stays. A session that ended meanwhile: nothing, and the map stays.
+    func fromRowMenu(_ key: AgentSessionKey, uncovers: Bool = false, _ run: () -> Void) {
+        guard map != nil else { return run() }
+        guard store?.sessions.contains(where: { $0.key == key }) == true else { return }
+        guard uncovers else {
+            let before = selection, hadKeys = statsKeys != nil
+            run()
+            if hadKeys, selection != before { selectedUnder = true }
+            return
+        }
+        closeMap()
+        run()
+        let id = AgentSidebar.RowID.live(key)
+        if newGroup?.session?.key == key, !sidebarShown { toggleSidebar() }   // its field is in the sidebar; as pickAnother
+        guard sidebarShown else { return }
+        if let s = sections.first(where: { $0.rows.contains { $0.id == id } }), isCollapsed(s.id) { setCollapsed(s.id, false) }
+        rowToShow = id
     }
 
     /// #2905: a key while the map is open. False: the map is closed.
