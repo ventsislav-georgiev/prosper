@@ -30,6 +30,8 @@ public struct DiskVolume: Sendable, Equatable {
     public let fileSystem: String       // "apfs"
     public let total: UInt64
     public let free: UInt64
+    /// #3643: free right now, as df shows it; `free` has also what macOS could clear. nil: not told.
+    package var freeNow: UInt64?
     public let isInternal: Bool
     public let isRemovable: Bool
     public init(name: String, mountPath: String, bsdName: String, fileSystem: String,
@@ -301,15 +303,24 @@ final class IOKitDiskSource: DiskSource {
             let total = (rv?.volumeTotalCapacity).map { UInt64(max(0, $0)) } ?? fs.total
             guard total > 0 else { continue }
             let free = (rv?.volumeAvailableCapacityForImportantUsage).map { UInt64(max(0, $0)) } ?? fs.free
-            let v = DiskVolume(name: rv?.volumeName ?? url.lastPathComponent,
+            var v = DiskVolume(name: rv?.volumeName ?? url.lastPathComponent,
                                mountPath: path, bsdName: fs.bsdName, fileSystem: fs.type,
                                total: total, free: free,
                                isInternal: rv?.volumeIsInternal ?? true,
                                isRemovable: rv?.volumeIsRemovable ?? false)
+            v.freeNow = freeNow(path)
             // Boot volume leads; the popover and the menu-bar percent both read `first`.
             if path == "/" { out.insert(v, at: 0) } else { out.append(v) }
         }
         return out
+    }
+
+    /// #3643: what a program without root can still write there, the "Avail" of df.
+    static func freeNow(_ path: String) -> UInt64? {
+        var st = statfs()
+        guard statfs(path, &st) == 0 else { return nil }
+        let (bytes, isTooLarge) = UInt64(st.f_bavail).multipliedReportingOverflow(by: UInt64(st.f_bsize))
+        return isTooLarge ? nil : bytes
     }
 
     /// BSD device name, filesystem type and a capacity fallback for a mount point.

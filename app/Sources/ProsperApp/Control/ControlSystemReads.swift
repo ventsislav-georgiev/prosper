@@ -68,6 +68,7 @@ extension ControlProcesses {
             answer.put("disks", .array(volumes.prefix(mostDisks).map { disk in
                 var one: [String: ControlJSON] = ["name": shown(disk.name), "path": shown(path: disk.mountPath), "fileSystem": shown(disk.fileSystem), "isInternal": .bool(disk.isInternal)]
                 if disk.total > 0 { (one["totalBytes"], one["freeBytes"]) = (bytes(disk.total), bytes(min(disk.free, disk.total))) }
+                if disk.total > 0, let now = disk.freeNow { one["freeNowBytes"] = bytes(min(now, disk.total)) }
                 return .object(one)
             }))
             answer.put("disksLeftOut", shown(max(volumes.count - mostDisks, 0)))

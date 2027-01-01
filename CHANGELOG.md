@@ -299,6 +299,8 @@ tag from the now-released section and put it on the new top draft.
   that cannot be read says why. (#3645)
 - Browser pane: a link you press right after Stop loads, and a download no longer leaves the page loading for good.
   (#3640)
+- Agents can ask Prosper for the memory of all programs, the space that is free right now, which programs work in a
+  folder, and which script a program runs. (#3643)
 
 ## v2.215.0
 

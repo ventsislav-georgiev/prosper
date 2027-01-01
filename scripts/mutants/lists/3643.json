@@ -1,0 +1,30 @@
+{
+  "entry": 3643,
+  "filter": "TopMemoryReaderTests|ProcessScriptReaderTests|ControlProcessesMoreTests",
+  "mutants": [
+    {"name": "m1_half_of_top_is_an_answer", "file": "app/Sources/StatsCore/TopMemoryReader.swift",
+     "old": "return count >= total ? rows : nil", "new": "return rows",
+     "expect": "killed", "filter": "TopMemoryReaderTests/testTheText"},
+    {"name": "m2_every_caller_has_a_top_of_its_own", "file": "app/Sources/StatsCore/TopMemoryReader.swift",
+     "old": "            last = (answer, source.now())\n", "new": "",
+     "expect": "killed", "filter": "ControlProcessesMoreTests/testTwoCallsAtOnceAskTopOnce", "note": "the text of top is made up"},
+    {"name": "m3_another_source_tells_of_a_program_of_root", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "(row.userID == user ? row.numbers?.memory : nil) ?? more.top", "new": "row.numbers?.memory ?? more.top",
+     "expect": "killed", "filter": "ControlProcessesMoreTests/testTheMemoryOfEverybodysPrograms", "note": "every program of the row is made up"},
+    {"name": "m4_the_neighbour_is_in_the_folder", "file": "app/Sources/StatsCore/ProcessScriptReader.swift",
+     "old": "path.starts(with: folder) && (path.count == folder.count || path[folder.count] == 47)", "new": "path.starts(with: folder)",
+     "expect": "killed", "filter": "ProcessScriptReaderTests/testAFolderIsNotItsNeighbour"},
+    {"name": "m5_who_did_not_say_is_not_counted", "file": "app/Sources/ProsperApp/Control/ControlProcesses.swift",
+     "old": "            if isIn == nil { foldersNotTold += 1 }\n", "new": "",
+     "expect": "killed", "filter": "ControlProcessesMoreTests/testWhoWorksInAFolder"},
+    {"name": "m6_an_option_nobody_knows_is_passed_over", "file": "app/Sources/StatsCore/ProcessScriptReader.swift",
+     "old": "(!letters.isEmpty && letters.allSatisfy(options.letters.contains)) else { return nil }", "new": "(!letters.isEmpty && letters.allSatisfy(options.letters.contains)) else { continue }",
+     "expect": "killed", "filter": "ProcessScriptReaderTests/testWhichArgument", "note": "the arguments are made up"},
+    {"name": "m7_a_script_that_is_no_file", "file": "app/Sources/StatsCore/ProcessScriptReader.swift",
+     "old": "paths.filter { there.contains($0.value) }.mapValues", "new": "paths.mapValues",
+     "expect": "killed", "filter": "ProcessScriptReaderTests/testOnlyAFileThatIsThere", "note": "the arguments are made up"},
+    {"name": "m8_free_now_is_what_could_be_cleared", "file": "app/Sources/ProsperApp/Control/ControlSystemReads.swift",
+     "old": "one[\"freeNowBytes\"] = bytes(min(now, disk.total))", "new": "one[\"freeNowBytes\"] = bytes(min(disk.free, disk.total))",
+     "expect": "killed", "filter": "ControlProcessesMoreTests/testTheSpaceThatIsFreeNow"}
+  ]
+}
