@@ -125,7 +125,7 @@ struct WebPlaces: Equatable, Sendable {
     func hides(as other: WebPlaces) -> Bool { page == other.page && size == other.size && covers == other.covers }
 }
 
-/// What WebKit drew, with everything in it. Only WebShot may read it.
+/// What WebKit drew, with everything in it. Only WebShot may read it, and WebDeviceDots for the person (#3519).
 struct WebRawPicture: @unchecked Sendable {   // a CGImage never changes
     let image: CGImage
 

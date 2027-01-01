@@ -492,6 +492,99 @@ import XCTest
         XCTAssertTrue(mine.superview == nil, "Stop Sharing takes it out in the same call")
     }
 
+    // MARK: - The person looks on the iPhone (#3519)
+
+    private func looks(_ id: String, after: UInt32 = 0, line: UInt = #line) async -> WebDevicePicture? {
+        let answer = await pages.looks.look(id, device: "n-phone", after: after, draw: { await self.pages.picture(of: id, until: $0) }, fits: { true })
+        guard case .picture(let picture) = answer else { XCTFail("\(answer)", line: line); return nil }
+        return picture
+    }
+
+    /// The person has the page, so without the phone it is in no window.
+    func testATakenPageIsDrawnForThePhoneAndIsAsBeforeAfterwards() async throws {
+        let r = try rig(), (id, view) = try await open(r)
+        _ = await shows(r) { self.isInPane(view) }
+        let press = try XCTUnwrap(NSEvent.mouseEvent(with: .otherMouseDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: r.win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        view.input.noted(press)
+        let taken = try XCTUnwrap(pages.engine?.taking(of: id))
+        zoom(r)
+        let went = await shows(r) { view.superview == nil }
+        XCTAssertTrue(went)
+        _ = await js(view, "scrollTo(0, 120)")
+        let first = await looks(id), picture = try XCTUnwrap(first)
+        XCTAssertTrue(view.isHeld, "a phone looks")
+        XCTAssertEqual(pages.holder.away, [], "no session uses it there")
+        XCTAssertEqual(picture.scroll.y, 120)
+        XCTAssertEqual(Double(picture.width), picture.scale * view.bounds.width, accuracy: 1)
+        XCTAssertLessThanOrEqual(max(picture.width, picture.height), 1568)
+        XCTAssertEqual(pages.engine?.taking(of: id), taken, "still the person's, and the same taking")
+        let answer = await code { _ = try await self.reply("web.snapshot", ["block": .string(id)]) }
+        XCTAssertEqual(answer, "busy")
+
+        later += .seconds(9)
+        pages.holder.look()
+        XCTAssertTrue(view.isHeld, "9 s after the last request")
+        later += .seconds(2)
+        let gone = await shows(r) { view.superview == nil }
+        XCTAssertTrue(gone, "and it is throttled again")
+
+        // Seen here again while the phone looks: back at once.
+        pages.holder.phone(id, looks: true)
+        XCTAssertTrue(view.isHeld)
+        later += .seconds(60)
+        pages.holder.look()
+        XCTAssertTrue(view.isHeld, "as long as a request waits")
+        zoom(r)
+        let back = await shows(r) { self.isInPane(view) }
+        XCTAssertTrue(back)
+        pages.holder.phone(id, looks: false)
+
+        isOpen = false
+        XCTAssertTrue(pages.pictureView(of: id) == nil, "the Agents window is closed")
+        zoom(r)
+        pages.holder.phone(id, looks: true)
+        XCTAssertFalse(view.isHeld)
+        pages.holder.phone(id, looks: false)
+    }
+
+    /// An unshared page too; and a picture takes nothing from an agent: its refs stay good, and it counts as no command.
+    func testAPictureForThePhoneIsNothingToTheAgent() async throws {
+        let r = try rig(), (id, view) = try await open(r)
+        _ = await shows(r) { self.isInPane(view) }
+        let button = try await ref("Greet", id), sharing = try XCTUnwrap(pages.engine?.sharing(of: id))
+        let first = await looks(id), sharp = await looks(id, after: try XCTUnwrap(first).number)
+        XCTAssertEqual(sharp?.form, .png)
+        XCTAssertEqual(pages.engine?.sharing(of: id), sharing)
+        later += .seconds(11 * 60)
+        zoom(r)
+        pages.holder.phone(id, looks: true)
+        let held = await shows(r) { view.isHeld }
+        XCTAssertTrue(held)
+        XCTAssertEqual(pages.holder.away, [], "no command for 11 minutes, whatever the phone did")
+        pages.holder.phone(id, looks: false)
+        _ = try await reply("web.click", ["block": .string(id), "ref": button])
+        let clicks = await js(view, "String(CLICKS)")
+        XCTAssertEqual(clicks, "1")
+        zoom(r)
+        _ = await shows(r) { self.isInPane(view) }
+
+        XCTAssertTrue(pages.draft(for: key, in: r.m))
+        let field = try XCTUnwrap(pages.drafts[key]?.id)
+        pages.submit(r.server.url("/a"), in: field)
+        let loaded = await shows(r) { self.pages.front(self.key)?.field == field && self.pages.front(self.key)?.phase == .page }
+        XCTAssertTrue(loaded)
+        let own = try XCTUnwrap(pages.front(key)?.id), mine = try XCTUnwrap(pages.engine?.view(for: own) as? WebBlockView)
+        let picture = await looks(own)
+        XCTAssertNotNil(picture?.number)
+        XCTAssertEqual(pages.engine?.sharing(of: own), .unshared)
+        zoom(r)
+        pages.holder.phone(own, looks: true)
+        let there = await shows(r) { mine.isHeld }
+        XCTAssertTrue(there, "not shared, and its pane is zoomed away")
+        pages.holder.phone(own, looks: false)
+    }
+
     /// sec-1's: no letter reaches the page after Stop Sharing, also in the middle of a word.
     func testStopSharingInTheMiddleOfTypingThere() async throws {
         let r = try rig()

@@ -505,10 +505,26 @@ final class RemoteFramesGoldenTests: XCTestCase {
             let (type, payload) = try c.frame()
             XCTAssertEqual(type, isNamed ? DchFrame.ok : DchFrame.error)
             XCTAssertEqual(String(decoding: payload, as: UTF8.self).contains("not_you"), !isNamed)
-            for id in Self.webSet where isNamed {
+            for id in Self.webSet where isNamed && !Self.lookSet.contains(id) {
                 let fx = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: try goldenDir().appendingPathComponent("\(id).json"))) as? [String: Any])
                 do { try run(fx, port: port, tls: nil) } catch { XCTFail("\(id): \(error)") }
             }
+        }
+    }
+
+    /// #3519: a `look` over TLS, from the owner check to the answer: only there the same device gets further than `not_you`.
+    /// Async, so off main, as the sign-ins above.
+    func testLookFixturesPassOverTLS() async throws {
+        var web = DchWeb()
+        web.isOn = { true }
+        web.folder = { "/golden" }
+        web.blocks = { _ in [] }
+        web.pictures = { true }
+        web.mayLook = { $0.nodeID == "n-phone" }
+        let (port, hash) = try serveTLS(owner: Self.owner({ TailscaleNode(userID: 1, nodeID: "n-phone", name: "iphone") }), web: web)
+        for id in Self.lookSet {
+            let fx = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: try goldenDir().appendingPathComponent("\(id).json"))) as? [String: Any])
+            do { try run(fx, port: port, tls: hash) } catch { XCTFail("\(id): \(error)") }
         }
     }
 
@@ -1249,10 +1265,10 @@ final class RemoteFramesGoldenTests: XCTestCase {
     }
 
     /// The golden server once more, with a TLS listener on a port the system picks: that port and the key's hash.
-    private func serveTLS(owner: DchOwnerCheck? = nil, signIn: DchSignIn? = nil) throws -> (port: UInt16, hash: String) {
+    private func serveTLS(owner: DchOwnerCheck? = nil, signIn: DchSignIn? = nil, web: DchWeb? = nil) throws -> (port: UInt16, hash: String) {
         let (key, hash) = try Self.madeKey(), made = try XCTUnwrap(MacKey.hash(of: key))
         let answer = MacKeyAnswer.ready(key, made)
-        let s = makeServer(tls: DchTLSSetup(port: 0, key: { answer }), owner: owner, signIn: signIn)
+        let s = makeServer(tls: DchTLSSetup(port: 0, key: { answer }), owner: owner, signIn: signIn, web: web)
         secure = s
         try s.start()
         let end = Date() + 5
@@ -1323,7 +1339,9 @@ final class RemoteFramesGoldenTests: XCTestCase {
     /// #3254: who is let in to 0x36, and its size.
     private static let signInSet = ["49-signin-off", "50-signin-over-64k-closes", "51-signin-confirmed-other-key"]
     /// #3516: what no device may send as 0x39.
-    private static let webSet = ["52-web-no-request-closes", "53-web-over-64k-closes"]
+    private static let webSet = ["52-web-no-request-closes", "53-web-over-64k-closes", "54-web-look-not-let-in", "55-web-look-bad-number"]
+    /// #3519: of these the one for a device that may look.
+    private static let lookSet = ["55-web-look-bad-number"]
 
     /// #838: "requires_op" is one op or an array of them.
     private static func requiredOps(_ fx: [String: Any]) -> [String] {

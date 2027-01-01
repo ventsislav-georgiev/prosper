@@ -18,7 +18,7 @@
      "old": "        permits = Self.number(after: permits)\n", "new": "        permits = 1\n",
      "expect": "killed", "filter": "ProcessMemoryPermissionTests/testEachYesGivesAPermitWithAHigherNumber", "note": "a copy cannot be told from the person's second yes"},
     {"name": "m6_a_silent_page_keeps_the_mac_awake", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-     "old": "        guard carry != nil else { return !watching }\n", "new": "        guard carry != nil, false else { return !watching }\n",
+     "old": "        guard carry != nil || looked else { return !watching }\n", "new": "        guard false else { return !watching }\n",
      "expect": "killed", "filter": "DchWebTests/testASilentCarriedConnectionIsNoKeepAwakeClient", "note": "a suspended phone with a live reload holds the Mac"}
   ]
 }

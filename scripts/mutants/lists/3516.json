@@ -69,8 +69,8 @@
     {
       "name": "m9_an_unshared_page_for_a_mac",
       "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
-      "old": ".filter { node.isPhone || !$0.isUnshared }",
-      "new": "",
+      "old": "return node.isPhone || letsLook(node) ? all : all.filter { !$0.isUnshared }",
+      "new": "return all",
       "expect": "killed",
       "filter": "DchWebTests/testAnUnsharedPageIsThereForAPhoneAlone"
     },

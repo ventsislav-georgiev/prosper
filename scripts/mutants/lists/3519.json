@@ -1,0 +1,30 @@
+{
+  "entry": 3519,
+  "filter": "DchWebLookTests",
+  "mutants": [
+    {"name": "m1_also_on_the_plain_listener", "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+     "old": "Self.knows(node), listener == .tls else", "new": "Self.knows(node) else",
+     "expect": "killed", "filter": "DchWebLookTests/testOnlyTheRecordedPhoneOnTheTLSListenerLooks"},
+    {"name": "m2_not_asked_again_before_it_goes", "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+     "old": "        try sees(session, id, node)\n        switch answer {", "new": "        switch answer {",
+     "expect": "killed", "filter": "DchWebLookTests/testWhatEndsARequestThatWaits"},
+    {"name": "m3_a_looking_connection_takes_all", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+     "old": "        if looked, type != DchFrame.web {", "new": "        if false, type != DchFrame.web {",
+     "expect": "killed", "filter": "DchWebLookTests/testALookingConnectionTakesNothingElse"},
+    {"name": "m4_no_bound_for_a_fast_phone", "file": "app/Sources/ProsperWebBlock/WebDevicePicture.swift",
+     "old": "if here.isHurried || left <= .zero {", "new": "if true {",
+     "expect": "killed", "filter": "WebDevicePictureTests/testNeverMoreThanFourLooksASecond"},
+    {"name": "m5_kept_for_good", "file": "app/Sources/ProsperWebBlock/WebDevicePicture.swift",
+     "old": "one.asked.duration(to: now) < Self.keeps", "new": "true",
+     "expect": "killed", "filter": "WebDevicePictureTests/testWhatIsKeptGoes"},
+    {"name": "m6_a_large_png_is_sent", "file": "app/Sources/ProsperWebBlock/WebDevicePicture.swift",
+     "old": "dots.png(most: most)", "new": "dots.png(most: .max)",
+     "expect": "killed", "filter": "WebDevicePictureTests/testTheLimitOfAPicture"},
+    {"name": "m7_the_phone_is_no_reason", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebHolder.swift",
+     "old": " || canHold(tab) && isLooked(tab.id)", "new": "",
+     "expect": "killed", "filter": "AgentWebHolderTests/testATakenPageIsDrawnForThePhoneAndIsAsBeforeAfterwards"},
+    {"name": "m8_unloaded_under_the_eyes", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": ", !holder.isLooked(tab.id) else", "new": " else",
+     "expect": "killed", "filter": "AgentWebUnloadTests/testAPageThatIsLookedAtOnTheIPhoneIsNotUnloaded"}
+  ]
+}

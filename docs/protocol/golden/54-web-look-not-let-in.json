@@ -1,0 +1,23 @@
+{
+  "id": "54-web-look-not-let-in",
+  "about": "A look where web_look is not in ops gets not_you or off and the close: not the port with TLS, not the iPhone the person let in, or the switch or the browser pane is off.",
+  "requires_op": "web_blocks",
+  "unless_op": "web_look",
+  "steps": [
+    {
+      "send": "39 00000034 7b2276223a312c22646f223a226c6f6f6b222c2273657373696f6e223a22676f6c64656e222c22626c6f636b223a22772d30227d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~(not_you|off)"
+        }
+      }
+    },
+    {
+      "expect_close": true
+    }
+  ]
+}

@@ -55,6 +55,7 @@ struct DchWeb: Sendable {
     static let maxSize = 64 << 10
     static let version = 1
     static let ops = ["web_blocks", "web_carry"]
+    static let lookOp = "web_look"
     static let dialTime: TimeInterval = 5
 
     /// One browser block, as AgentWebPages has it now.
@@ -92,6 +93,8 @@ struct DchWeb: Sendable {
         case list(session: String)
         case open(session: String, block: String)
         case carry(session: String, block: String, port: UInt16)
+        /// `after`: the number of the picture the device has; 0: none.
+        case look(session: String, block: String, after: UInt32)
     }
 
     // The rows replace these.
@@ -105,6 +108,18 @@ struct DchWeb: Sendable {
         DchWebSocket.connect($0, $1, on: $2, $3)
     }
     var time = DchWebTime()
+    /// #3519: the switch for pictures. Its row in Settings comes with a later entry.
+    var pictures: @Sendable () -> Bool = { false }
+    /// The iPhone the person let in.
+    var mayLook: @MainActor @Sendable (TailscaleNode) -> Bool = { PhoneSignInSwitch.shared.mayAnswer($0.nodeID) }
+    var looks: @MainActor @Sendable () -> WebDeviceLooks = { AgentWebPages.shared.looks }
+    /// Whether the page can be drawn now: not while the Agents window is closed.
+    var canDraw: @MainActor @Sendable (_ block: String) -> Bool = { AgentWebPages.shared.pictureView(of: $0) != nil }
+    var draws: @MainActor @Sendable (_ block: String, _ until: ContinuousClock.Instant) async -> Result<WebDeviceDrawn, WebReadFailure> = {
+        await AgentWebPages.shared.picture(of: $0, until: $1)
+    }
+    /// The listener the request came on; `on` sets it.
+    private(set) var listener = DchListenerKind.plain
     /// The one line of the log. Any program of this user can read it.
     var note: @Sendable (String) -> Void = { line in
         EngineHost.current.log.logger(category: "DchServer").notice("\(line, privacy: .public)")
@@ -128,6 +143,10 @@ struct DchWeb: Sendable {
         case "carry":
             guard let port = DchFrame.whole(fields["port"]).flatMap(UInt16.init(exactly:)), port > 0 else { throw .badRequest }
             return .carry(session: session, block: block, port: port)
+        case "look":
+            guard let given = fields["after"] else { return .look(session: session, block: block, after: 0) }
+            guard let after = DchFrame.whole(given).flatMap(UInt32.init(exactly:)) else { throw .badRequest }
+            return .look(session: session, block: block, after: after)
         default: throw .badRequest
         }
     }
@@ -138,8 +157,9 @@ struct DchWeb: Sendable {
     @MainActor private func known(_ session: String, to node: TailscaleNode) throws(DchWebRefused) -> [Block] {
         guard isOn() else { throw .off }
         // No agent may know of an unshared page, and one on another Mac of the person comes through here too, so only an iPhone or iPad sees it.
-        // On 8772 the record of the iPhone the person let in is to be asked here instead (#3486).
-        return blocks(AgentSessionKey(dir: folder(), name: session)).filter { node.isPhone || !$0.isUnshared }
+        // On 8772 the iPhone the person let in sees it whatever Tailscale says its system is (#3519).
+        let all = blocks(AgentSessionKey(dir: folder(), name: session))
+        return node.isPhone || letsLook(node) ? all : all.filter { !$0.isUnshared }
     }
 
     /// Everything that must hold for `open` and at each `carry`, in this order.
@@ -173,7 +193,7 @@ struct DchWeb: Sendable {
             let name = OutsideText.shown(node.name, max: 60)
             note("browser page opened from \(name.isEmpty ? "a device" : name), port \(to.port)")
             return Self.done(["address": page.address, "host": to.host, "port": Int(to.port)])
-        case .carry: throw .badRequest   // DchConnection gives it to `carry`
+        case .carry, .look: throw .badRequest   // DchConnection gives them to `carry` and `look`
         }
     }
 
@@ -183,6 +203,48 @@ struct DchWeb: Sendable {
     static func way(_ block: Block) -> String {
         guard block.state == .page, let page = block.page, !page.isSignIn else { return "none" }
         return Target(page.url) == nil ? "picture" : "page"
+    }
+
+    // MARK: look
+
+    func on(_ listener: DchListenerKind) -> DchWeb {
+        var web = self
+        web.listener = listener
+        return web
+    }
+
+    /// The one word that is read before the check.
+    static func isLook(_ fields: [String: Any]?) -> Bool { fields?["do"] as? String == "look" }
+
+    @MainActor func letsLook(_ node: TailscaleNode?) -> Bool { (try? gate(node)) != nil }
+
+    /// Who may look, in this order. On the TLS listener only.
+    @MainActor private func gate(_ node: TailscaleNode?) throws(DchWebRefused) {
+        guard isOn() else { throw .off }
+        guard let node, Self.knows(node), listener == .tls else { throw .notYou }
+        guard pictures() else { throw .off }
+        guard mayLook(node) else { throw .notYou }
+    }
+
+    /// Everything that must hold as long as a request waits, and once more right before its picture goes.
+    @MainActor private func sees(_ session: String, _ id: String, _ node: TailscaleNode) throws(DchWebRefused) {
+        try gate(node)
+        guard let block = try known(session, to: node).first(where: { $0.id == id }) else { throw .noBlock }
+        guard block.state == .page, let page = block.page, !page.isSignIn, canDraw(id) else { throw .noPage }
+    }
+
+    /// The one reply to a `look`: 0x3b, or 0x14 `same`. No line of the log: it would say when the person looks at what.
+    @MainActor func look(_ payload: Data, from node: TailscaleNode) async throws(DchWebRefused) -> Data {
+        try gate(node)
+        guard case .look(let session, let id, let after) = try Self.read(DchFrame.request(payload)) else { throw .badRequest }
+        try sees(session, id, node)
+        let answer = await looks().look(id, device: node.nodeID, after: after, draw: { await draws(id, $0) }, fits: { (try? sees(session, id, node)) != nil })
+        try sees(session, id, node)
+        switch answer {
+        case .picture(let picture): return DchFrame.encode(DchFrame.webPicture, [UInt8](picture.payload))
+        case .same, .ended: return Self.done(["same": true])   // ended, and it holds again: the device asks once more
+        case .noAnswer: throw .noAnswer
+        }
     }
 
     // MARK: carry

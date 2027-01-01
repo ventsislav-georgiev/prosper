@@ -239,6 +239,12 @@ extension AgentWebEngine {
     private(set) lazy var holder = AgentWebHolder(self)
     /// #3516: the connections to pages that a device of the person has open.
     let carries = DchWebCarries()
+    /// #3519: the requests of the iPhone for pictures of pages.
+    private(set) lazy var looks: WebDeviceLooks = {
+        let looks = WebDeviceLooks()
+        looks.tells = { [weak self] in self?.holder.phone($0, looks: $1) }
+        return looks
+    }()
     /// #2849: inside the person's own close of a tab or a pane: only that hands the keyboard on to another pane.
     private(set) var personCloses = false
     /// #2796: since when each page is idle, by block; the timer for the first that is due, and when that is; a look is on its way;
@@ -291,6 +297,7 @@ extension AgentWebEngine {
             if let id = call.id {
                 change(id) { $0.running -= 1 }
                 holder.uses(id)
+                looks.acted(id)   // #3519
             }
             refresh()
         }
@@ -834,7 +841,7 @@ extension AgentWebEngine {
 
     /// Words or a pick for Claude under the page are the person's work on it.
     private func isIdle(_ tab: Tab) -> Bool {
-        guard tab.field == nil, tab.running == 0, tab.moving == 0, asks[tab.id] == nil, let engine, engine.isSpare(tab.id) else { return false }
+        guard tab.field == nil, tab.running == 0, tab.moving == 0, asks[tab.id] == nil, let engine, engine.isSpare(tab.id), !holder.isLooked(tab.id) else { return false }
         return !AgentWebPageView.isSeen(engine.view(for: tab.id))
     }
 
@@ -955,6 +962,17 @@ extension AgentWebEngine {
                                 isPersons: now.field != nil, isUnshared: now.isUnshared || now.sharing == .unshared, isTaken: has(tab.id),
                                 page: state == .page ? engine?.devicePage(of: tab.id) : nil)
         }
+    }
+
+    /// #3519: the view of a page that can be drawn for the iPhone. While the Agents window is closed nothing is.
+    func pictureView(of id: String) -> WebBlockView? {
+        guard ControlSessions.model() != nil, ControlSessions.windowOpen() else { return nil }
+        return engine?.view(for: id) as? WebBlockView
+    }
+
+    func picture(of id: String, until end: ContinuousClock.Instant) async -> Result<WebDeviceDrawn, WebReadFailure> {
+        guard let view = pictureView(of: id) else { return .failure(.stale) }
+        return await WebDeviceDrawn.taken(of: view, until: end)
     }
 
     private func change(_ id: String, _ body: (inout Tab) -> Void) {

@@ -10,9 +10,14 @@ import ProsperWebBlock
 /// Only what the session may use goes in: never a page the person did not share or has taken over. After `usedFor` without a
 /// command a page leaves it, to its pane or to no window, where it is throttled; the next command puts it back first. While the
 /// Agents window is closed nothing is in it.
+///
+/// #3519: a second reason, apart from that one: the person looks at the page on their iPhone. Then it also goes in when it is not shared or
+/// taken over, until `lookedFor` after the last request.
 @MainActor final class AgentWebHolder: ObservableObject {
     /// So long after its last command a page stays awake.
     static let usedFor = Duration.seconds(10 * 60)
+    /// So long after the iPhone asked last.
+    static let lookedFor = Duration.seconds(10)
     /// So long a page in a pane is out of sight before it moves: a window that is covered for a second moves nothing.
     static let moment = Duration.seconds(2)
 
@@ -26,6 +31,8 @@ import ProsperWebBlock
     private weak var pages: AgentWebPages?
     /// When the last command on a page began or ended, and since when the person does not see it.
     private var used: [String: ContinuousClock.Instant] = [:], unseen: [String: ContinuousClock.Instant] = [:]
+    /// The requests of the iPhone that wait, for each page, and when the last one began or ended.
+    private var looked: [String: (waiting: Int, at: ContinuousClock.Instant)] = [:]
     /// How large the pages of a session last were in its pane.
     private var sizes: [AgentSessionKey: NSSize] = [:]
     private let panes = NSHashTable<AgentWebPageView>.weakObjects()
@@ -52,11 +59,19 @@ import ProsperWebBlock
         look()
     }
 
+    /// A request of the iPhone for a picture of it begins or ends.
+    func phone(_ id: String, looks begins: Bool) {
+        looked[id] = (max(0, (looked[id]?.waiting ?? 0) + (begins ? 1 : -1)), clock())
+        look()
+    }
+
+    func isLooked(_ id: String) -> Bool { looked[id].map { $0.waiting > 0 || $0.at.duration(to: clock()) < Self.lookedFor } == true }
+
     func add(_ pane: AgentWebPageView) { panes.add(pane) }
 
     /// Its pane goes. False: the page may not go on, and is in no window then.
     func takes(_ view: NSView) -> Bool {
-        guard let (key, tab) = owner(of: view), mayHold(tab), isUsed(tab) else { return false }
+        guard let (key, tab) = owner(of: view), goesOn(tab) else { return false }
         unseen[tab.id] = unseen[tab.id] ?? clock()
         take(view, tab.id, key)
         soon()
@@ -95,7 +110,7 @@ import ProsperWebBlock
                 }
                 let since = unseen[tab.id] ?? now
                 unseen[tab.id] = since
-                guard mayHold(tab), isUsed(tab) else {
+                guard goesOn(tab) else {
                     if has(view) { letGo(view) }
                     continue
                 }
@@ -107,12 +122,16 @@ import ProsperWebBlock
                     }
                     take(view, tab.id, key)
                 }
-                due((tab.running > 0 ? now : used[tab.id] ?? now).advanced(by: Self.usedFor))
+                if mayHold(tab), isUsed(tab) { due((tab.running > 0 ? now : used[tab.id] ?? now).advanced(by: Self.usedFor)) }
+                if isLooked(tab.id), let one = looked[tab.id] { due((one.waiting > 0 ? now : one.at).advanced(by: Self.lookedFor)) }
             }
         }
         window?.pages.forEach { if !current.contains(ObjectIdentifier($0)) { $0.removeFromSuperview() } }   // closed, or a new view took its place
         used = used.filter { there.contains($0.key) }
         unseen = unseen.filter { there.contains($0.key) }
+        let before = looked.count
+        looked = looked.filter { there.contains($0.key) && isLooked($0.key) }
+        if looked.count != before { pages.looksSoon() }   // it can be idle from now on
         sizes = sizes.filter { pages.pages[$0.key] != nil }
         if window?.pages.isEmpty == true { ends() }
         arm(next)
@@ -129,10 +148,19 @@ import ProsperWebBlock
 
     /// The engine is asked, not the tab: that is as old as the last refresh.
     private func mayHold(_ tab: AgentWebPages.Tab) -> Bool {
-        guard isOn, let engine = pages?.engine, ControlSessions.model() != nil, ControlSessions.windowOpen() else { return false }
+        guard let engine = pages?.engine, canHold(tab) else { return false }
         guard let sharing = engine.sharing(of: tab.id), sharing != .unshared, engine.taking(of: tab.id) == nil else { return false }
+        return true
+    }
+
+    /// Whoever it is for.
+    private func canHold(_ tab: AgentWebPages.Tab) -> Bool {
+        guard isOn, let engine = pages?.engine, ControlSessions.model() != nil, ControlSessions.windowOpen() else { return false }
         return engine.state(of: tab.id)?.isCrashed == false
     }
+
+    /// A session uses it and may, or the person looks at it on the iPhone.
+    private func goesOn(_ tab: AgentWebPages.Tab) -> Bool { mayHold(tab) && isUsed(tab) || canHold(tab) && isLooked(tab.id) }
 
     private func isUsed(_ tab: AgentWebPages.Tab) -> Bool {
         tab.running > 0 || used[tab.id].map { $0.duration(to: clock()) < Self.usedFor } == true
@@ -180,7 +208,7 @@ import ProsperWebBlock
         let m = ControlSessions.model(), drawn = m?.shownPanes ?? []
         let now = Set(pages.pages.filter { key, mine in
             if let pane = m?.layout.pane(showing: .web(dir: key.dir, name: key.name)), drawn.contains(pane) { return false }
-            return mine.tabs.contains { pages.engine?.view(for: $0.id).map(has) == true }
+            return mine.tabs.contains { pages.engine?.view(for: $0.id).map(has) == true && mayHold($0) && isUsed($0) }   // not one that is there for the iPhone alone
         }.keys)
         if now != away { away = now }
     }

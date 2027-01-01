@@ -1,0 +1,22 @@
+{
+  "id": "55-web-look-bad-number",
+  "about": "A look whose after is no whole number from 0 to 4294967295 gets bad_request and the close.",
+  "requires_op": ["web_blocks", "web_look"],
+  "steps": [
+    {
+      "send": "39 0000003f 7b2276223a312c22646f223a226c6f6f6b222c2273657373696f6e223a22676f6c64656e222c22626c6f636b223a22772d30222c226166746572223a2d317d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~bad_request"
+        }
+      }
+    },
+    {
+      "expect_close": true
+    }
+  ]
+}

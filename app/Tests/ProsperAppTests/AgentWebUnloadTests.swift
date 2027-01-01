@@ -139,6 +139,27 @@ import XCTest
 
     // MARK: - The way there and back
 
+    /// #3519: not under the eyes of the person at their iPhone; the time begins when they have left.
+    func testAPageThatIsLookedAtOnTheIPhoneIsNotUnloaded() async throws {
+        let site = try real()
+        window()
+        pages.holder.clock = { [weak self] in self?.now ?? .now }
+        let a = try await block(site.url("/a"))
+        pages.holder.phone(a, looks: true)
+        await runs("db")
+        await after(31)
+        XCTAssertEqual(tab(a)?.phase, .page)
+        pages.holder.phone(a, looks: false)
+        await after(1)
+        pages.holder.look()
+        await turns()   // the time begins here
+        await after(29)
+        XCTAssertEqual(tab(a)?.phase, .page, "29 minutes")
+        await after(2)
+        let unloaded = await until { self.tab(a)?.phase == .unloaded }
+        XCTAssertTrue(unloaded)
+    }
+
     /// Its process ends, its tab stays, an agent finds it closed; only the press opens it again, and then the time begins anew.
     func testAnIdlePageIsUnloadedAndThePressOpensItAgain() async throws {
         let site = try real()

@@ -129,6 +129,8 @@ the key `tls` ignores it, as any unknown key.
   only; no build lists it yet. Still `proto` `"1.1"`: a new frame and a new `ops` name.
 - **1.1 amendment, 2027-01-01** (Prosper #3516): [0x39 web](#0x39-web-gate-web_blocks-web_carry) with its words `web_blocks` and `web_carry`, and 0x3a webEnd. Still `proto`
   `"1.1"`: new frames and new `ops` names.
+- **1.1 amendment, 2027-01-01** (Prosper #3519): `look` of 0x39 with its word `web_look`, and [0x3b webPicture](#0x3b-webpicture-gate-web_look), on port 8772 only. Off in
+  every build until the Mac has a switch for it. Still `proto` `"1.1"`.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -341,6 +343,7 @@ Prosper's ops and their frames:
 | `signin_passkey` | 0x36 | dch serve: never; Prosper on 8772 only, in a build with the frame and while the Mac has its key (#3254) |
 | `web_blocks` | 0x39 with `list` and `open` | dch serve: never; Prosper for a device the owner check named (#3516) |
 | `web_carry` | 0x39 with `carry`, and 0x3a | as `web_blocks` (#3516) |
+| `web_look` | 0x39 with `look`, and 0x3b | dch serve: never; Prosper on 8772 only, for the iPhone the person let in and while pictures are on (#3519) |
 
 ## Core subset and Mac-only frames
 
@@ -372,7 +375,7 @@ A **dch server** serves the core subset; everything else is Mac-only and absent 
 | 0x34 | ctlCancel | C→S | yes (1.1) | `ctl-cancel` |
 | 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-stdin`, `ctl-put` or `ctl-tell` |
 | 0x0a | putClipboard | C→S | no (Mac) | `paste_image` (or `server` `"prosper"`/absent) |
-| 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f, 0x36 (0x37 kept free), 0x39, 0x3a (0x3b kept free) | see below | | no (Mac) | per `ops` |
+| 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f, 0x36 (0x37 kept free), 0x39 to 0x3b | see below | | no (Mac) | per `ops` |
 
 ## Core frames
 
@@ -989,6 +992,7 @@ bytes as an image (see [M11](#known-gaps)); its gate is `paste_image` or a Prosp
 | 0x36 | signIn | `{"v": 1, "do", …}`, see [below](#0x36-signin-gate-signin_passkey) | 0x14 `{v, …}`, or 0x13 `{message, code, why?}` | `signin_passkey`, on 8772 only |
 | 0x39 | web | `{"v": 1, "do", "session", …}`, see [below](#0x39-web-gate-web_blocks-web_carry) | 0x14 `{v, …}`, or 0x13 `{message, code}`; after a `carry` 0x10 and 0x3a | `web_blocks`, `web_carry` |
 | 0x3a | webEnd | empty, both directions: this side sends no more | | `web_carry` |
+| 0x3b | webPicture | the answer to a 0x39 `look`: a head of 30 bytes and the picture, see [below](#0x3b-webpicture-gate-web_look) | | `web_look` |
 
 #### 0x2f groupsSync limits (#1756)
 
@@ -1095,7 +1099,7 @@ alone. `v` is looked at before `do`: a higher one gets `version`. Unknown keys a
 
 Prosper #3516, on both ports. A page in a browser block of the Mac, on a device of the same person: the device lists the blocks of a
 session, asks for the address of one, and has its connections to that page carried to the page's port on the Mac. Only an `http` page
-of `127.0.0.1`, `localhost` or `::1` can be carried. 0x3b is kept free for a later frame; dch keeps all three types free.
+of `127.0.0.1`, `localhost` or `::1` can be carried. Of every other page the iPhone the person let in gets pictures: [0x3b](#0x3b-webpicture-gate-web_look). dch keeps all three types free.
 
 **When to send it.** Only when the words are in the `ops` of the 0x18. Prosper lists them for a device that the owner check named, and
 never for one it could not look up (`not_you`). A Prosper without the words drops the frame **without an answer**.
@@ -1113,7 +1117,7 @@ on the header alone. `session` is the exact name of a session in the folder that
   one that can be carried) or `none`. `state` is `loading`, `page`, `failed`, `crashed` or `unloaded`. `strict`: nothing of the page is
   kept. `mine`: the person opened it, not an agent. `taken`: the person has taken the page over from the agent.
 - **A page the person has not shared** with their agents is listed, opened and carried only for a device whose system in Tailscale
-  is `iOS` or `iPadOS`. For every other device there is no such block: `no_block`, and no row.
+  is `iOS` or `iPadOS`, and on 8772 for the iPhone that may `look`. For every other device there is no such block: `no_block`, and no row.
 - **`address` of `open`** is what the block was opened with while that is still the page on screen and the page has taken the fragment
   out of its address; otherwise the address on screen. It never has a user or a password.
 - **The check.** Each `open` and each `carry` is checked anew, in this order: the browser pane is on (`off`), the device (`not_you`), the block
@@ -1161,6 +1165,44 @@ before or after. It may follow a `list` or an `open` that was answered.
 A 0x39 on a connection that does something else (an attach, a watch, an upload, a chat, a sign-in) gets 0x13 `a browser page needs its own
 connection` and that goes on; on a ctl connection it is dropped unread. Any other frame on a carried connection gets 0x13 `a connection
 that carries a page takes only its data and its end`, and the close. A 0x3a without a `carry` is ignored.
+
+#### 0x3b webPicture (gate: `web_look`)
+
+Prosper #3519, on 8772 only. What a page in a browser block looks like on the Mac, for looking only: nothing the device sends reaches the page.
+
+**Request:** a 0x39 `{"v": 1, "do": "look", "session", "block", "after"}`. `after` is the number of the picture the device has, a whole number from 0 to
+4294967295; 0 or missing: none. **One request, one reply**, then the same connection takes the next `look`:
+
+- **0x3b** as soon as there is another picture than that one. A device that has none, or names another number than the last one it was sent, gets one at once.
+- **0x14 `{"v": 1, "same": true}`** after 20 s without a change, or when a newer `look` of the same device for the same page came. Ask again.
+- **0x13 `{message, code}`** and the close, as for the other requests of 0x39.
+
+**The payload of 0x3b:** a head of 30 bytes, then the picture to the end of the frame. All numbers are big-endian.
+
+| At | Bytes | What |
+|----|-------|------|
+| 0 | 1 | the version of this head, 1. With another one the device shows nothing |
+| 1 | 4 | the number of the picture, unsigned, never 0. Only whether two are equal means something |
+| 5 | 1 | the form: 1 JPEG, 2 PNG |
+| 6 | 4 | width in dots, unsigned |
+| 10 | 4 | height in dots, unsigned |
+| 14 | 4 | the scale: picture dots for each point of the page on the Mac, times 65,536, unsigned |
+| 18 | 4 | how far the page is scrolled to the right, in points, signed |
+| 22 | 4 | how far it is scrolled down, in points, signed |
+| 26 | 4 | the number of the page, unsigned: another one when another document came |
+| 30 | | the picture, 4 MiB at most |
+
+A PNG of 1,568 × 980 dots at scale 1.25, number 7, scrolled by -2 points, page 3, begins `01 00000007 02 00000620 000003d4 00014000 00000000 fffffffe 00000003`.
+
+- **The picture** is the visible part of the page, at most 1,568 dots on the longer side: a JPEG while the page changes, and one PNG with a number of its own once it stood
+  still for half a second. A PNG over 4 MiB is not sent. A password field shows dots; a secret that the page shows as text is in the picture.
+- **Keep it in memory alone,** on the device too: no file, no log, no thumbnail.
+- **How often:** the Mac looks at the page 4 times a second while a request waits. Without a request it does not look.
+- **The check,** in this order: the browser pane is on (`off`), the device and the port (`not_you`), pictures are on (`off`), it is the iPhone the person let in
+  (`not_you`); only then the request is read (`bad_request`, `version`), and then the block (`no_block`) and its page (`no_page`: also while a sign-in runs in it and while the
+  Agents window on the Mac is closed). It is asked again all the while and right before the picture goes. A page that cannot be drawn for 5 s gets `no_answer`.
+- **A connection that asked for a picture** takes only 0x39 from then on, and no `carry`: everything else gets 0x13 `a browser page needs its own connection`, and the
+  connection goes on. For the keep-awake of Prosper it counts only while the device sends on it.
 
 A clipboardUpload, a chat and a watch each need a connection of their own; such a connection
 never attaches. A 0x23 or 0x1f on an attached connection gets 0x13
@@ -1235,6 +1277,9 @@ mutating; each cleanup kills its `golden-1562-<n>`.
 connection still answers a 0x03; 49 to 51 `requires_op` it: 49 a device that was not let in gets the code `off` for a
 request and for what is none, 50 a length of one byte over 64 KiB gets the code `too_large` and the close, 51
 (#3486) a `confirmed` with another hash than the Mac's gets the code `off`.
+
+54 and 55 are of `look` (#3519): 54 (`requires_op` `web_blocks`, `unless_op` `web_look`) a device that may not look gets `not_you` or `off` and the
+close, 55 (`requires_op` both) an `after` below 0 gets `bad_request` and the close.
 
 52 and 53 are of 0x39 (#3516), both `requires_op` `web_blocks`: 52 a `do` nobody knows gets `bad_request` and the close (`off` where the browser
 pane is off), 53 a length of one byte over 64 KiB gets `too_large` and the close.
