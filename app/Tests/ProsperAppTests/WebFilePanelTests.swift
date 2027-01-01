@@ -235,6 +235,32 @@ import ProsperBlockCore
         }
     }
 
+    /// #3686: no time passes for the guard, so each press is within `quiet`.
+    func testAPressGoesWithItsPageAndStaysWhileThatDoes() async throws {
+        let body = "<p id=p style='height:40px'>Text</p><input type=file id=l style='display:block;width:300px;height:40px'>"
+        for (move, isNew) in [("location.href='\(Self.internet)/next'", true), ("location.href='http://other.example.test/next'", true), ("location.hash='part'", false), ("history.pushState(0,'','/next')", false)] {
+            let (r, spy) = try await fileRig(body) { $0.path != "/next" ? nil : .init(type: "text/html", body: "<!doctype html><title>next</title>" + body) }
+            let view = try XCTUnwrap(r.view), time = ContinuousClock.now, before = panels.shown.count
+            r.input.now = { time }
+            try await press(r, "p")
+            _ = await js(view, "(\(move),1)")
+            let hasMoved = await until { view.url?.absoluteString != Self.internet + "/page" && view.title == (isNew ? "next" : "links") && !view.isLoading }
+            XCTAssertTrue(hasMoved, move)
+            _ = await js(view, "(l.click(),1)")   // WebKit takes it for a press
+            let asked = await until { spy.questions.count == 1 }
+            XCTAssertTrue(asked, move)
+            XCTAssertEqual(panels.shown.count, before + (isNew ? 0 : 1), move)
+            XCTAssertEqual(spy.answers, isNew ? [nil] : [], move)
+            if isNew {
+                try await press(r, "p")
+                _ = await js(view, "(l.click(),1)")
+                let opened = await until { self.panels.shown.count == before + 1 }
+                XCTAssertTrue(opened, "\(move): a press on this page")
+            }
+            panels.shown.last?.done(nil)
+        }
+    }
+
     func testOnePressOpensOnePanel() async throws {
         let (r, spy) = try await fileRig(), view = try XCTUnwrap(r.view)
         try await opens(r)

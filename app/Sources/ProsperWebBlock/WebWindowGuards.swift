@@ -16,6 +16,8 @@ import WebKit
     static var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// How long the person gives the second half of a double click.
     static var doubleClick: () -> TimeInterval = { NSEvent.doubleClickInterval }
+    /// The view a move came from; nil: it is gone. The tests take it away here.
+    static var view: (WKFrameInfo) -> WKWebView? = { $0.webView }
 
     private var since: TimeInterval?
     /// The next picture is the first one of the new page, as far as WebKit tells.
@@ -123,18 +125,26 @@ extension WebBlock {
     func lets(_ action: WKNavigationAction, to url: URL?) -> Bool {
         guard opener != nil || window != nil || view.handover.isOn else { return true }
         // By its name: WebKit can have none for a load of the app, though the header says there is always one.
-        let asker = (action.value(forKey: #keyPath(WKNavigationAction.sourceFrame)) as? WKFrameInfo)?.webView
+        let source = action.value(forKey: #keyPath(WKNavigationAction.sourceFrame)) as? WKFrameInfo, asker = source.flatMap(WebHandover.view)
         if let opener {
             view.handover.moves(byOpener: asker === opener.view)
             return true
         }
         // Also one that closed just now: its page is there a little longer.
-        guard let asker, asker !== view else { return true }
+        guard source != nil, asker !== view else { return true }
+        // #3686: whoever asked is gone, so it may have been a window. Only what the app asks for needs nobody.
+        if asker == nil, isApps(action) { return true }
         let host = url.flatMap(WebAddress.host(of:))
         if host != nil, host == (window?.openersHost ?? shown.flatMap(WebAddress.host(of:))) { return true }
         blocked(url)
         refusedWindow = "the window may not move its page to \(blockedHost ?? "")"
         return false
+    }
+
+    /// A load of the app, by its mark, or its reload. A step back or forward has no mark, but the page it leaves asks for it, and that is there.
+    private func isApps(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .reload ? reloading != nil
+            : action.navigationType == .other && action.request.timeoutInterval == WebBlockGuard.appsTimeout
     }
 
     /// A page of a window is there. The keyboard goes to nobody, not to the opener either.

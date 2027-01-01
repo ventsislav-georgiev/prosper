@@ -1,0 +1,15 @@
+{
+  "entry": 3686,
+  "filter": "WebWindowGuardTests",
+  "mutants": [
+    {"name": "m1_a_press_outlives_its_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        (unusedPress, personPressed) = (nil, nil)   // #3686: it was meant for the page it was made on\n", "new": "",
+     "expect": "killed", "filter": "WebWindowGuardTests/testAPressGoesWithItsPage"},
+    {"name": "m2_whoever_is_gone_moves_the_page_anywhere", "file": "app/Sources/ProsperWebBlock/WebWindowGuards.swift",
+     "old": "        if asker == nil, isApps(action) { return true }\n", "new": "        if asker == nil { return true }\n",
+     "expect": "killed", "filter": "WebWindowGuardTests/testWhoeverIsGoneMovesThePageOnlyWithinItsHost"},
+    {"name": "m3_the_app_needs_somebody_who_asks", "file": "app/Sources/ProsperWebBlock/WebWindowGuards.swift",
+     "old": "        if asker == nil, isApps(action) { return true }\n", "new": "",
+     "expect": "killed", "filter": "WebWindowGuardTests/testWhoeverIsGoneMovesThePageOnlyWithinItsHost"}
+  ]
+}

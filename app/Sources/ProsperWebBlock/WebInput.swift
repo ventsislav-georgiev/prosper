@@ -761,6 +761,7 @@ enum WebStroke {
         documents += 1
         composing = false
         (presses, seenPresses, pressTakes) = (0, 0, false)
+        (unusedPress, personPressed) = (nil, nil)   // #3686: it was meant for the page it was made on
         answered("document")
     }
 

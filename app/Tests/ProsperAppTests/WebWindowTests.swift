@@ -131,6 +131,24 @@ import ProsperBlockCore
         XCTAssertFalse(spy.answers.contains { $0.hasSuffix("allow") }, "\(spy.answers)")
     }
 
+    /// #3686: a press nobody used does nothing for the next page, on the same host or on another.
+    func testAPressGoesWithItsPage() async throws {
+        for host in [Self.internet, Self.there] {
+            let (r, _) = try await linkRig("<p id=l>Text</p>") { $0.path != "/next" ? nil : .init(type: "text/html", body: "<title>next</title><p id=l>Text</p>") }
+            try personClicks(r, at: await center(r, "l"))
+            _ = await js(r.view, "(location.href='\(host)/next',1)")
+            let next = await titled(r.blocks, "a", "next")
+            XCTAssertTrue(next, host)
+            _ = await js(r.view, "(window.open('\(host)/two'),1)")
+            await settle()
+            XCTAssertEqual(r.server.saw("/two"), 0, host)
+            try personClicks(r, at: await center(r, "l"))
+            _ = await js(r.view, "(window.open('\(host)/two'),1)")
+            let two = await titled(r.blocks, "a", "two")
+            XCTAssertTrue(two, "\(host): a press on this page")
+        }
+    }
+
     /// VoiceOver presses a link without an event, so a link needs none.
     func testALinkNeedsNoEvent() async throws {
         let (r, _) = try await linkRig("<a id=l target=_blank href='\(Self.there)/two'>go</a>")

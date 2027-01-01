@@ -156,6 +156,79 @@ import ProsperBlockCore
         XCTAssertEqual(block.view.title, "links")
     }
 
+    /// #3686: WebKit names a frame whose view is gone. It can have been a window's, so it gets no more than one that is there; what the app asks for goes on.
+    func testWhoeverIsGoneMovesThePageOnlyWithinItsHost() async throws {
+        let (r, block, window) = try await pair(), was = WebHandover.view, seen = WebBox<[Bool]>([])
+        addTeardownBlock { @MainActor in WebHandover.view = was }
+        WebHandover.view = { [weak gone = window.view] in $0.webView === gone ? nil : $0.webView }
+        _ = await js(window.view, "(opener.location.href='\(Self.third)/next',1)")
+        let isTold = await until { block.refusedWindow == "the window may not move its page to www.third.test" && block.blockedHost == "www.third.test" }
+        XCTAssertTrue(isTold, "\(block.refusedWindow ?? "nothing") \(block.blockedHost ?? "")")
+        XCTAssertEqual(r.server.saw("/next"), 0)
+        XCTAssertEqual(block.view.title, "links")
+        _ = await js(window.view, "(opener.location.href='\(Self.internet)/two',1)")
+        let two = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(two, "its own host")
+
+        // Nobody is there at all: the app's own load and reload. The window is over, and the page is still asked about.
+        block.closesWindow()
+        XCTAssertTrue(block.view.handover.isOn)
+        WebHandover.view = { _ in nil }
+        let next = await r.blocks.open("a", Self.third + "/next")
+        XCTAssertEqual(next, .loaded)
+        let again = await block.reload(toEnd: true)
+        XCTAssertEqual(again, .loaded)
+        XCTAssertEqual(r.server.saw("/next"), 2)
+        // A step has no mark. It needs none: the page that is left asks for it.
+        WebHandover.view = { [view = block.view] in
+            seen.value.append($0.webView === view)
+            return $0.webView
+        }
+        block.view.goBack()
+        let back = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(back, "a step to another host: \(block.refusedWindow ?? "")")
+        XCTAssertTrue(seen.value.last == true && !seen.value.contains(false), "\(seen.value)")
+    }
+
+    // MARK: a press and its page (#3686)
+
+    /// The page opens a window by a script of the row, which WebKit takes for a press. True: there is one.
+    private func opens(_ block: WebBlock) async -> Bool {
+        let isStill = await until { !block.isMoving && !block.view.isLoading }   // else no window comes, whatever was pressed
+        XCTAssertTrue(isStill)
+        _ = await js(block.view, "(window.open('\(Self.there)/login','w'),1)")
+        return block.window != nil
+    }
+
+    func testAPressGoesWithItsPage() async throws {
+        for host in [Self.internet, Self.third] {
+            let (r, _) = try await linkRig("") { Self.page($0) }, block = try XCTUnwrap(r.view?.guardian.block)
+            try press(block.view)
+            _ = await js(block.view, "(location.href='\(host)/next',1)")
+            let next = await titled(r.blocks, "a", "/next")
+            XCTAssertTrue(next, host)
+            let old = await opens(block)
+            XCTAssertFalse(old, "\(host): a press on the page before opened a window")
+            try press(block.view)
+            let new = await opens(block)
+            XCTAssertTrue(new, "\(host): a press on this page")
+        }
+    }
+
+    func testAPressStaysWhileThePageDoes() async throws {
+        for move in ["location.hash='part'", "history.pushState(0,'','/other')", "history.replaceState(0,'','/other')"] {
+            let (r, _) = try await linkRig("") { Self.page($0) }, block = try XCTUnwrap(r.view?.guardian.block), documents = block.view.input.documents
+            try press(block.view)
+            _ = await js(block.view, "(\(move),1)")
+            let hasMoved = await until { block.view.url?.absoluteString != Self.internet + "/page" }
+            XCTAssertTrue(hasMoved, move)
+            let isOpen = await opens(block)
+            XCTAssertTrue(isOpen, move)
+            XCTAssertEqual(block.view.input.documents, documents, move)
+            withExtendedLifetime(r) {}
+        }
+    }
+
     // MARK: the pause
 
     func testAWindowTakesNoPressRightAfterItOpened() async throws {
