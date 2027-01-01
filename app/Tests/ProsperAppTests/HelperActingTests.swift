@@ -1,6 +1,7 @@
 import Foundation
 @testable import ProcessHelperAppSide
 @testable import ProcessHelperCore
+@testable import ProcessHelperService
 import XCTest
 
 /// #3667: one action on programs, asked by the app. The helper, macOS' reference and every program are made up: nothing is signalled,
@@ -125,6 +126,36 @@ final class HelperActingTests: XCTestCase {
         run.giveUp()
         XCTAssertEqual(wire.times("perform"), 1)
         XCTAssertEqual(wire.times("begin"), 1, "a run is used once")
+    }
+
+    /// #3677: the one kind without a program: no add, and one result for all of it.
+    func testTheKindWithoutAProgram() async {
+        let wire = Wire(), client = wire.client()
+        for result in HelperResult.allCases {
+            wire.set(results: [result])
+            let outcome = await HelperActRun(client, .purge, []).start()
+            XCTAssertEqual(outcome, .alone(result))
+            XCTAssertEqual(outcome.sentence == nil, result == .done || result == .declined, "\(result)")
+        }
+        XCTAssertEqual(Array(wire.sent.prefix(4)), ["info", "begin purge", "approve 7 1", "perform 7"])
+        XCTAssertEqual(wire.times("add"), 0)
+        for results in [[], [.done, .done]] as [[HelperResult]] {
+            wire.set(results: results)
+            let outcome = await HelperActRun(client, .purge, []).start()
+            XCTAssertEqual(outcome, .notKnown, "\(results)")
+        }
+        let none = await HelperActRun(client, .end, []).start()
+        XCTAssertEqual(none, .nothing(.noProgram), "every other kind needs one")
+        wire.next("begin", .say(.tooEarly))
+        let early = await HelperActRun(client, .purge, []).start()
+        XCTAssertEqual(early.sentence, "This was done a moment ago, so nothing was done now. Try again in half a minute.")
+        wire.set(results: [.done])
+        await isFree(client, "after all of them")
+    }
+
+    /// The helper ends its tool after 22 s at the latest, and is waited for longer.
+    func testTheAnswerIsWaitedForLongerThanTheToolMayTake() {
+        XCTAssertGreaterThan(ProcessHelperClient.usualPerformLimit, Double(PurgeRun.limit + PurgeRun.grace) / 1e9 + 5)
     }
 
     func testHowManyAtOnce() async {

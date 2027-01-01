@@ -1,0 +1,105 @@
+{
+ "entry": 3677,
+ "filter": "ProcessHelperPurgeTests|SystemInfoCachesTests",
+ "mutants": [
+  {
+   "name": "m1_every_kind_without_a_program",
+   "file": "app/Sources/ProcessHelperCore/HelperGrants.swift",
+   "old": "!request.refs.isEmpty || !request.action.takesPrograms",
+   "new": "request.refs.count >= 0",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testOnlyThisKindGoesWithoutAProgram",
+   "note": "the books alone; macOS is made up"
+  },
+  {
+   "name": "m2_the_caches_take_a_program",
+   "file": "app/Sources/ProcessHelperCore/HelperGrants.swift",
+   "old": "guard request.action.takesPrograms, hasRoom,",
+   "new": "guard hasRoom,",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testOnlyThisKindGoesWithoutAProgram",
+   "note": "the books alone; macOS is made up"
+  },
+  {
+   "name": "m3_twice_in_thirty_seconds",
+   "file": "app/Sources/ProcessHelperService/PurgeRun.swift",
+   "old": "guard !isEarly(time), !runs else",
+   "new": "guard !runs else",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testOnceInThirtySecondsInTheWholeHelper",
+   "note": "the tool is made up"
+  },
+  {
+   "name": "m4_a_bad_end_is_a_good_one",
+   "file": "app/Sources/ProcessHelperService/PurgeRun.swift",
+   "old": "status == 0 ? .done : .failed",
+   "new": ".done",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testWhatIsNoGoodEnd",
+   "note": "the tool is made up"
+  },
+  {
+   "name": "m5_the_helper_ends_first",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "if purge.isRunning { endWithTheChild() } else { outside.end(.term) }",
+   "new": "outside.end(.term)",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testTheHelperEndsAfterItsChild",
+   "note": "the tool and the end of the helper are made up"
+  },
+  {
+   "name": "m6_an_end_without_an_answer_of_the_page",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemCaches.swift",
+   "old": "if since == nil { said = nil } else { rest() }",
+   "new": "(said, since) = (nil, nil)",
+   "expect": "killed",
+   "filter": "SystemInfoCachesTests/testThePageIsLeftBeforeTheReading",
+   "note": "the helper is made up"
+  },
+  {
+   "name": "m7_pressed_twice",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemCaches.swift",
+   "old": "guard way == nil, !isRunning, !isOver,",
+   "new": "guard way == nil, !isOver,",
+   "expect": "killed",
+   "filter": "SystemInfoCachesTests/testAPressAndWhatItBrought",
+   "note": "the helper is made up"
+  },
+  {
+   "name": "m8_pressed_without_the_helper",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemCaches.swift",
+   "old": "guard way == nil, !isRunning, !isOver,",
+   "new": "guard !isRunning, !isOver,",
+   "expect": "killed",
+   "filter": "SystemInfoCachesTests/testWithoutTheHelperItIsGreyAndSaysHow",
+   "note": "the helper is made up"
+  },
+  {
+   "name": "m9_no_last_look",
+   "file": "app/Sources/ProcessHelperCore/HelperGrants.swift",
+   "old": "return stop() ?? act()",
+   "new": "return act()",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testAGrantOfAnotherKindRunsNothingAlone",
+   "note": "the books alone; macOS is made up"
+  },
+  {
+   "name": "m10_one_begins_while_the_helper_ends",
+   "file": "app/Sources/ProcessHelperService/PurgeRun.swift",
+   "old": "            guard !isStopped else { return .notConnected }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testNothingBeginsOnceTheHelperEnds",
+   "note": "the tool is made up"
+  },
+  {
+   "name": "m11_asked_too_early",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "if action == .purge, purge.isTooEarly {",
+   "new": "if action == .purge, false {",
+   "expect": "killed",
+   "filter": "ProcessHelperPurgeTests/testOnceInThirtySecondsInTheWholeHelper",
+   "note": "the tool is made up"
+  }
+ ]
+}

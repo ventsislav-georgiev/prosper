@@ -331,6 +331,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector, tab Network: "Close Connection…" ends one chosen TCP connection over IPv4, of your own programs
   and of others, with an administrator's password. It needs "Show Facts of All Programs". The other side hears of it
   only when it sends something. (#3678)
+- System Information: the page Memory has a button "Clear Caches…" that clears the files macOS keeps in memory and
+  then says how much less memory is used. It needs Prosper's helper and an administrator's password. (#3677)
 
 ## v2.215.0
 

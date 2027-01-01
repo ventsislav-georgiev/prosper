@@ -25,6 +25,7 @@ enum ProcessHelperActs {
         case .failure(let error): return answer(error.code.rawValue)
         }
         switch action {
+        case .purge: return (.notAllowed, 0)        // #3677: PurgeRun does it, to no program
         case .end: return answer(kernel.signal(token, SIGTERM))
         case .forceEnd: return answer(kernel.signal(token, SIGKILL))
         case .priority(let value): return byNumber(ref, kernel) { kernel.priority(PRIO_PROCESS, ref.pid, value) }

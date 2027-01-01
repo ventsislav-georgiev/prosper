@@ -61,8 +61,8 @@ struct DiskTraceOutside: Sendable {
     }
 
     /// No shell, no environment, no file but its own pipe, and every signal as macOS has it: one that outlives this program ends at
-    /// its next line.
-    static func start(_ path: String, _ arguments: [String]) -> (child: DiskTraceChild?, errno: Int32) {
+    /// its next line. #3677: also for PurgeRun. `ended`: once, with the status, when it was waited for.
+    static func start(_ path: String, _ arguments: [String], ended told: @escaping @Sendable (Int32) -> Void = { _ in }) -> (child: DiskTraceChild?, errno: Int32) {
         var ends: [Int32] = [-1, -1]
         guard pipe(&ends) == 0 else { return (nil, errno) }
         let (out, into) = (ends[0], ends[1])
@@ -97,6 +97,7 @@ struct DiskTraceOutside: Sendable {
         return (DiskTraceChild(pid: child, read: { read(out, $0, $1) }, hasEnded: {
             var status: Int32 = 0
             let ended = waitpid(child, &status, WNOHANG)
+            if ended == child { told(status) }
             return ended == child || ended == -1 && errno == ECHILD
         }, close: { _ = close(out) }), 0)
     }

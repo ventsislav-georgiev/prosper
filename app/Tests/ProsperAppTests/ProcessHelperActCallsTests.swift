@@ -185,7 +185,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
         }
         XCTAssertEqual(Set(calls.map { $0.0.name }), Set(HelperActCall.Name.allCases), "control")
         for number: UInt32 in [0, 6, .max] { XCTAssertTrue(HelperActCall(groups: 2, number: number, values: [1]) == nil) }
-        for values: [UInt64] in [[0, 0], [5, 0], [1, 1], [3, 21], [4, 2], [1 << 32 + 1, 0]] { XCTAssertTrue(HelperActCall(groups: 2, number: 1, values: values) == nil, "\(values)") }
+        for values: [UInt64] in [[0, 0], [5, 1], [1, 1], [3, 21], [4, 2], [1 << 32 + 1, 0]] { XCTAssertTrue(HelperActCall(groups: 2, number: 1, values: values) == nil, "\(values)") }
         for values: [UInt64] in [[8, 1 << 31, 7, 3], [8, .max, 7, 3], [8, 70, 7, 1 << 32]] { XCTAssertTrue(HelperActCall(groups: 2, number: 2, values: values) == nil, "\(values)") }
         XCTAssertEqual(HelperActCall.add(1, ProcessRef(pid: -4, uniqueID: 1, pidVersion: 1)).values.dropFirst().first, 0)
         XCTAssertTrue(HelperCall(groups: 3, number: 1, values: []) == nil, "both groups at once, by the other way")

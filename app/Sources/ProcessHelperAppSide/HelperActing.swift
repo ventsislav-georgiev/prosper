@@ -60,6 +60,8 @@ package enum HelperActOutcome: Sendable, Equatable {
     case notKnown
     /// One for each program, in the order given.
     case results([HelperActDone])
+    /// #3677: of the kind without a program.
+    case alone(HelperResult)
 }
 
 /// #3667: one action on up to eight programs, with one administrator's password for all of them, from the first number to the
@@ -128,7 +130,7 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
     private var isGivenUp: Bool { lock.withLock { state.isGivenUp } }
 
     private func fromTheStart() async -> HelperActOutcome {
-        guard !programs.isEmpty else { return end(.nothing(.noProgram)) }
+        guard !programs.isEmpty || !action.takesPrograms else { return end(.nothing(.noProgram)) }
         guard programs.count <= action.mostPrograms else { return end(.nothing(.tooMany(programs.count))) }
         // A value is never brought into its limits, not on the way to the wire either.
         guard HelperAction(kind: action.kind.rawValue, value: action.value) == action else { return end(.nothing(.helper(.unknownCall))) }
@@ -177,7 +179,9 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
         guard let used else { return end(.nothing(.givenUp)) }
         switch await client.act(.perform(used)) {
         case .said(.done, let data):
-            guard let results = data.flatMap(HelperActAnswer.results), results.count == programs.count else { return end(.notKnown) }
+            guard let results = data.flatMap(HelperActAnswer.results) else { return end(.notKnown) }
+            if !action.takesPrograms { return end(results.count == 1 ? results.first.map(HelperActOutcome.alone) ?? .notKnown : .notKnown) }
+            guard results.count == programs.count else { return end(.notKnown) }
             return end(.results(zip(programs, results).map { HelperActDone(program: $0, what: Self.what($1)) }))
         case .noAnswer, .info: return end(.notKnown)
         case .notSent:
@@ -217,7 +221,7 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
         case .unreadable: .unreadable
         case .switchedOff, .notConnected, .wrongUser, .needsApproval: .leftOut
         case .stillThere: .stillThere
-        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS, .notThisWay: .notKnown
+        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS, .notThisWay, .failed: .notKnown
         }
     }
 }
@@ -243,7 +247,9 @@ extension HelperActOutcome {
         case .nothing(let why): why.sentence
         case .busy: HelperActRefusal.busy
         case .notKnown: "The helper gave no answer, so it is not known what was done. Look at the list again."
-        case .results: nil
+        case .results, .alone(.done): nil
+        case .alone(.failed): "macOS' own tool could not do it, or not in time. Try again later."
+        case .alone(let result): HelperActRefusal.helper(result).sentence
         }
     }
 }
@@ -286,7 +292,8 @@ extension HelperActRefusal {
         case .switchedOff, .notConnected, .wrongUser, .needsApproval: "The request ended before it was used, so nothing was done. Ask again."
         case .tooMany: "These are too many programs at once, so nothing was done. Choose \(HelperActRun.mostPrograms) at most."
         case .unreadable: "macOS could not ask for a password, so nothing was done. Try again."
-        case .done, .unknownCall, .mapRunning, .tooEarly, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS, .stillThere:
+        case .tooEarly: "This was done a moment ago, so nothing was done now. Try again in half a minute."
+        case .done, .failed, .unknownCall, .mapRunning, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS, .stillThere:
             "The helper refused this, so nothing was done. Try again."
         }
     }
@@ -302,6 +309,7 @@ extension HelperActDone {
             case .priority(let value): "\(program.label) was set to priority \(value)."
             case .background(true): "\(program.label) was set to run slower, in the background."
             case .background(false): "\(program.label) was set to run at normal speed again."
+            case .purge: "The caches were cleared."
             case .close: "The connection of \(program.label) was closed."
             }
         case .gone where action.kind == .close: "Nothing was done: this connection of \(program.label) is not there any more, or it is not as it was."

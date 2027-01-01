@@ -1,7 +1,7 @@
 # The process helper
 
 A small program that runs as root for the Process Inspector. It tells the app what macOS shows only to root, and it can end a program of
-another user, change its priority or close one of its connections. The app's side of the second part is `HelperActRun`.
+another user, change its priority or close one of its connections, and clear the memory caches. The app's side of the second part is `HelperActRun`.
 
 - Rules and wire: `app/Sources/ProcessHelperCore`. Calls into macOS: `ProcessHelperService`. The app's end: `ProcessHelperAppSide`.
 - A caller must be Prosper by its signature and belong to the person at the screen. Four connections at most.
@@ -31,8 +31,8 @@ One request for each connection. Unknown numbers, both bits at once or a wrong c
 | 4 | perform | request | one result for each program, in the order of add (4 bytes each) | up to about 3 s for each program |
 | 5 | withdraw | request | nothing | a moment, but behind an add or a perform that runs |
 
-Kinds: 1 end, 2 end at once, 3 priority (value 0 to 20), 4 background (value 0 or 1), 6 close a connection (value: the
-kernel's id of it, not 0). Eight programs at most, and one for kind 6.
+Kinds: 1 end, 2 end at once, 3 priority (value 0 to 20), 4 background (value 0 or 1), 5 clear the memory caches (value 0), 6 close a connection
+(value: the kernel's id of it, not 0). Eight programs at most, one for kind 6 and none with kind 5.
 
 Before every step the helper reads anew who sits at the screen and whether the connection is there; during perform also before each
 single program. The acts do not depend on the switch "reads", but turning the reads off ends every open or approved request. So do a
@@ -65,15 +65,18 @@ refusals in a row there is a pause of a minute.
 | 6 | `busy` | another question is open, the pause after three refusals, or too many calls wait. An approve may be sent again |
 | 9 | `gone` | the program ended, or it is not as it was when the person was asked |
 | 10 | `unreadable` | the program cannot be checked, macOS gave no answer that helps, or the rule is not ours |
-| 11 | `notAllowed` | a protected program, one that is in the request already, a request without a program, or a form used before |
+| 11 | `notAllowed` | a protected program, one that is in the request already, a request without a program (or with one, for kind 5), or a form used before |
 | 13 | `declined` | no password was given |
 | 14 | `timeout` | no answer within 120 s |
 | 16 | `tooMany` | a ninth program, or a second one for a connection |
 | 17 | `needsApproval` | there is no such request, or no yes to use: none yet, used, too old, withdrawn |
 | 18 | `protectedByMacOS` | macOS refuses even root |
-| 19 | `needsNewerMacOS` | before macOS 15.4: it does not note what started a program, so agent sessions cannot be told apart |
+| 19 | `needsNewerMacOS` | before macOS 15.4: it does not note what started a program, so agent sessions cannot be told apart. Not for kind 5 |
+| 20 | `failed` | kind 5: Apple's tool could not be started, took too long, or did not end well |
 | 21 | `stillThere` | a reset was sent, and the connection is in the kernel's list all the same |
 | 22 | `notThisWay` | the connection is not IPv4 |
+
+With kind 5, `tooEarly` means: less than 30 seconds since the last run.
 
 A refused add ends the request. In a perform only the program in question is left out.
 
@@ -104,7 +107,7 @@ nothing is asked.
 ## The log
 
 One line for a yes or a no and one for each program of a perform: kind, value, pid, result, errno. Never a name, a path or an argument.
-The disk trace has two lines of its own, below.
+The disk trace has two lines of its own, below, and the caches have one with the status their tool ended with.
 
 ## The app's side of an action
 
@@ -119,6 +122,7 @@ eight programs, one password.
 | What comes out | When | What to do |
 | --- | --- | --- |
 | `results` | the helper answered perform: one result for each program, in the order given | show the line of each; read the list again |
+| `alone` | the same for the kind without a program: one result | show its line |
 | `notKnown` | no answer to perform, or one that is none | say so and read the list again. It is never sent a second time |
 | `nothing` | every other end, with its reason | nothing was done to any program |
 | `busy` | approve said so | ask again with the same run, or give it up |
@@ -131,7 +135,7 @@ eight programs, one password.
 
 ### Who starts a run
 
-`ProcessOthersEnd.swift` in the app is the only file that starts one. The main window of Process Inspector and the windows of single programs
+`ProcessOthersEnd.swift` in the app is the only file that starts one for kinds 1 to 4. The main window of Process Inspector and the windows of single programs
 have it (`ProcessDetailWindows.lendOthers`); ctl, extensions, notifications, the small windows, the menu bar and agents do not.
 
 1. End, Force End, Priority or Background on programs that are refused only because of their user, and a higher priority for the person's own
@@ -144,6 +148,24 @@ have it (`ProcessDetailWindows.lendOthers`); ctl, extensions, notifications, the
 4. Each program that was not done gets a line. Nothing is sent again without a new question and a new password. After a priority or a
    background the list is read at once; only End has the look after 5 s.
 5. "Always in Background", Restart and "Try Again" never start a run by themselves.
+
+## Clearing the memory caches (kind 5)
+
+The helper runs Apple's `/usr/sbin/purge`, which needs root. The request takes no program: begin, approve, perform. The answer to perform
+has one result for the whole.
+
+- **The child** is started as the one of the disk trace: fixed path, no argument, an empty environment, one pipe that is read and thrown
+  away, nothing else that is open, and every signal as macOS has it.
+- **Once in 30 seconds** in the whole helper, from start to start. Otherwise `tooEarly`, already at begin, so that nobody gives a password
+  for nothing. A helper that was started anew does not know of an earlier run.
+- **At most 20 seconds.** Then SIGINT, two seconds later SIGKILL, only ever to the helper's own child and only before it was waited for.
+- **`done`** is an end with status 0. Everything else is `failed`.
+- **The helper does not end before its child.** When it is to end, the child gets SIGINT at once, and the helper waits for it.
+- A yes that was used goes on when the connection closes or another person comes to the screen after the tool was started.
+
+`SystemCaches.swift` in the app is the one place that asks for it, by its button alone. No command, extension, notification, agent or remote
+session can. It compares the last reading of the page before the press with the first one after the end. "Memory used" has no cached files
+in it, so the sentence tells both.
 
 ## The disk trace (calls 10 and 11, from version 4 on)
 

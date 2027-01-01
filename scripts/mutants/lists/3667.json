@@ -77,8 +77,8 @@
   {
    "name": "m9_too_few_results_are_taken",
    "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
-   "old": ", results.count == programs.count else { return end(.notKnown) }",
-   "new": " else { return end(.notKnown) }",
+   "old": "            guard results.count == programs.count else { return end(.notKnown) }\n",
+   "new": "",
    "expect": "killed",
    "filter": "HelperActingTests/testAnAnswerThatIsNone",
    "note": "made-up helper: nothing is done to a program"

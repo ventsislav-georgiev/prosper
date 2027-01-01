@@ -42,14 +42,15 @@ package final class HelperGrant: @unchecked Sendable {   // `isUsed` only under 
         (self.action, self.programs, self.connection) = (action, programs, connection)
     }
 
+    private func isFirst() -> Bool { lock.withLock { defer { isUsed = true }; return !isUsed } }
+
     /// One result for each program. Each is looked up and judged anew, just before its turn; what is not as it was when the person
     /// was asked is `gone`, and only that one is left out. A second run does nothing: `needsApproval` for each.
     /// - Parameters:
     ///   - stop: asked before each program: why the rest is left out (the caller, the switch or the person at the screen is gone).
     ///   - act: does it, by the audit token.
     package func run(_ eyes: HelperEyes, stop: () -> HelperResult?, act: (HelperAction, ProcessRef) -> HelperResult) -> [HelperResult] {
-        let isFirst = lock.withLock { defer { isUsed = true }; return !isUsed }
-        guard isFirst else { return programs.map { _ in .needsApproval } }
+        guard isFirst() else { return programs.map { _ in .needsApproval } }
         let teams = eyes.teams()
         var why: HelperResult?
         return programs.map { ref in
@@ -59,6 +60,12 @@ package final class HelperGrant: @unchecked Sendable {   // `isUsed` only under 
             guard result == .done else { return result }
             return verdict == .may && mayStill ? act(action, ref) : .gone
         }
+    }
+
+    /// #3677: the same for the kind without a program: one result, and only once.
+    package func runAlone(stop: () -> HelperResult?, act: () -> HelperResult) -> HelperResult {
+        guard isFirst(), !action.takesPrograms else { return .needsApproval }
+        return stop() ?? act()
     }
 }
 
@@ -136,7 +143,7 @@ package struct HelperGrants {
         case .failure(let refused): return (refused.why, nil)
         }
         let hasRoom = request.refs.count < request.action.mostPrograms
-        guard hasRoom, !request.refs.contains(ref) else {
+        guard request.action.takesPrograms, hasRoom, !request.refs.contains(ref) else {
             requests[caller.id] = nil
             return (hasRoom ? .notAllowed : .tooMany, nil)
         }
@@ -171,7 +178,7 @@ package struct HelperGrants {
         case .success(let found): request = found
         case .failure(let refused): return .refuse(refused.why)
         }
-        guard !request.refs.isEmpty else { return .refuse(.notAllowed) }
+        guard !request.refs.isEmpty || !request.action.takesPrograms else { return .refuse(.notAllowed) }
         if let why = questions.begin(form, now: now) { return .refuse(why) }
         requests[caller.id]?.state = .asking
         return .ask(HelperPrompt.text(request.action, request.names, person: caller.user, connection: request.connection?.connection), request.action, pids: request.refs.map(\.pid))

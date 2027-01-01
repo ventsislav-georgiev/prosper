@@ -67,7 +67,7 @@ package enum ProcessHelperDaemon {
         let server = ProcessHelperServer(ProcessHelperOutside(
             now: { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }, userAtScreen: userAtScreen, reads: { HelperSwitch.read() },
             save: { HelperSwitchFile.write($0) }, right: .live, acting: .live,
-            look: ProcessRef.live, read: { ProcessHelperReads.read($0, person: $1) }, disk: .live, log: log,
+            look: ProcessRef.live, read: { ProcessHelperReads.read($0, person: $1) }, disk: .live, purge: .live, log: log,
             end: { log(.end($0)); exit(0) }))
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: server.queue)

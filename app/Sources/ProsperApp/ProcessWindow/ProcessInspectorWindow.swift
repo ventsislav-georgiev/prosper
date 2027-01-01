@@ -142,6 +142,7 @@ final class ProcessInspectorWindow {
         details.hasMain = { [weak self] in self?.model != nil }
         small.join(self)            // #3441
         system.leaders = leaders
+        system.caches = { [allFacts = details.allFacts] in SystemCaches(allFacts) }       // #3677
         system.openLeader = { [weak self] in self?.open($0) }
         system.openAdapter = { [weak self] in _ = self?.adapters.open(SystemAdapterAsked(id: $0.id, name: $0.ownName)) }
         details.services.book.tab = { [weak self] in self?.model?.frame.services }

@@ -75,7 +75,7 @@ final class ProcessHelperTargetTests: XCTestCase {
     }
 
     /// #3648: the actions are books and words in the core: nothing that could ask macOS for an administrator. #3662: the service uses them (it
-    /// was nobody before). #3667: and the app's end of the wire, in two files: the line and the run. #3670, #3678: in the app the files of
+    /// was nobody before). #3667: and the app's end of the wire, in two files: the line and the run. #3670, #3677, #3678: in the app the files of
     /// single windows name the run: no command of the control channel, no extension, no notification and no agent.
     func testTheActionsAreConnectedToTheServiceAlone() throws {
         let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
@@ -110,8 +110,8 @@ final class ProcessHelperTargetTests: XCTestCase {
         }
         XCTAssertGreaterThan(seen, 500)
         XCTAssertEqual(ends, ["ProcessHelperAppSide/ProcessHelperClient.swift", "ProcessHelperAppSide/HelperActing.swift"])
-        // #3670: the questions of the windows. #3678: one file for a press in the tab Network; its run is named nowhere else.
-        XCTAssertEqual(runs, ends.union(["ProcessOthersEnd", "ProcessConnectionClose"].map { "ProsperApp/ProcessWindow/\($0).swift" }), "who may ask for an action")
+        // #3670: the questions of the windows. #3677: the button of the page Memory. #3678: one file for a press in the tab Network; its run is named nowhere else.
+        XCTAssertEqual(runs, ends.union(["ProcessOthersEnd", "ProcessConnectionClose", "SystemCaches"].map { "ProsperApp/ProcessWindow/\($0).swift" }), "who may ask for an action")
         XCTAssertEqual(closers, ["ProsperApp/ProcessWindow/ProcessConnectionClose.swift", "ProsperApp/ProcessWindow/ProcessNetworkTab.swift"], "no command of the control channel, no extension, no notification and no agent")
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
         let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
@@ -147,7 +147,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(try sources("ProsperProcessHelper").mapValues(ImportScan.modules), ["main.swift": ["ProcessHelperService"]])
         let service = try sources("ProcessHelperService")
         XCTAssertEqual(Set(service.keys), ["HelperSwitchFile.swift", "ProcessHelperClientRule.swift", "ProcessHelperDaemon.swift",
-                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift", "DiskTraceRun.swift", "HelperReset.swift"])
+                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift", "DiskTraceRun.swift", "HelperReset.swift", "PurgeRun.swift"])
         XCTAssertEqual(Set(service.values.flatMap(ImportScan.modules)),
                        ["Darwin", "Dispatch", "Foundation", "os", "Security", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
         XCTAssertEqual(service.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["ReadsRight.swift", "ReadsRightLive.swift"])
@@ -173,6 +173,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
                                    "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_adddup2", "posix_spawnattr_t", "posix_spawnattr_init",
                                    "posix_spawnattr_destroy", "posix_spawnattr_setsigmask", "posix_spawnattr_setsigdefault", "posix_spawnattr_setflags",
                                    "kill", "SIGINT", "SIGKILL", "SIGSTOP", "O_WRONLY"],
+            "PurgeRun.swift": ["kill", "SIGINT", "SIGKILL"],       // #3677: its own child only; the start is that of DiskTraceRun
             "ProcessHelperActs.swift": ["SIGTERM", "SIGKILL", "proc_signal_with_audittoken", "setpriority"],   // #3654: no signal by number
             "HelperSwitchFile.swift": ["mkdir", "fchmod", "unlinkat", "renameat", "write", "O_WRONLY", "O_CREAT"]]
         XCTAssertEqual(try words(never, "x = kill(pid, SIGSTOP); task_for_pid(a)"), ["kill", "SIGSTOP", "task_for_pid"], "control")
@@ -230,7 +231,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
             if text.contains("helper.turnOn()") || text.contains("allFacts.turnOn") { turnsOn.insert(file) }
         }
         XCTAssertEqual(knows, Set(["ProcessHelperSwitch", "ProcessHelperPanel", "ProcessColumnChoice", "ProcessCommands", "ProcessFrame", "ProcessFrameViews",
-                                   "ProcessDetailWindow", "ProcessInspectorWindow", "ProcessNetworkTab", "ProcessDiskTab"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift"]))
+                                   "ProcessDetailWindow", "ProcessInspectorWindow", "ProcessNetworkTab", "ProcessDiskTab", "SystemCaches"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift"]))
         XCTAssertEqual(turnsOn, [window + "ProcessHelperPanel.swift"])
     }
 

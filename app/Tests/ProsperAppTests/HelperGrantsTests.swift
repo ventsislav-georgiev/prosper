@@ -94,14 +94,14 @@ final class HelperGrantsTests: XCTestCase {
     func testKindsAndTheirValues() {
         let good: [(UInt32, UInt64, HelperAction)] = [
             (1, 0, .end), (2, 0, .forceEnd), (3, 0, .priority(0)), (3, 1, .priority(1)), (3, 20, .priority(20)),
-            (4, 0, .background(false)), (4, 1, .background(true)), (6, 1, .close(1)), (6, .max, .close(.max)),
+            (4, 0, .background(false)), (4, 1, .background(true)), (5, 0, .purge), (6, 1, .close(1)), (6, .max, .close(.max)),
         ]
         for (kind, value, action) in good {
             XCTAssertEqual(HelperAction(kind: kind, value: value), action)
             XCTAssertEqual([UInt64(action.kind.rawValue), action.value], [UInt64(kind), value])
         }
         XCTAssertEqual(Set(good.map { $0.2.kind }), Set(HelperAction.Kind.allCases), "control: every kind is here")
-        let bad: [(UInt32, UInt64)] = [(0, 0), (5, 0), (6, 0), (7, 0), (.max, 0), (1, 1), (2, 1), (2, .max), (3, 21), (3, .max), (4, 2), (4, .max)]
+        let bad: [(UInt32, UInt64)] = [(0, 0), (5, 1), (5, .max), (6, 0), (7, 0), (.max, 0), (1, 1), (2, 1), (2, .max), (3, 21), (3, .max), (4, 2), (4, .max)]
         for (kind, value) in bad {
             XCTAssertTrue(HelperAction(kind: kind, value: value) == nil, "\(kind) \(value)")
             let (result, number) = grants.begin(kind: kind, value: value, from: gate.caller(1).1!, now: 0, eyes: mac.eyes)
@@ -112,9 +112,9 @@ final class HelperGrantsTests: XCTestCase {
 
     /// The app of today knows none of them, and no number may mean another thing one day.
     func testTheNewAnswersHaveTheirNumbers() {
-        XCTAssertEqual([HelperResult.tooMany, .needsApproval, .protectedByMacOS, .needsNewerMacOS].map(\.rawValue), [16, 17, 18, 19])
+        XCTAssertEqual([HelperResult.tooMany, .needsApproval, .protectedByMacOS, .needsNewerMacOS, .failed].map(\.rawValue), [16, 17, 18, 19, 20])
         XCTAssertEqual([HelperResult.stillThere, .notThisWay].map(\.rawValue), [21, 22])
-        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...19) + [21, 22])
+        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...22))
     }
 
     // MARK: the whole way
@@ -558,6 +558,8 @@ final class HelperPromptTests: XCTestCase {
         // #3654: what happens to the programs, not to Prosper.
         XCTAssertEqual(heads.suffix(2), ["Prosper wants to let these run slower, in the background:", "Prosper wants to let these run at normal speed again:"])
         XCTAssertTrue(heads.contains { $0.contains(" 20 ") }, "the value is told")
+        // #3677: no program, so no list after it.
+        XCTAssertEqual(HelperPrompt.text(.purge, [], person: 501), "Prosper wants to clear this Mac's memory caches. Programs then read their files from the disk again, so this Mac is slower for a moment.")
         for head in heads { XCTAssertTrue(head.hasPrefix("Prosper wants to ") && head.hasSuffix(":"), head) }
     }
 

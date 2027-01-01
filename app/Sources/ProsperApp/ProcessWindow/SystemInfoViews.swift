@@ -13,7 +13,7 @@ struct SystemInfoView: View {
                 HStack(spacing: 0) {
                     SystemColumn(model: model).frame(width: SystemRowView.width).padding(sz(3))
                     Rectangle().fill(Neon.stroke).frame(width: 2)
-                    section.page(model.reading).environment(\.openLeader, model.openLeader).environment(\.openAdapter, model.openAdapter).environment(\.turnCores, { [weak model] in model?.turnCores() })
+                    section.page(model.reading).environment(\.openLeader, model.openLeader).environment(\.openAdapter, model.openAdapter).environment(\.systemCaches, model.caches).environment(\.turnCores, { [weak model] in model?.turnCores() })
                         .padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
@@ -420,6 +420,7 @@ struct SystemCPUPage: View {
 
 struct SystemMemoryPage: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @Environment(\.systemCaches) private var caches
     let reading: SystemReading
 
     static func graphs(_ reading: SystemReading) -> (used: ProcessGraphData, swap: ProcessGraphData) {
@@ -438,6 +439,7 @@ struct SystemMemoryPage: View {
             SystemPageGraph(label: "Swap used:", data: graphs.swap)
         } numbers: {
             SystemMemoryBar(parts: SystemMemoryBar.parts(reading.detail.memory))
+            if let caches { SystemCachesRow(caches: caches) }
             SystemFigureBoxes(groups: SystemFigures.memory(reading))
             SystemGrid.paging(reading.latest.paging)
         }

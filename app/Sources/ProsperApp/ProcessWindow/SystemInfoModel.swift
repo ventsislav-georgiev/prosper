@@ -393,6 +393,8 @@ final class SystemInfoModel: ObservableObject {
     var leaders: ProcessLeaderHistory?, openLeader: ProcessLeaderOpen?
     /// #3578: opens the window of an adapter.
     var openAdapter: SystemAdapterOpen?
+    /// #3677: set before the start too.
+    var caches = SystemCaches()
 
     var isCovered = false {
         didSet {
@@ -489,12 +491,14 @@ final class SystemInfoModel: ObservableObject {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        caches.begin(self)
         wake()
     }
 
     func stop() {
         isStopped = true
         rest()
+        caches.stop()
     }
 
     /// For a view to keep: it does not keep the model.
@@ -506,6 +510,7 @@ final class SystemInfoModel: ObservableObject {
         guard new != page, !isStopped else { return }
         if let page { previous = page }
         cancelDrag()
+        caches.leave()
         page = new
         keep(new ?? "")
         holdPage()
@@ -553,6 +558,13 @@ final class SystemInfoModel: ObservableObject {
         once = hold(ProcessInterval.half.seconds, section?.parts ?? []) { [weak self] in self?.takeOnce() }
         once?.refresh()
     }
+    /// #3677: one reading, now, for who sees the page Memory. Gives the last one before it; nil: nobody sees that page.
+    func readMemory() -> Int? {
+        guard isSeen, page == SystemSection.memory.name else { return nil }
+        let before = reading.taken
+        refreshNow()
+        return before
+    }
     private func takeOnce() {
         guard once != nil else { return }
         onceSeen += 1
@@ -599,6 +611,7 @@ final class SystemInfoModel: ObservableObject {
         letGo()
         endOnce()
         cancelDrag()
+        caches.rest()
         // #3429: paused, what is shown stays as it was.
         if !refresh.isPaused || isStopped { forget() }
     }
@@ -631,13 +644,14 @@ final class SystemInfoModel: ObservableObject {
         guard isSeen, let needs = section?.needs, !isReading, askedFor != reading.taken else { return }
         askedFor = reading.taken
         isReading = true
-        let mine = turn, read = read
+        let mine = turn, read = read, asked = reading.taken
         Task { [weak self] in
             let found = await ProcessDetailWork.kernel { read(needs) }
             guard let self else { return }
             isReading = false
             guard mine == turn else { return ask() }        // another page meanwhile, or hidden or closed: then `ask` does nothing
             reading.detail = found
+            caches.take(found.memory, of: asked)
         }
     }
 }

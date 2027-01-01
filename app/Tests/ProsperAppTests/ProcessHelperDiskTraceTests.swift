@@ -64,7 +64,7 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
                         return Data(count: count)
                     }
                     if piece == nil, wait > 0 { usleep(1_000) }
-                    return piece?.count ?? (with { isGone } ? -1 : 0)
+                    return piece?.count ?? (with { isGone && pieces.isEmpty } ? -1 : 0)     // a pipe ends after its last byte
                 }, hasEnded: { [self] in with { isGone && pieces.isEmpty } }, close: { [self] in with { closed += 1 } }), 0)
             }, owner: { [self] in with { owners.count > 1 ? owners.removeFirst() : owners[0] } }, signal: { [self] pid, signal in
                 let (real, isReal) = with { sent.append(signal); if self.real == nil, obeyed.contains(signal) { isGone = true }; return (realPid, self.real != nil) }
@@ -483,7 +483,7 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
         XCTAssertGreaterThan(control, 5)
         XCTAssertEqual(calls, ["ProcessHelperCore/HelperCall.swift", "ProcessHelperCore/HelperLog.swift", "ProcessHelperCore/DiskTraceAnswer.swift", "ProcessHelperService/ProcessHelperReads.swift",
                                "ProcessHelperService/ProcessHelperServer.swift", "ProsperApp/ProcessWindow/ProcessDiskHelper.swift"])
-        XCTAssertEqual(all.subtracting(calls), ["ProcessHelperService/DiskTraceRun.swift", "StatsCore/ThreadOwners.swift",
+        XCTAssertEqual(all.subtracting(calls), ["ProcessHelperService/DiskTraceRun.swift", "ProcessHelperService/PurgeRun.swift", "StatsCore/ThreadOwners.swift",
                                                 "ProsperApp/ProcessWindow/ProcessDiskModel.swift", "ProsperApp/ProcessWindow/ProcessDiskTab.swift"])
     }
 }

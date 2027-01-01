@@ -26,6 +26,7 @@ package enum HelperPrompt {
         case .priority(let value): "Prosper wants to set the priority to \(value) (0 is normal, 20 is lowest) for:"
         case .background(true): "Prosper wants to let these run slower, in the background:"
         case .background(false): "Prosper wants to let these run at normal speed again:"
+        case .purge: "Prosper wants to clear this Mac's memory caches. Programs then read their files from the disk again, so this Mac is slower for a moment."
         case .close: "Prosper wants to close a connection of:"
         }
         return ([head] + lines(programs, person: person).enumerated().map { "\($0 + 1). \($1)" }).joined(separator: "\n")

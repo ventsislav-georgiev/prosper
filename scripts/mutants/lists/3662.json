@@ -77,7 +77,7 @@
   {
    "name": "m9_a_dialog_below_15_4",
    "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
-   "old": "            guard outside.acting.knowsParents else { return (.needsNewerMacOS, nil) }\n",
+   "old": "            guard outside.acting.knowsParents || !action.takesPrograms else { return (.needsNewerMacOS, nil) }\n",
    "new": "",
    "expect": "killed",
    "filter": "ProcessHelperActCallsTests/testBeforeMacOSNotedTheParent",

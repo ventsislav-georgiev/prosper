@@ -41,6 +41,8 @@ struct ProcessHelperOutside: Sendable {
     var read: @Sendable (_ call: HelperCall, _ person: uid_t) -> HelperReading
     /// #3666: for `diskTrace`, which is no `read`.
     var disk = DiskTraceOutside.none
+    /// #3677
+    var purge = PurgeOutside.none
     var log: @Sendable (HelperLogLine) -> Void
     /// Ends the program.
     var end: @Sendable (HelperLogLine.End) -> Void
@@ -105,12 +107,15 @@ final class ProcessHelperServer: @unchecked Sendable {
     private var isEnding = false
     /// #3666: has a lock of its own, and never waits for anybody.
     private let disk: DiskTrace
+    /// #3677: has a lock of its own too. Its run holds `acts` alone.
+    private let purge: PurgeRun
 
     init(_ outside: ProcessHelperOutside, ours: Int32 = getpid(), idleTime: DispatchTimeInterval = ProcessHelperServer.idleTime,
          endTime: DispatchTimeInterval = ProcessHelperServer.endTime, patience: UInt64 = HelperQuestions.patience) {
         (self.outside, self.idleTime, self.endTime, self.patience) = (outside, idleTime, endTime, patience)
         gate = HelperGate(ours: ours)
         disk = DiskTrace(outside.disk, now: outside.now, log: outside.log)
+        purge = PurgeRun(outside.purge, now: outside.now, log: outside.log)
         gate.reads = outside.reads()
         switchReadAt = outside.now()
         queue.async { [self] in settle() }
@@ -364,7 +369,8 @@ final class ProcessHelperServer: @unchecked Sendable {
         guard let person = asks?.user else { return (.notConnected, nil) }
         switch call {
         case .begin(let action):
-            guard outside.acting.knowsParents else { return (.needsNewerMacOS, nil) }
+            guard outside.acting.knowsParents || !action.takesPrograms else { return (.needsNewerMacOS, nil) }
+            if action == .purge, purge.isTooEarly { return (.tooEarly, nil) }        // #3677: nobody is asked for nothing
             let teams = outside.acting.eyes(person).teams()
             return step(id) { caller, now in
                 let (result, number) = grants.begin(kind: action.kind.rawValue, value: action.value, from: caller, now: now, teams: teams)
@@ -426,6 +432,7 @@ final class ProcessHelperServer: @unchecked Sendable {
 
     /// The yes is used up. One line in the log for each program, at once for one that was acted on.
     private func perform(_ grant: HelperGrant, _ id: UInt64, _ person: uid_t) -> [HelperResult] {
+        guard grant.action.takesPrograms else { return [performAlone(grant, id)] }
         var acted: Set<ProcessRef> = []
         let results = grant.run(outside.acting.eyes(person), stop: { step(id) { _, _ in nil }?.0 }) { action, ref in
             let (result, errno) = grant.connection.map { outside.acting.close($0.connection, ref) } ?? outside.acting.act(action, ref)
@@ -437,6 +444,18 @@ final class ProcessHelperServer: @unchecked Sendable {
             outside.log(.action(grant.action, pid: ref.pid, result, errno: 0))
         }
         return results
+    }
+
+    /// #3677
+    private func performAlone(_ grant: HelperGrant, _ id: UInt64) -> HelperResult {
+        var errno: Int32 = 0
+        let result = grant.runAlone(stop: { self.step(id) { _, _ in nil }?.0 }) {
+            let (result, why) = purge.run()
+            errno = why
+            return result
+        }
+        outside.log(.action(grant.action, pid: 0, result, errno: errno))
+        return result
     }
 
     /// A moment later than that: `expire` goes by the clock nobody can set, and an early look would find nothing.
@@ -462,12 +481,20 @@ final class ProcessHelperServer: @unchecked Sendable {
         queue.async { [self] in
             guard !isEnding else { return }
             isEnding = true
+            purge.stop()
             for id in Array(callers.keys) { drop(id) }
             queue.asyncAfter(deadline: .now() + endTime) { [self] in
-                guard disk.user != nil else { return outside.end(.term) }
-                queue.asyncAfter(deadline: .now() + endTime) { [self] in outside.end(.term) }      // #3666: its second signal comes only now
+                guard disk.user != nil || purge.isRunning else { return outside.end(.term) }
+                endWithTheChild()      // #3666: its second signal comes only now
             }
             settle()
+        }
+    }
+
+    /// #3677: never before the tool: nobody else would wait for it, or end it.
+    private func endWithTheChild() {
+        queue.asyncAfter(deadline: .now() + endTime) { [self] in
+            if purge.isRunning { endWithTheChild() } else { outside.end(.term) }
         }
     }
 

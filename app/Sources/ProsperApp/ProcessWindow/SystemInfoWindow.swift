@@ -16,6 +16,8 @@ final class SystemInfoWindow {
     var leaders: ProcessLeaderHistory?, openLeader: ProcessLeaderOpen?
     /// #3578: opens the window of an adapter.
     var openAdapter: SystemAdapterOpen?
+    /// #3677: for the button of the page Memory.
+    var caches: () -> SystemCaches = { SystemCaches() }
     private var observers: [NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame and reads nothing of this Mac.
@@ -48,6 +50,7 @@ final class SystemInfoWindow {
         }
         let model = makeModel()
         (model.leaders, model.openLeader, model.openAdapter) = (leaders, openLeader, openAdapter)
+        model.caches = caches()
         let window = Self.build(model)
         if let page { model.turn(to: page) }
         rememberFrame(window)
@@ -251,7 +254,7 @@ final class SystemInfoNSWindow: ProcessFullScreenWindow {
     /// Everything the keys can stand on: the left column from top to bottom, then the page line by line.
     private var stops: [NSView] {
         func all(_ view: NSView) -> [NSView] {
-            if view is any SystemStop || view is ProcessGraphView || view is SystemSwitchView || view is SystemAdapterLinesView { return view.acceptsFirstResponder ? [view] : [] }
+            if view is any SystemStop || view is ProcessGraphView || view is SystemSwitchView || view is SystemCachesButton || view is SystemAdapterLinesView { return view.acceptsFirstResponder ? [view] : [] }
             return view.subviews.flatMap(all)
         }
         guard let contentView else { return [] }
