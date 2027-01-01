@@ -1,0 +1,18 @@
+{
+  "entry": 3555,
+  "filter": "PracticeStepsSolvedTests",
+  "mutants": [
+    {"name": "m1_the_second_copy_of_the_sign_is_missing", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "CLOSED_WIDE[8] = u\"closed\"", "new": "CLOSED_WIDE[8] = u\"shut\"",
+     "expect": "killed", "filter": "PracticeStepsSolvedTests/testStep6AText", "note": "the search for the text finds one place"},
+    {"name": "m2_values_off_their_alignment", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "    new_keys(c, false);\n    hide8(&c->at, at);\n    return put4(s, c, value);", "new": "    new_keys(c, false);\n    hide8(&c->at, at + 2);\n    hide4(&c->value, value);\n    *(volatile uint32_t *)(at + 2) = value;\n    return true;",
+     "expect": "killed", "filter": "PracticeStepsSolvedTests/testStep7AValueWithAGuard", "note": "the usual step of a search goes past both coins"},
+    {"name": "m3_the_old_key_stays_behind", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "return poke8(s, old_second, 0) && poke4(s, old_key, 0);", "new": "return poke8(s, old_second, 0) && old_key != 0;",
+     "expect": "killed", "filter": "PracticeStepsSolvedTests/testStep8AValueThatMoves", "note": "two keys after one move"},
+    {"name": "m4_the_known_copy_goes_up_and_down_with_the_bar", "file": "app/Sources/PracticeValues/PracticeValues.c",
+     "old": "static void hide4(Known *k, uint32_t value) { k->hidden = BOTH * (uint32_t)((uint32_t)k->key - value); }\nstatic uint32_t show4(const Known *k) { return (uint32_t)k->key - (uint32_t)k->hidden; }", "new": "static void hide4(Known *k, uint32_t value) { k->hidden = BOTH * (uint32_t)((uint32_t)k->key + value); }\nstatic uint32_t show4(const Known *k) { return (uint32_t)k->hidden - (uint32_t)k->key; }",
+     "expect": "killed", "filter": "PracticeStepsSolvedTests/testStep2ANumberYouCannotSee", "note": "three places do what the bar does"}
+  ]
+}

@@ -117,8 +117,9 @@ static double to_double(uint64_t b) { double d; memcpy(&d, &b, sizeof d); return
 static int32_t to_whole(uint32_t b) { int32_t w; memcpy(&w, &b, sizeof w); return w; }
 
 // ---------------------------------------------------------------- the steps
+// Coins and key are no small round numbers: 250 and 50 lie in the memory of the system's libraries too, dozens and hundreds of times.
 enum { POINTS = 100, POINTS_ASKED = 1000, SPENT = 7, BAR_MOST = 400, BAR_ASKED = 5000, AIR = 60, AIR_TIMES = 10, AIR_MS = 1000,
-       MIDDLE_ASKED = 99, COINS = 250, COINS_ASKED = 9000, KEY = 50, KEY_ASKED = 777, MOVES = 5, MOVE_MS = 2000,
+       MIDDLE_ASKED = 99, COINS = 184250, COINS_ASKED = 9000, KEY = 731900, KEY_ASKED = 777, MOVES = 5, MOVE_MS = 2000,
        FIGURE = 64, ENERGY_AT = 8, ROUND_AT = 12, GROUP_AT = 16, FILLER_AT = 20, FILLERS = 5 };
 static const char CLOSED[32] = "closed", OPENED[8] = "opened";
 static const uint16_t CLOSED_WIDE[8] = u"closed";
@@ -289,7 +290,7 @@ static uint64_t elsewhere(uint64_t page, uint64_t now) {
     return page + (now / 16 % places + 1 + arc4random_uniform(places - 1)) % places * 16;
 }
 
-/// The key and the pointer to it get new places, and the key is 50 again: 777 there is written from outside each time. The first
+/// The key and the pointer to it get new places, and the key is KEY again: 777 there is written from outside each time. The first
 /// pointer changes last, so that the way is whole at every moment.
 static bool move_key(Step *s) {
     Cell *c = s->cells, second = c[1], key = c[2];

@@ -84,10 +84,10 @@ final class PracticeValuesTests: XCTestCase {
         for number: Int32 in [12, 30, 7] { XCTAssertEqual(singles.filter { $0 == number }.count, 200) }
         XCTAssertEqual(try (0..<32).map { try read(UInt8.self, 6, plus: $0) }, text("closed") + [UInt8](repeating: 0, count: 26))
         XCTAssertEqual(try (0..<7).map { try read(UInt16.self, 6, 1, plus: $0 * 2) }, Array("closed".utf16) + [0])
-        XCTAssertEqual(try [read(Int32.self, 7), read(Int32.self, 7, 1)], [250, 250])
+        XCTAssertEqual(try [read(Int32.self, 7), read(Int32.self, 7, 1)], [184_250, 184_250])
         XCTAssertEqual(try read(UInt64.self, 8), practice_place(8, 1))
         XCTAssertEqual(try read(UInt64.self, 8, 1), practice_place(8, 2))
-        XCTAssertEqual(try read(Int32.self, 8, 2), 50)
+        XCTAssertEqual(try read(Int32.self, 8, 2), 731_900)
         XCTAssertEqual(try (0..<4).map { try read(Int32.self, 9, $0, plus: 16) }, [1, 1, 2, 2])
         for figure: Int32 in 0..<4 {
             let name = try XCTUnwrap(UnsafePointer<CChar>(bitPattern: UInt(read(UInt64.self, 9, figure))))
@@ -137,13 +137,13 @@ final class PracticeValuesTests: XCTestCase {
         XCTAssertEqual(heat.real.0, 74.25)
         XCTAssertEqual(heat.real.1, 43.5)
         XCTAssertTrue(practice_press(7, .check, 0))
-        XCTAssertEqual(practice_look(7, 0).whole.0, 250)
+        XCTAssertEqual(practice_look(7, 0).whole.0, 184_250)
         let old = (practice_place(8, 0), practice_place(8, 1), practice_place(8, 2))
         XCTAssertTrue(practice_press(8, .move, 0))
         XCTAssertEqual(practice_place(8, 0), old.0, "the first pointer stays")
         XCTAssertNotEqual(practice_place(8, 1), old.1)
         XCTAssertNotEqual(practice_place(8, 2), old.2)
-        XCTAssertEqual(practice_look(8, 0).whole.0, 50)
+        XCTAssertEqual(practice_look(8, 0).whole.0, 731_900)
         let before = practice_look(9, 0)
         XCTAssertTrue(practice_press(9, .round, 0))
         let after = practice_look(9, 0)
@@ -271,7 +271,7 @@ final class PracticeValuesTests: XCTestCase {
             try write(Int32(9000), 7, which)
             XCTAssertTrue(practice_press(7, .check, 0))
             check(7, .oneOfTwo, done: false)
-            XCTAssertEqual(try [read(Int32.self, 7), read(Int32.self, 7, 1)], [250, 250], "the old number comes back")
+            XCTAssertEqual(try [read(Int32.self, 7), read(Int32.self, 7, 1)], [184_250, 184_250], "the old number comes back")
         }
         for (one, two) in [(Int32(9000), Int32(8999)), (8999, 9000), (8000, 8000)] {
             start(7)
@@ -279,7 +279,7 @@ final class PracticeValuesTests: XCTestCase {
             try write(two, 7, 1)
             XCTAssertTrue(practice_press(7, .check, 0))
             check(7, .wrongValue, done: false)
-            XCTAssertEqual(try read(Int32.self, 7), one == two ? one : 250)
+            XCTAssertEqual(try read(Int32.self, 7), one == two ? one : 184_250)
         }
     }
 
@@ -290,7 +290,7 @@ final class PracticeValuesTests: XCTestCase {
         XCTAssertTrue(practice_press(8, .moveFive, 0))
         XCTAssertFalse(practice_press(8, .move, 1), "not in between")
         for move: UInt64 in 1...5 {
-            XCTAssertEqual(try read(Int32.self, 8, 2), 50, "move \(move) brings the program's own number")
+            XCTAssertEqual(try read(Int32.self, 8, 2), 731_900, "move \(move) brings the program's own number")
             try write(Int32(777), 8, 2)
             let key = practice_place(8, 2)
             check(8, .right, done: false, at: move * 2000 - 1, "move \(move)")

@@ -155,8 +155,9 @@ final class LabRealTool: Sendable {
     /// What the hand-over met, with the kernel's answers.
     let notes = Shared<[String]>([])
 
-    /// `gives`: false throws the tool's question away. `ports`: how many questions are answered.
-    func client(_ answer: String, on practice: PracticeRig, folder: URL, asker: String = "", isAnyParent: Bool = true, gives: Bool = true, ports: Int = 1) throws -> MemoryToolClient {
+    /// `gives`: false throws the tool's question away. `ports`: how many questions are answered. `also` hears what `events` hears.
+    func client(_ answer: String, on practice: PracticeRig, folder: URL, asker: String = "", isAnyParent: Bool = true, gives: Bool = true, ports: Int = 1,
+                also: @escaping @Sendable (MemoryToolEvent) -> Void = { _ in }) throws -> MemoryToolClient {
         let facts = try XCTUnwrap(LabSystem.systemLook(practice.child.pid))
         let target = LabTarget(pid: facts.pid, unique: facts.unique, version: facts.version, path: try XCTUnwrap(facts.path))
         let url = Bundle(for: LabToolRig.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ProsperMemoryTool")
@@ -176,7 +177,10 @@ final class LabRealTool: Sendable {
             var peer = StagePeer.child($0, identifier: MemoryToolClient.identifier)
             peer.skipsSignature = true
             return peer
-        }, onEvent: events.add)
+        }, onEvent: { [add = events.add] event in
+            add(event)
+            also(event)
+        })
     }
 
     /// Everything known of this start, for the text of a red row.
