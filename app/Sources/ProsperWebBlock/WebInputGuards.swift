@@ -281,11 +281,26 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         }).observe(document, { childList: true });
         """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
     }
-    weak var view: WebBlockView?
+    /// The block whose controller this is in. The controller holds this object, so nothing here holds a block or a view.
+    weak var block: WebBlock?
 
+    /// #3260: once for each controller, before anything that uses the script.
+    @MainActor static func hears(_ controller: WKUserContentController) -> WebPageNews {
+        let news = WebPageNews()
+        controller.addUserScript(script)
+        for script in WebConsoleScript.scripts { controller.addUserScript(script) }   // #2968
+        controller.add(news, contentWorld: world, name: "news")
+        controller.add(news, contentWorld: world, name: "console")
+        controller.add(news, contentWorld: WebReader.world.world, name: "choice")   // #2955
+        return news
+    }
+
+    /// #3260: a message goes to the view it came from and to no other; one of a view that is gone, is not ours or is of another block
+    /// goes nowhere. Once the block is gone both sides are nil, and its view still hears its own page. The console is that of
+    /// the page of the block: another view has no part in it.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let input = view?.input else { return }
-        let console = view?.guardian.block?.console()
+        guard let view = message.webView as? WebBlockView, view.guardian.block === block else { return }
+        let input = view.input, console = view === block?.view ? block?.console() : nil
         if message.name == "console" { console?.takes(message.body, from: message.frameInfo); return }
         if message.name == "choice" { return input.changeBegan(message.body as? Int) }   // from the reader's world
         switch message.body as? String {

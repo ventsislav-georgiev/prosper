@@ -386,6 +386,51 @@ final class WebPasskeysTests: WebBlockTestCase {
         XCTAssertEqual(r.phone.ends, [.refused])
     }
 
+    // MARK: another view on the same controller (#3260)
+
+    func testAnotherViewOfTheControllerNeitherAsksNorStops() async throws {
+        let r = try await room(), other = WebBlockView(guardian: r.view.guardian, configuration: r.view.configuration), quiet = WebQuietGuard()
+        other.navigationDelegate = quiet
+        r.window.contentView?.addSubview(other)
+        addTeardownBlock { @MainActor in
+            other.removeFromSuperview()
+            if other.awaitsScreenTime { WebEndedViews.hold(other) }
+        }
+        try await load(r)
+        other.loadSimulatedRequest(URLRequest(url: try XCTUnwrap(URL(string: "https://\(S.host)/one"))),
+                                   responseHTML: "<!doctype html><title>other</title><body><script>\(Self.helpers)</script>")
+        let there = await until { other.title == "other" && !other.isLoading }
+        XCTAssertTrue(there)
+
+        func tells(_ view: WebBlockView, _ name: String, _ message: [String: Any]) async throws {
+            let text = String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)
+            _ = try await view.evaluateJavaScript("out.\(name) = 'open'; tell(\(text)).then(v => { out.\(name) = JSON.stringify(v); }, e => { out.\(name) = 'error ' + e; }); 0")
+        }
+        func came(_ view: WebBlockView, _ name: String) async -> String {
+            _ = await until { await js(view, "out.\(name)") != "open" }
+            return await js(view, "out.\(name)")
+        }
+        let no = #"{"no":"NotAllowedError"}"#, start = ContinuousClock.now
+        try await tells(other, "asked", message("a"))
+        let refused = await came(other, "asked")
+        XCTAssertEqual(refused, no)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, WebPasskeys.wait, "as every refusal")
+        XCTAssertTrue(r.phone.questions.isEmpty)
+        XCTAssertEqual(r.signIn?.asked, 0)
+
+        try await tells(r.view, "asked", message("a"))
+        let q = try await asked(r)
+        try await tells(other, "stopped", ["op": "stop", "n": "a"])
+        let stop = await came(other, "stopped")
+        XCTAssertEqual(stop, no)
+        XCTAssertTrue(r.phone.ends.isEmpty, "the question of the page is still open")
+        XCTAssertEqual(q.answer(raw(q.ask)), .taken)
+        let answer = await came(r.view, "asked"), others = await js(other, "out.asked")
+        XCTAssertTrue(answer.contains(#""sig""#), answer)
+        XCTAssertEqual(others, no)
+        XCTAssertEqual(r.phone.ends, [.answered])
+    }
+
     // MARK: only there, and nothing written down
 
     func testABlockWithoutASignInHasNothingOfThis() async throws {

@@ -358,6 +358,13 @@ final class WebTestSite: @unchecked Sendable {
     }
 }
 
+/// #3260: for a second view on the controller of a block: its moves are not the block's. Everything goes on in the view itself.
+@MainActor final class WebQuietGuard: NSObject, WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(.allow)
+    }
+}
+
 @MainActor class WebBlockTestCase: XCTestCase {
     static let internet = "http://page.example.test"
 

@@ -98,6 +98,8 @@ package enum WebPasskeyEnd: Sendable {
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        // #3260: another view can share the controller. Only the page of the block asks, and only it stops what it asked.
+        guard let from = message.webView, from === view else { return Self.refuse { replyHandler($0, nil) } }
         let frame = message.frameInfo, origin = frame.securityOrigin
         takes(message.body, from: .init(scheme: origin.protocol, host: origin.host, port: origin.port, isMainFrame: frame.isMainFrame)) {
             replyHandler($0, nil)

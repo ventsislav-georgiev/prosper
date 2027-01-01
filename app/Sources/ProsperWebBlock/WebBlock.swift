@@ -14,6 +14,7 @@ import WebKit
     /// takes the keyboard away. The net stays up: the page may still answer the agent's click.
     private var isResigning = false
 
+    /// #3260: adds no script and no handler. Those are in the controller of the configuration, which two views can share: WebBlock.init.
     init(guardian: WebBlockGuard, configuration: WKWebViewConfiguration) {
         self.guardian = guardian
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
@@ -22,13 +23,6 @@ import WebKit
         allowsLinkPreview = false   // a preview loads the link in a view of its own
         isInspectable = false
         _ = WebEdits.watch
-        let news = WebPageNews()
-        news.view = self
-        configuration.userContentController.addUserScript(WebPageNews.script)
-        for script in WebConsoleScript.scripts { configuration.userContentController.addUserScript(script) }   // #2968
-        configuration.userContentController.add(news, contentWorld: WebPageNews.world, name: "news")
-        configuration.userContentController.add(news, contentWorld: WebPageNews.world, name: "console")
-        configuration.userContentController.add(news, contentWorld: WebReader.world.world, name: "choice")   // #2955
     }
 
     @available(*, unavailable)
@@ -408,7 +402,11 @@ import WebKit
         (self.kind, self.port, isStrict, self.hosts) = (kind, port, strict, hosts)
         isThrough = hosts?.hasLanded == true
         let guardian = WebBlockGuard(kind: kind)
-        view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
+        // Everything a page runs or tells is added here, once for the controller (#3260): WebKit runs a script that is in it twice two
+        // times, and ends the app at a second handler of the same name. The order counts: WebMissingNews uses what WebPageNews.script has.
+        let configuration = Self.configuration(rules: rules, proxy: proxy, strict: strict)
+        let news = WebPageNews.hears(configuration.userContentController)
+        view = WebBlockView(guardian: guardian, configuration: configuration)
         passkeys = signIn.map { [view] in WebPasskeys($0, in: view) }
         if signIn == nil { view.configuration.userContentController.addUserScript(WebNoPasskeyScript.userScript()) }   // #3350
         if let hosts {   // #3591
@@ -416,6 +414,7 @@ import WebKit
             port?.onMissing { [weak hosts] name in Task { @MainActor in hosts?.misses(name, .connection) } }
         }
         guardian.block = self
+        news.block = self
     }
 
     package static func configuration(rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool) -> WKWebViewConfiguration {

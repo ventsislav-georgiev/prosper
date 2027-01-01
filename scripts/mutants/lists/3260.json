@@ -1,0 +1,24 @@
+{
+  "entry": 3260,
+  "filter": "WebPageNewsTests",
+  "mutants": [
+    {"name": "m1_every_message_goes_to_the_page", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "guard let view = message.webView as? WebBlockView, view.guardian.block === block else { return }", "new": "guard let view = block?.view else { return }",
+     "expect": "killed", "filter": "WebPageNewsTests/testEachOfTwoViewsHearsItsOwnPage", "note": "one fixed view, whatever view told it"},
+    {"name": "m2_an_unknown_view_counts_as_the_page", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "guard let view = message.webView as? WebBlockView, view", "new": "guard let view = message.webView as? WebBlockView ?? block?.view, view",
+     "expect": "killed", "filter": "WebPageNewsTests/testAViewThatIsNotOursIsNotHeard"},
+    {"name": "m3_a_view_adds_the_script_too", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        _ = WebEdits.watch\n", "new": "        _ = WebEdits.watch\n        configuration.userContentController.addUserScript(WebPageNews.script)\n",
+     "expect": "killed", "filter": "WebPageNewsTests/testAnotherViewAddsNoScript"},
+    {"name": "m4_any_view_asks_for_a_passkey", "file": "app/Sources/ProsperWebBlock/WebPasskeys.swift",
+     "old": "guard let from = message.webView, from === view else", "new": "guard message.webView != nil else",
+     "expect": "killed", "filter": "WebPasskeysTests/testAnotherViewOfTheControllerNeitherAsksNorStops"},
+    {"name": "m5_another_view_writes_to_the_console_of_the_page", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "console = view === block?.view ? block?.console() : nil", "new": "console = block?.console()",
+     "expect": "killed", "filter": "WebPageNewsTests/testEachOfTwoViewsHearsItsOwnPage"},
+    {"name": "m6_a_view_of_another_block_is_heard", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "as? WebBlockView, view.guardian.block === block else", "new": "as? WebBlockView else",
+     "expect": "killed", "filter": "WebPageNewsTests/testAViewOfAnotherBlockIsNotHeard"}
+  ]
+}
