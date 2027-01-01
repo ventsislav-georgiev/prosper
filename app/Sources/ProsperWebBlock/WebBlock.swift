@@ -310,7 +310,14 @@ import WebKit
     var refusedWindow: String?
     /// The page on screen, as of its commit. view.url will not do: during a load it is the address being asked for, and a
     /// server that never answers leaves the old page up under it.
-    private var committed: URL? { didSet { turned() } }
+    private var committed: URL? {
+        didSet {
+            found.moved(to: committed.flatMap(WebAgentHosts.host(of:)))
+            turned()
+        }
+    }
+    /// #3622: the sign-in hosts that are on no list.
+    let found = WebFoundSignIns()
     /// #3516: told when the page on screen came, went or crashed. From WebBlocks.
     var turned: @MainActor () -> Void = {}
     /// #2836: the page that was on screen when the process or the proxy ended.
@@ -421,6 +428,7 @@ import WebKit
         }
         guardian.block = self
         news.block = self
+        WebSecretNews.hears(view.configuration.userContentController, for: self)   // #3622
     }
 
     package static func configuration(rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool) -> WKWebViewConfiguration {

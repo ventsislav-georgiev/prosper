@@ -49,9 +49,10 @@ extension WebBlockCommands {
     }
 
     /// What web.click, web.type, web.choose and each step of web.steps do (#2953). nil: all of it was sent.
-    func act(_ action: WebAction, _ page: WebPage) async throws -> WebStop? {
+    func act(_ action: WebAction, _ page: WebPage, until end: ContinuousClock.Instant? = nil) async throws -> WebStop? {
         try checkFree(page)
         try checkActs(page)
+        try await asksPerson(page, for: action, until: end)   // #3622
         let input = page.input, documents = input.documents
         page.run.isOnPassword = false
         // The name as it was told, from before: the page can give the element another one for what was typed.

@@ -139,7 +139,7 @@ extension WebBlockCommands {
 
     /// Ends the step when the time is over. A caller that goes away ends it too.
     private func run(_ action: WebAction, _ page: WebPage, until end: ContinuousClock.Instant) async throws {
-        let step = Task { try await self.act(action, page) }
+        let step = Task { try await self.act(action, page, until: end) }
         let watch = Task {
             while !Task.isCancelled {
                 if self.clock() >= end {

@@ -660,6 +660,17 @@ extension WebHostListsTests {
         XCTAssertTrue(block.personSignedIn)
     }
 
+    /// #3622: on a host of no list it is noted as a typed password is.
+    func testThePasskeyOfThePersonIsNotedOnAnyOtherHost() async throws {
+        let s = try site(), l = landing(s), host = "login.idp.test"
+        let (request, block) = try await opened(l, .init(name: "t", start: "https://\(Self.app)/start", sites: [Self.app], signin: [host], parts: [Self.part], strict: false))
+        await moves(block, host, "/set")
+        XCTAssertNil(block.found.typedOn)
+        try l.rig.sent(request)
+        XCTAssertEqual(block.found.typedOn, host)
+        XCTAssertTrue(block.personSignedIn)
+    }
+
     /// The removal is held: the walls are narrow already, and nobody is told of a login.
     func testNoLoginBeforeEverythingIsReadBack() async throws {
         let s = try site(), l = landing(s), (request, block) = try await opened(l), waits = WebBox(false), go = WebBox(false)

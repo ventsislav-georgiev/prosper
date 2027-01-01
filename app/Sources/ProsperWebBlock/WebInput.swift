@@ -109,6 +109,8 @@ enum WebStroke {
     private var unusedPress: Press?
     /// #3223: when the person's newest press, or the way up of its button, came; nil once they gave the page back.
     private var personPressed: ContinuousClock.Instant?
+    /// #3622: the person pressed, typed or edited here, and neither gave the page back nor has an agent acted since.
+    private(set) var personIsIn = false
 
     init(_ view: WebBlockView) { self.view = view }
 
@@ -308,6 +310,8 @@ enum WebStroke {
         if view.guardian.block?.refusesAgent == true { return .gone }   // #3621
         if isBusy { return .busy }
         (running, sent, startDocuments, startEvents) = (true, 0, documents, events)
+        personIsIn = false
+        view.guardian.block?.found.goesOn()   // #3622
         guards.begin(view)
         raiseNet()
         return nil
@@ -520,6 +524,7 @@ enum WebStroke {
     @discardableResult func takesOver() -> Bool {
         pressTakes = false
         guard let block = view?.guardian.block, block.hasPage else { return false }
+        personIsIn = true
         block.personUsed()   // #3621: also on a page no agent may use yet
         return block.taking()?.take() ?? false
     }
@@ -541,7 +546,7 @@ enum WebStroke {
     }
 
     /// The agent need not wait for the 3 s after what the person did before.
-    func handedBack() { (last, pressTakes, personPressed) = (nil, false, nil) }
+    func handedBack() { (last, pressTakes, personPressed, personIsIn) = (nil, false, nil, false) }
 
     /// A composition whose frame the page removed reports no end.
     func keyboardLeft() { composing = false }

@@ -21,7 +21,7 @@
      "old": "        if type == .leftMouseDown { (presses, unusedPress) = (presses + 1, .agents) }", "new": "        if type == .leftMouseDown { (presses, unusedPress) = (presses + 1, .agents); view.guardian.block?.personUsed() }",
      "expect": "killed", "filter": "WebAgentGateTests/testAfterThePersonSignedInOnlyTheyPressOnSuchAPage"},
     {"name": "m7_give_back_takes_the_mark", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
-     "old": "    func handedBack() { (last, pressTakes, personPressed) = (nil, false, nil) }", "new": "    func handedBack() { (last, pressTakes, personPressed) = (nil, false, nil); view?.guardian.block?.personSignedIn = false }",
+     "old": "    func handedBack() { (last, pressTakes, personPressed, personIsIn) = (nil, false, nil, false) }", "new": "    func handedBack() { (last, pressTakes, personPressed, personIsIn) = (nil, false, nil, false); view?.guardian.block?.personSignedIn = false }",
      "expect": "killed", "filter": "WebAgentGateTests/testAfterThePersonSignedInOnlyTheyPressOnSuchAPage"},
     {"name": "m8_console_lines_are_kept", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "&& !$0.isShut() && !$0.isNever() }", "new": "&& !$0.isShut() }",

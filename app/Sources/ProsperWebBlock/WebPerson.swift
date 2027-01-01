@@ -183,6 +183,7 @@ extension WebBlockCommands {
             owner.runs.cancel()
             owner.endsSharing()
             pictures.drop(id)
+            blocks.blocks[id]?.found.drops()   // #3622
         }
         owner.isShared = on
         owner.console.sharingChanged(to: on)
@@ -312,6 +313,7 @@ extension WebBlockCommands {
         case .refused(let why): return .refused(why)
         case .address(let url):
             guard let owner = owners[id] else { return .refused("the page is closed") }
+            blocks.blocks[id]?.found.goesOn()   // #3622
             return await open(url, in: owner)
         }
     }
@@ -417,6 +419,7 @@ extension WebBlockCommands {
     /// A page the person took over stays: an agent's open that would take it away ends.
     func tookOver(_ owner: WebOwner) {
         pictures.drop(owner.id)
+        blocks.blocks[owner.id]?.found.drops()   // #3622
         if owner.running?.isOpen == true, blocks.blocks[owner.id]?.isLeaving == true { blocks.stop(owner.id) }
     }
 

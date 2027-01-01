@@ -142,6 +142,12 @@ struct AgentWebPane: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    if !kept, let tab, tab.phase == .page, let question = tab.question {   // #3622
+                        AgentWebQuestionBar(sentence: AgentWebQuestions.sentence(question), appears: { [questions = pages.questions] in questions.appears(question.number, $0) },
+                                            answer: { pages.answer(question, $0, of: tab.id) }).id(question.number)
+                    }
+                }
                 if let tab, let ask = pages.asks[tab.id], ask.isOpen { AgentWebAskBar(pages: pages, tab: tab, ask: ask).id(tab.id) }   // #2879
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -159,6 +165,9 @@ struct AgentWebPane: View {
                     }
                     if !front, tab?.pointing != nil {   // #2954: in front the ring says it
                         Image(systemName: Self.pointsSymbol).foregroundStyle(Neon.blue).help(Self.pointsText).modifier(AgentPaneProbe(kind: "webPointMark"))
+                    }
+                    if !front, tab?.question != nil {   // #3622: in front the question itself is there
+                        Image(systemName: AgentWebQuestions.symbol).foregroundStyle(Neon.blue).help(AgentWebQuestions.label).modifier(AgentPaneProbe(kind: "webQuestionMark"))
                     }
                     if tab?.isStrict == true { Image(systemName: "lock.fill").help("Strict") }
                     if tab?.unloaded != nil {   // #2796
@@ -186,7 +195,7 @@ struct AgentWebPane: View {
             ForEach(es) { e in
                 switch e.verb {
                 case .strict: Toggle(e.title, isOn: Binding(get: { e.on }, set: { _ in run(e) }))   // the check mark
-                case .share, .ask, .giveBack, .endSignIn: Button(e.title) { run(e) }.disabled(!e.isEnabled)
+                case .share, .ask, .giveBack, .allow, .endSignIn: Button(e.title) { run(e) }.disabled(!e.isEnabled)
                 }
             }
         }
@@ -198,6 +207,7 @@ struct AgentWebPane: View {
     static func spoken(_ title: String, _ tab: AgentWebPages.Tab?, front: Bool = true) -> String {
         if tab?.unloaded != nil { return "\(title), \(unloadedText)" }
         let name = tab?.isTaken == true ? "\(title), \(takenText)" : tab?.isUnshared == true ? "\(title), \(unsharedText)" : title
+        if !front, tab?.question != nil { return "\(name), \(AgentWebQuestions.label)" }   // #3622
         return !front && tab?.pointing != nil ? "\(name), \(pointsText)" : name
     }
 
@@ -229,7 +239,7 @@ struct AgentWebPane: View {
 /// #2862: an item of a page's tab menu: Strict, which a narrow pane has no switch for, the bar to ask about the page (#2888), the
 /// way back of a page the person has (#2952), and the sharing of a page the person opened.
 struct AgentWebTabItem: Equatable, Identifiable {
-    enum Verb { case strict, ask, share, giveBack, endSignIn }
+    enum Verb { case strict, ask, share, giveBack, allow, endSignIn }
     let title: String
     let verb: Verb
     /// As it is now; a choice turns it over.
@@ -246,7 +256,8 @@ struct AgentWebTabItem: Equatable, Identifiable {
     static func of(_ tab: AgentWebPages.Tab) -> [AgentWebTabItem] {
         let strict = tab.opensStrict.map { AgentWebTabItem(title: Self.strict, verb: .strict, on: $0) }
         return [strict, AgentWebTabItem(title: ask, verb: .ask, on: false, isEnabled: tab.phase == .page),
-                tab.isTaken ? AgentWebTabItem(title: back, verb: .giveBack, on: false) : nil, sharing(tab),
+                tab.isTaken ? AgentWebTabItem(title: back, verb: .giveBack, on: false) : nil,
+                tab.refusedHost == nil ? nil : AgentWebTabItem(title: AgentWebQuestions.allowAfterAll, verb: .allow, on: false), sharing(tab),
                 tab.login == nil ? nil : AgentWebTabItem(title: endSignIn, verb: .endSignIn, on: false)].compactMap { $0 }
     }
 
@@ -347,6 +358,11 @@ struct AgentWebLine: View {
             if tab.isTaken {
                 if room != .strictOnly { Text(AgentWebPane.takenText).foregroundStyle(Neon.blue).lineLimit(1) }
                 back(tab, words: room.rawValue < Room.noShare.rawValue)
+            }
+            if room.rawValue < Room.noShare.rawValue, let host = tab.refusedHost {   // #3622
+                Button(AgentWebQuestions.allow) { pages.allow(tab.id) }.buttonStyle(.plain).foregroundStyle(Neon.textPrimary).lineLimit(1)
+                    .help(AgentWebQuestions.allowHelp(host)).accessibilityLabel(AgentWebQuestions.allowAfterAll)
+                    .modifier(AgentPaneProbe(kind: "webAllow"))
             }
             if room.rawValue < Room.noShare.rawValue, let item = AgentWebTabItem.sharing(tab) {
                 Button(item.title) { pages.choose(item, for: tab.id) }.buttonStyle(.plain).foregroundStyle(Neon.textPrimary).lineLimit(1)

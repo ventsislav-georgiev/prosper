@@ -56,7 +56,7 @@ extension WebBlock {
     /// A page of signing in, in a block in which the person signed in.
     var isPersonsSignIn: Bool { personSignedIn && addresses.contains { WebAgentHosts.kind(of: $0, isMarked: true) == .signIn } }
 
-    var refusesAgent: Bool { neverHost != nil || isPersonsSignIn }
+    var refusesAgent: Bool { neverHost != nil || isPersonsSignIn || addresses.contains(where: found.isClosed) }   // #3622
 
     /// The person pressed, typed or pasted on the page, or gave their passkey to it. Never the agent, and never the page's word alone.
     func personUsed() {

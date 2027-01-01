@@ -69,6 +69,9 @@ extension WebBlockHost {
     let pictures = WebPictures()
     var shoots: @MainActor (WebBlockView, ContinuousClock.Instant) async -> Result<WebRawPicture, WebReadFailure> = { await WebRawPicture.taken(of: $0, until: $1) }
 
+    /// #3622: a question to the person came or went.
+    package var questioned: @MainActor () -> Void = {}
+
     /// #3253: the sign-ins from the phone.
     package let signIns = WebSignIns()
 
@@ -232,6 +235,10 @@ extension WebBlockHost {
             owner.runs.cancel()
             pictures.drop(id)
             blocks.blocks[id]?.personUsed()   // #3621: the passkey is theirs
+            if let block = blocks.blocks[id], let host = block.shownHost {   // #3622: on any host
+                block.personSignsIn()
+                block.found.typed(on: host, now: host)
+            }
         } else {
             owner.forgetsRefs()
         }

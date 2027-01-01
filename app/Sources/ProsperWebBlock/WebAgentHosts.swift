@@ -58,7 +58,12 @@ enum WebAgentHosts {
     }
 
     static func host(of url: URL) -> String? {
-        guard var host = url.host(percentEncoded: false)?.lowercased() else { return nil }
+        url.host(percentEncoded: false).flatMap(plain)
+    }
+
+    /// As hosts are compared: in small letters, without the dots at the end.
+    static func plain(_ host: String) -> String? {
+        var host = host.lowercased()
         while host.hasSuffix(".") { host.removeLast() }
         return host.isEmpty ? nil : host
     }

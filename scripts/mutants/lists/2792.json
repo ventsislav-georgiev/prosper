@@ -21,7 +21,7 @@
      "old": "owners.insert(key).inserted, taken.insert(h.pane.id).inserted", "new": "taken.insert(h.pane.id).inserted",
      "expect": "killed", "filter": "AgentWebHideTests/testRepaired"},
     {"name": "m7_a_page_claude_points_at_marks_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
-     "old": "has(tab.id) || engine?.pointing(of: tab.id) != nil }", "new": "has(tab.id) }",
+     "old": "has(tab.id) || engine?.pointing(of: tab.id) != nil || engine?.question(of: tab.id) != nil }", "new": "has(tab.id) }",
      "expect": "killed", "filter": "AgentWebHolderTests/testHiddenByThePersonItGoesOnAndNoCommandShowsIt"},
     {"name": "m8_the_option_letter_of_another_alphabet", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
      "old": "chord == .webToggle && key?.allSatisfy(\\.isASCII) == true", "new": "chord == .webToggle",

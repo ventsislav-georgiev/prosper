@@ -52,12 +52,21 @@ import ProsperWebBlock
     /// #3516: the page on screen, for a device of the person, and who is told when one comes, goes or moves.
     func devicePage(of id: String) -> WebDevicePage?
     func whenPagesChange(_ tell: @escaping @MainActor () -> Void)
+    // #3622: what the person is asked about a page, and their no (WebFoundSignIns.swift).
+    func question(of id: String) -> WebQuestion?
+    func answer(_ number: Int, _ isYes: Bool, of id: String)
+    func refusedHost(of id: String) -> String?
+    func allow(_ host: String, in id: String)
 }
 
 extension AgentWebEngine {
     var signIns: WebSignIns? { nil }
     func devicePage(of id: String) -> WebDevicePage? { nil }
     func whenPagesChange(_ tell: @escaping @MainActor () -> Void) {}
+    func question(of id: String) -> WebQuestion? { nil }
+    func answer(_ number: Int, _ isYes: Bool, of id: String) {}
+    func refusedHost(of id: String) -> String? { nil }
+    func allow(_ host: String, in id: String) {}
 }
 
 /// The engine itself.
@@ -70,6 +79,7 @@ extension AgentWebEngine {
         self.blocks = blocks
         commands = WebBlockCommands(blocks: blocks, host: host)
         commands.register(into: &registry)
+        commands.questioned = { [weak host] in (host as? AgentWebPages)?.refresh() }   // #3622
     }
 
     func run(_ command: String, _ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
@@ -112,6 +122,10 @@ extension AgentWebEngine {
     }
     func devicePage(of id: String) -> WebDevicePage? { commands.devicePage(of: id) }
     func whenPagesChange(_ tell: @escaping @MainActor () -> Void) { blocks.onPages = tell }
+    func question(of id: String) -> WebQuestion? { commands.question(of: id) }
+    func answer(_ number: Int, _ isYes: Bool, of id: String) { commands.answer(number, isYes, of: id) }
+    func refusedHost(of id: String) -> String? { commands.refusedHost(of: id) }
+    func allow(_ host: String, in id: String) { commands.allow(host, in: id) }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -121,6 +135,7 @@ extension AgentWebEngine {
 /// ends it: `close` for a tab, `paneGone` for the pane.
 @MainActor final class AgentWebPages: ObservableObject, WebBlockHost {
     static var shared = AgentWebPages()
+    let questions = AgentWebQuestions()   // #3622
 
     nonisolated static let setting = "Browser pane for Claude"
     /// "Blocks", not "cannot": only a strict block is sure to have no WebRTC (WebPageScript), which goes around the proxy.
@@ -168,6 +183,9 @@ extension AgentWebEngine {
         var unloaded: Unloaded?
         /// #3255: the row of its login from the phone (AgentSignIns); nil: none.
         var login: String?
+        /// #3622: what the person is asked about it, and the host of its page when they said no there.
+        var question: WebQuestion?
+        var refusedHost: String?
 
         /// The person opened it and has not shared it; not known counts as not shared.
         var isUnshared: Bool { field != nil && sharing != .shared }
@@ -554,7 +572,7 @@ extension AgentWebEngine {
 
     /// The page waits for the person, which the globe says while its pane is hidden: they have it, or Claude points at something
     /// on it. #3253: a sign-in the session asks for goes here too.
-    func waitsForPerson(_ tab: Tab) -> Bool { has(tab.id) || engine?.pointing(of: tab.id) != nil }
+    func waitsForPerson(_ tab: Tab) -> Bool { has(tab.id) || engine?.pointing(of: tab.id) != nil || engine?.question(of: tab.id) != nil }
 
     /// The person moved to the pane of a draft: the keyboard goes into its address. False: no draft is in front.
     @discardableResult func askDraft(_ key: AgentSessionKey) -> Bool {
@@ -745,6 +763,7 @@ extension AgentWebEngine {
         case .strict: setStrict(!item.on, for: id)
         case .share: share(!item.on, for: id)
         case .giveBack: giveBack(id)
+        case .allow: allow(id)   // #3622
         case .endSignIn: if let login = signIns.login(of: id) { signIns.end(login) }
         case .ask:   // the bar shows, and its field gets the keyboard, only under the page in front
             if let key = key(of: id), front(key)?.id != id { select(id) }
@@ -897,7 +916,7 @@ extension AgentWebEngine {
 
     /// The engine tells of no change, so the pane asks while it is on screen (AgentWebPageView), and every command at its end.
     func refresh() {
-        var now = pages, resent = false, took = false, news: WebNotice?
+        var now = pages, resent = false, took = false, news: WebNotice?, asked: WebQuestion?
         for key in now.keys {
             for i in now[key]?.tabs.indices ?? 0..<0 {
                 guard let id = now[key]?.tabs[i].id else { continue }
@@ -916,6 +935,10 @@ extension AgentWebEngine {
                 let act = now[key]?.tabs[i].isUsed == true ? engine?.acting(of: id) : nil
                 now[key]?.tabs[i].act = act
                 now[key]?.tabs[i].login = signIns.login(of: id)
+                let question = engine?.question(of: id)   // #3622
+                if let question, question != now[key]?.tabs[i].question { asked = question }
+                now[key]?.tabs[i].question = question
+                now[key]?.tabs[i].refusedHost = engine?.refusedHost(of: id)
                 guard let was = now[key]?.tabs[i] else { continue }
                 if was.field == nil {
                     // #3223: what the last reload of Claude's page said is old once a page is there or Claude opens one.
@@ -935,6 +958,7 @@ extension AgentWebEngine {
         if resent { RecorderView.announce(Self.resends) }
         if took { RecorderView.announce(AgentWebPane.takenSpoken) }
         if let news { RecorderView.announce(AgentWebPane.text(of: news)) }
+        if let asked { RecorderView.announce(AgentWebQuestions.sentence(asked)) }
     }
 
     /// #2954: the ring around it is on screen: said once, also when the person comes back to its tab.

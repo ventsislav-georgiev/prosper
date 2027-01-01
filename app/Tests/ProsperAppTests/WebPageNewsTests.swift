@@ -98,7 +98,7 @@ import XCTest
     }
 
     func testAnotherViewAddsNoScript() async throws {
-        let r = try await rig(), ours = [WebPageScript.source, WebPageNews.script.source] + WebConsoleScript.scripts.map(\.source) + [WebNoPasskeyScript.source]
+        let r = try await rig(), ours = [WebPageScript.source, WebPageNews.script.source] + WebConsoleScript.scripts.map(\.source) + [WebNoPasskeyScript.source, WebSecretNews.script.source]
         XCTAssertEqual(r.before, ours, "each once, in this order")
         XCTAssertEqual(r.scripts, r.before)
     }
@@ -112,7 +112,7 @@ import XCTest
         let list = await WebRules(storageRoot: tempDir("rules")).list(for: .internet)
         let block = WebBlock(hosts: hosts, rules: try XCTUnwrap(list), proxy: try server().proxy, port: nil), rig = Rig(block, in: hiddenWindow(block.view))
         addTeardownBlock { @MainActor in rig.close() }
-        XCTAssertEqual(rig.before, [WebPageScript.source, WebPageNews.script.source] + WebConsoleScript.scripts.map(\.source) + [WebPasskeyScript.source, WebMissingNews.script.source])
+        XCTAssertEqual(rig.before, [WebPageScript.source, WebPageNews.script.source] + WebConsoleScript.scripts.map(\.source) + [WebPasskeyScript.source, WebMissingNews.script.source, WebSecretNews.script.source])
         XCTAssertEqual(rig.scripts, rig.before)
     }
 

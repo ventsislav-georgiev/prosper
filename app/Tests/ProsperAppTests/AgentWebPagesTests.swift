@@ -93,6 +93,12 @@ import XCTest
     /// #2954 (AgentWebPointViewTests): what is pointed at and where it is, the questions for the place, which wait in `held` while
     /// `holds`, and the numbers that were ended.
     var points: [String: WebPointing] = [:], places: [String: CGRect] = [:], asked = 0, holds = false, ended: [Int?] = []
+    /// #3622 (AgentWebQuestionTests): what is asked, the answers, and the hosts with a no.
+    var questions: [String: WebQuestion] = [:], answered: [String] = [], refused: [String: String] = [:]
+    func question(of id: String) -> WebQuestion? { questions[id] }
+    func answer(_ number: Int, _ isYes: Bool, of id: String) { answered.append("\(number) \(isYes) \(id)"); questions[id] = nil }
+    func refusedHost(of id: String) -> String? { refused[id] }
+    func allow(_ host: String, in id: String) { answered.append("allow \(host) \(id)"); refused[id] = nil }
     /// #3224.
     var notices: [String: WebNotice] = [:], acts: [String: WebAct] = [:]
     func notice(of id: String) -> WebNotice? { notices[id] }
