@@ -213,7 +213,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
             if text.contains("helper.turnOn()") || text.contains("allFacts.turnOn") { turnsOn.insert(file) }
         }
         XCTAssertEqual(knows, Set(["ProcessHelperSwitch", "ProcessHelperPanel", "ProcessColumnChoice", "ProcessCommands", "ProcessFrame", "ProcessFrameViews",
-                                   "ProcessDetailWindow", "ProcessInspectorWindow", "ProcessNetworkTab"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift"]))
+                                   "ProcessDetailWindow", "ProcessInspectorWindow", "ProcessNetworkTab", "ProcessDiskTab"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift"]))
         XCTAssertEqual(turnsOn, [window + "ProcessHelperPanel.swift"])
     }
 
