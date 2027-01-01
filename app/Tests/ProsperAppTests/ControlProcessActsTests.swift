@@ -299,7 +299,7 @@ import os
 
     func testTheCommands() throws {
         let all = ControlRegistry.standard().commands.values
-        let acts = ["procs.background", "procs.end", "procs.files", "procs.resume", "procs.sample", "procs.suspend"]   // #3633: two that only read
+        let acts = ["procs.background", "procs.end", "procs.resume", "procs.suspend"]
         XCTAssertEqual(all.filter(\.namesCaller).map(\.name).sorted(), ["jobs.control"] + acts)
         for command in all where acts.contains(command.name) {
             XCTAssertTrue(command.mutates && command.endsWithCaller, command.name)

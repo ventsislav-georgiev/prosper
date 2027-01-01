@@ -9,7 +9,7 @@
      "old": "if let started, started != Self.text(id) { throw", "new": "if started == \"\" { throw",
      "filter": "ControlProcessActsTests/testTheNumberIsUsedAgainWhileTheQuestionStands", "expect": "killed"},
     {"name": "m2_a_yes_is_kept_for_the_next_call", "file": "app/Sources/ProsperApp/Control/ControlProcessActs.swift",
-     "old": "        switch await desk.ask(question(row, signals.apps.isApp(row.id.pid), session), from: caller) {", "new": "        enum Kept { @MainActor static var isYes = false }\n        let given = Kept.isYes ? .yes : await desk.ask(question(row, signals.apps.isApp(row.id.pid), session), from: caller)\n        Kept.isYes = given == .yes\n        switch given {",
+     "old": "        switch await desk.ask(question(action, row, isApp: signals.apps.isApp(row.id.pid), session: session), from: caller) {", "new": "        enum Kept { @MainActor static var isYes = false }\n        let given = Kept.isYes ? .yes : await desk.ask(question(action, row, isApp: signals.apps.isApp(row.id.pid), session: session), from: caller)\n        Kept.isYes = given == .yes\n        switch given {",
      "filter": "ControlProcessActsTests/testOneYesIsForOneCall", "expect": "killed"},
     {"name": "m3_sixty_seconds_answer_yes", "file": "app/Sources/ProsperApp/PersonAsk/PersonAskDesk.swift",
      "old": "return end(.unanswered, of: panel)", "new": "return end(.yes, of: panel)",
@@ -39,7 +39,7 @@
      "old": "if holdsSessions(row, rows) {", "new": "if false {",
      "filter": "ControlProcessActsTests/testEachRefusalComesBeforeTheQuestion", "expect": "killed"},
     {"name": "m13_the_session_is_not_named", "file": "app/Sources/ProsperApp/Control/ControlProcessActs.swift",
-     "old": " + [session].compactMap { $0 }", "new": "",
+     "old": "+ [session].compactMap { $0 },", "new": ",",
      "filter": "ControlProcessActsTests/testTheQuestionNamesTheSessionItRunsIn", "expect": "killed"}
   ]
 }

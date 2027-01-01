@@ -5,7 +5,7 @@ import StatsCore
 
 // #3632: procs.end, procs.suspend, procs.resume and procs.background. An agent asks, the person answers, and what is done goes the
 // way of the window's own End (ProcessActions): there is no other way to a signal here. Each yes is for one program, known by its
-// number and its start, and for one act. What is refused is refused before anybody is asked, and looked at again after the yes (`consent`, which #3633 uses too).
+// number and its start, and for one act. What is refused is refused before anybody is asked, and looked at again after the yes.
 
 @MainActor
 enum ControlProcessActs {
@@ -18,51 +18,35 @@ enum ControlProcessActs {
     nonisolated static let step = Duration.milliseconds(100)
 
     static func run(_ action: ProcessAction, _ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
-        let signals = signals()
-        switch try await consent(registry, args, action, signals, { question(action, $0, isApp: $1, session: $2) }) {
-        case .none(let answer): return answer
-        case .given(let now, let all):
-            // No step between the last look and the act lets go of the main thread.
-            let (outcome, seen) = await act(action, now, all, signals)
-            return answer(now.id, outcome, seen ?? gone(now))
-        }
-    }
-
-    enum Outcome: String, CaseIterable { case done, unchanged, refused, gone, denied, unanswered }
-
-    /// What a question came to: the program and all others as they are after the yes, or the answer for the agent.
-    enum Consent { case given(ProcessRow, [ProcessRow]), none(ControlJSON) }
-
-    /// #3633: the one way to a yes, also for what only reads: refused before the question, asked, and looked at again.
-    /// `action`: whose refusals hold. `question`: of the program, whether it is an app, and the sentence about its session.
-    static func consent(_ registry: ControlRegistry, _ args: [String: ControlJSON], _ action: ProcessAction, _ signals: ProcessSignals,
-                        _ question: (ProcessRow, Bool, String?) -> PersonAsk) async throws -> Consent {
         let asked = try ProcessTarget(args)
         guard asked.started != nil else { throw ControlError("argument 'started' is missing") }
-        let caller = PersonAsk.Caller(registry, desk.person)
+        let signals = signals(), caller = PersonAsk.Caller(registry, desk.person)
         // Nothing of the person's programs is looked at for one who is refused anyway.
         if caller == .elsewhere { throw PersonAsk.Why.elsewhere.error }
         let (row, _, session) = try await look(asked, action, signals, registry.sessionFolders)
-        switch await desk.ask(question(row, signals.apps.isApp(row.id.pid), session), from: caller) {
+        let target = EndTarget(id: row.id, name: row.shownName)
+        func answer(_ outcome: Outcome, _ seen: String) -> ControlJSON {
+            .object(["pid": .number(Double(row.id.pid)), "started": .string(ProcessTarget.text(row.id)), "done": .bool(outcome == .done),
+                     "outcome": .string(outcome.rawValue), "seen": .string(OutsideText.shown(seen, max: 600))])
+        }
+        switch await desk.ask(question(action, row, isApp: signals.apps.isApp(row.id.pid), session: session), from: caller) {
         case .yes: break
-        case .no: return .none(answer(row.id, .denied, "the question was denied: nothing was done"))
-        case .unanswered: return .none(answer(row.id, .unanswered, "nobody answered within \(Int(PersonAskDesk.time)) seconds: nothing was done"))
+        case .no: return answer(.denied, "the question was denied: nothing was done")
+        case .unanswered: return answer(.unanswered, "nobody answered within \(Int(PersonAskDesk.time)) seconds: nothing was done")
         case .notAsked(let why): throw why.error
         }
 
-        guard signals.start(row.id.pid) == row.id.startedMicroseconds else { return .none(answer(row.id, .gone, gone(row))) }
+        let gone = "\(target.label) had ended before anything was done"
+        guard signals.start(row.id.pid) == row.id.startedMicroseconds else { return answer(.gone, gone) }
         let (now, all, _) = try await look(asked, action, signals, registry.sessionFolders)
-        guard now.id == row.id else { return .none(answer(row.id, .gone, gone(row))) }
-        guard !Task.isCancelled else { return .none(answer(row.id, .denied, "the caller has gone: nothing was done")) }
-        return .given(now, all)
+        // No step between these and the act lets go of the main thread.
+        guard now.id == row.id else { return answer(.gone, gone) }
+        guard !Task.isCancelled else { return answer(.denied, "the caller has gone: nothing was done") }
+        let (outcome, seen) = await act(action, now, all, signals)
+        return answer(outcome, seen ?? gone)
     }
 
-    static func answer(_ id: ProcessIdentity, _ outcome: Outcome, _ seen: String, _ more: [String: ControlJSON] = [:]) -> ControlJSON {
-        .object(["pid": .number(Double(id.pid)), "started": .string(ProcessTarget.text(id)), "done": .bool(outcome == .done),
-                 "outcome": .string(outcome.rawValue), "seen": .string(OutsideText.shown(seen, max: 600))].merging(more) { first, _ in first })
-    }
-
-    private static func gone(_ row: ProcessRow) -> String { "\(EndTarget(id: row.id, name: row.shownName).label) had ended before anything was done" }
+    enum Outcome: String, CaseIterable { case done, unchanged, refused, gone, denied, unanswered }
 
     // MARK: what is refused before the question, and again after the yes
 
@@ -102,9 +86,7 @@ enum ControlProcessActs {
         actions.take(rows, [])
         if let why = actions.obstacle(action, [row.id]) { return why }
         // The window lets the person end these after a question. An agent is not to ask for them.
-        // The path of a dch gives the sentence that the rest of Prosper has for it.
-        if holdsSessions(row, rows) { return KillProcessSupport.ruleRefusal(path: "/dch", isOfMacOS: { _ in false }, isOfProsper: { _ in false }) }
-        if let why = KillProcessSupport.ruleRefusal(path: row.path, isOfMacOS: { _ in false }, isOfProsper: ProcessBackgroundCalls.isOfProsper) { return why }
+        if let why = mustRun(row, rows) { return why }
         if let why = signals.suspendRefusal(pid) {
             let base = row.name.split(separator: "/").last.map(String.init) ?? row.name
             return KillProcessSupport.neededToResume[base] == nil ? why : "protected: \(ProcessText.shown(base))"
@@ -112,6 +94,14 @@ enum ControlProcessActs {
         if case .background(let on) = action, signals.isInBackground(pid) == on { return on ? "it is in the background already" : "it is not in the background" }
         return nil
     }
+
+    /// What holds sessions, and Prosper itself: no agent makes these stand still, not for the moments of a sample either (#3659).
+    static func mustRun(_ row: ProcessRow, _ rows: [ProcessRow]) -> String? {
+        // The path of a dch gives the sentence that the rest of Prosper has for it.
+        if holdsSessions(row, rows) { return KillProcessSupport.ruleRefusal(path: "/dch", isOfMacOS: { _ in false }, isOfProsper: { _ in false }) }
+        return KillProcessSupport.ruleRefusal(path: row.path, isOfMacOS: { _ in false }, isOfProsper: ProcessBackgroundCalls.isOfProsper)
+    }
+
 
     /// dch, what runs directly in it (the agent of a session), and all above it.
     private static func holdsSessions(_ row: ProcessRow, _ rows: [ProcessRow]) -> Bool {
@@ -133,13 +123,8 @@ enum ControlProcessActs {
         case .end, .restart, .lower: words = ("wants to end", "End")
         }
         let asked = EndQuestion(action: action, targets: [EndTarget(id: row.id, name: row.shownName)], refused: [], apps: isApp ? 1 : 0)
-        return PersonAsk(wants: words.wants, subject: row.name, after: after, facts: facts(row, session),
+        return PersonAsk(wants: words.wants, subject: row.name, after: after, facts: ["Process \(row.id.pid), running since \(since)."] + [session].compactMap { $0 },
                          place: row.path, warning: asked.warning, yes: words.yes)
-    }
-
-    static func facts(_ row: ProcessRow, _ session: String?) -> [String] {
-        let since = row.id.started.formatted(date: .abbreviated, time: .shortened)
-        return ["Process \(row.id.pid), running since \(since)."] + [session].compactMap { $0 }
     }
 
     // MARK: the act

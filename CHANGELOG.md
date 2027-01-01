@@ -303,8 +303,7 @@ tag from the now-released section and put it on the new top draft.
   folder, and which script a program runs. (#3643)
 - Agent Sessions: a shell pane that an agent opened closes by itself when its shell has ended. (#3642)
 - An agent can ask to start, stop, enable or disable one of your background jobs; you decide. (#3647)
-- Agents can ask which programs have a file open; for the open files of a program or a sample of what it does they ask
-  you first. (#3633)
+- Agents can see which programs have a file open, which files a program has open, and a sample of what it is doing. (#3633, #3659)
 - Process Inspector, Services: also the login items and background items of your apps, on or off, with a button to System Settings. (#3651)
 - Process Inspector, Network: with “Facts of All Programs” on, also the connections of other users' programs and of
   macOS. (#3650)

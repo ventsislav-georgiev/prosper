@@ -444,11 +444,11 @@ final class ControlProcessesReadsTests: XCTestCase {
     func testAllOfThemOnlyRead() {
         var r = ControlRegistry()
         ControlRegistry.registerProcesses(&r)
-        let names = Self.ofOne + ["procs.status", "procs.list", "files.signature", "files.users"]
+        let names = Self.ofOne + ["procs.status", "procs.list", "files.signature", "files.users", "procs.files", "procs.sample"]
         for name in names { XCTAssertEqual(r.commands[name]?.mutates, false, name) }
-        // #3632, #3633, #3647: these ask the person; ControlProcessActsTests, ControlProcessFilesTests and ControlJobActsTests have them.
-        XCTAssertEqual(r.commands.values.filter(\.mutates).map(\.name).sorted(), ["jobs.control", "procs.background", "procs.end", "procs.files", "procs.resume", "procs.sample", "procs.suspend"])
-        XCTAssertEqual(r.commands.count, names.count + 7)
+        // #3632, #3647: these ask the person; ControlProcessActsTests and ControlJobActsTests have them.
+        XCTAssertEqual(r.commands.values.filter(\.mutates).map(\.name).sorted(), ["jobs.control", "procs.background", "procs.end", "procs.resume", "procs.suspend"])
+        XCTAssertEqual(r.commands.count, names.count + 5)
     }
 }
 
