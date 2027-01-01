@@ -6,7 +6,7 @@ import SwiftUI
 struct ProcessLabFilesView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessLabFiles
-    static let filesVoice = "Filter the files by name or path", namesVoice = "Filter the names", textsVoice = "Filter the texts", headVoice = "Filter the parts and libraries"
+    static let filesVoice = "Filter the files by name or path", namesVoice = "Filter the names", textsVoice = "Filter the texts", headVoice = "Filter the parts and libraries", fixedVoice = "Filter the addresses"
     nonisolated static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 980 * scale, height: 680 * scale) }
     nonisolated static func smallestSize(scale: CGFloat) -> NSSize { NSSize(width: 760 * scale, height: 440 * scale) }
 
@@ -23,6 +23,10 @@ struct ProcessLabFilesView: View {
                     ProcessLabTextsHead(texts: model.texts) { title($0, $1) }
                     border
                     ProcessLabTextsView(texts: model.texts)
+                } else if model.page == .fixed {
+                    ProcessLabFixedHead(fixed: model.fixed, texts: model.texts) { title($0, $1) }
+                    border
+                    ProcessLabFixedView(fixed: model.fixed, texts: model.texts)
                 } else if model.page == .head {
                     ProcessLabHeadTop(head: model.head) { title($0, $1) }
                     border

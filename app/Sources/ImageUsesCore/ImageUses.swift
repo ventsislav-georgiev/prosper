@@ -143,6 +143,8 @@ struct ImageUsesLayout: Sendable {
         let start, end: UInt64
         let first: UInt32
         let segment: Int
+        /// Of a segment whose bytes are never run.
+        let isData: Bool
     }
 
     enum Use: Equatable, Sendable {
@@ -158,6 +160,8 @@ struct ImageUsesLayout: Sendable {
         /// Pointers may stand in it.
         let isData: Bool
         let isEncrypted: Bool
+        /// Its type says that the program puts imported addresses into it when it starts.
+        let isSlots: Bool
         var isCode: Bool { use == .code || use == .stubs }
     }
 
@@ -175,11 +179,13 @@ struct ImageUsesLayout: Sendable {
             let one = head.segments[number]
             // Its end was checked when the head was read. No program is so far up, and no sum near an address here can run over.
             guard one.size < UInt64(UInt32.max) - total, one.address + one.size <= 1 << 63 else { throw .tooLarge }
-            spans.append(Span(start: one.address, end: one.address + one.size, first: UInt32(total), segment: number))
+            spans.append(Span(start: one.address, end: one.address + one.size, first: UInt32(total), segment: number,
+                              isData: !one.access.contains(.run)))
             total += one.size
             for section in one.sections where section.size > 0 {
                 rooms.append(Room(start: section.address, end: section.address + section.size, use: Self.use(section),
-                                  isData: !one.access.contains(.run), isEncrypted: one.isEncrypted))
+                                  isData: !one.access.contains(.run), isEncrypted: one.isEncrypted,
+                                  isSlots: [6, 7, 0x10, 0x14].contains(section.flags & 0xFF)))
             }
         }
         (self.spans, self.total) = (spans, UInt32(total))
@@ -206,12 +212,16 @@ struct ImageUsesLayout: Sendable {
     }
 
     private static func last<T>(_ all: [T], _ isBefore: (T) -> Bool) -> T? {
+        let count = count(all, isBefore)
+        return count > 0 ? all[count - 1] : nil
+    }
+    private static func count<T>(_ all: [T], _ isBefore: (T) -> Bool) -> Int {
         var low = 0, high = all.count
         while low < high {
             let middle = low + (high - low) / 2
             if isBefore(all[middle]) { low = middle + 1 } else { high = middle }
         }
-        return low > 0 ? all[low - 1] : nil
+        return low
     }
 
     func span(of address: UInt64) -> Span? {
@@ -235,6 +245,26 @@ struct ImageUsesLayout: Sendable {
         guard !range.isEmpty, let span = span(of: range.lowerBound) else { return nil }
         let first = span.first + UInt32(range.lowerBound - span.start)
         return first..<span.first + UInt32(min(range.upperBound, span.end) - span.start)
+    }
+
+    /// The part of the range in all segments, from the first to the last one it touches.
+    func numbers(over range: ClosedRange<UInt64>) -> Range<UInt32> {
+        guard let low = spans.first(where: { $0.end > range.lowerBound }), let high = Self.last(spans, { $0.start <= range.upperBound }) else { return 0..<0 }
+        let first = low.first + UInt32(max(range.lowerBound, low.start) - low.start)        // both under `total`
+        return first..<max(first, high.first + UInt32(min(range.upperBound, high.end - 1) - high.start) + 1)
+    }
+
+    /// #3623: whether a place is data of the library's own, and up to which number the answer is the same. The rule: its segment is
+    /// never run as code, and its section holds no code, no texts (also no constant strings and no selectors' slots, which stand for
+    /// a text) and no slots of imported names. A place between the sections counts as its segment does.
+    func ownData(at number: UInt32) -> (isIt: Bool, end: UInt32) {
+        guard let span = Self.last(spans, { $0.first <= number }) else { return (false, .max) }
+        let address = span.start + UInt64(number - span.first), after = Self.count(rooms) { $0.start <= address }
+        let near = after < rooms.count ? min(span.end, rooms[after].start) : span.end
+        func until(_ end: UInt64) -> UInt32 { span.first + UInt32(end - span.start) }       // behind `address`, and not over the segment
+        guard after > 0, address < rooms[after - 1].end else { return (span.isData, until(near)) }
+        let room = rooms[after - 1], isText = [.texts, .wideTexts, .constantTexts, .selectors].contains(room.use)
+        return (span.isData && !room.isCode && !isText && !room.isSlots, until(min(near, room.end)))
     }
 
     func room(of address: UInt64) -> Room? {

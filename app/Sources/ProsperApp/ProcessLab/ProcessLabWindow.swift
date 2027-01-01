@@ -202,6 +202,9 @@ final class ProcessLabWindow {
         new.onClose = { [weak self] in self?.files = nil }
         files = new
         new.model.texts.uses = model.uses       // #3485
+        // #3623
+        new.model.fixed.own = model.own
+        new.model.fixed.onKeep = { [weak model] in model?.keepFixed($0, as: $1, of: $2) ?? "" }
         // #3443
         new.model.onGo = { [weak self] in self?.goTo($0) }
         new.model.nameSheet = { [weak own = model.own] in own?.sheet(for: $0, $1) }

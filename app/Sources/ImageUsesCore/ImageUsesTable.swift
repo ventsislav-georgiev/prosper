@@ -28,6 +28,13 @@ public struct ImageText: Equatable, Sendable, PointerMapPrivate {
     public var range: Range<UInt64> { address..<address + UInt64(length) }
 }
 
+/// #3623: a place in the data of a library that its code uses.
+public struct ImageDataTarget: Equatable, Sendable, PointerMapPrivate {
+    public let address: UInt64
+    /// Of all kinds, as `count(of:)` of this one address.
+    public let count: Int
+}
+
 /// What the first thing is that a function without a name uses.
 public enum ImageUsesHint: Equatable, Sendable, PointerMapPrivate {
     case text(ImageText)
@@ -119,6 +126,34 @@ public struct ImageUses: Sendable, PointerMapPrivate {
 
     public func users(of address: UInt64, from: Int = 0, limit: Int = 200) -> ImageUsesPage<ImageUse> {
         users(of: address..<max(address, address &+ 1), from: from, limit: limit)
+    }
+
+    /// #3623: the places in the library's own data (`ImageUsesLayout.ownData`) that code uses at least once, by address, each with all its
+    /// uses. What only pointers in the data lead to is left out, and so is a slot that an imported name fills. `from` is a `next` of the
+    /// same question. Each use is looked at once at most, and code and texts are stepped over.
+    public func dataTargets(in range: ClosedRange<UInt64> = 0...UInt64.max, least: Int = 1, from: Int = 0, limit: Int = 200) -> ImageUsesPage<ImageDataTarget> {
+        func target(_ at: Int) -> UInt32 { rows[Int(order[at])].target }
+        let numbers = layout.numbers(over: range), most = min(max(limit, 1), ImageUsesLimit.page)
+        let end = Self.first(order.count) { target($0) >= numbers.upperBound }
+        var at = max(from, Self.first(order.count) { target($0) >= numbers.lowerBound }), found: [ImageDataTarget] = []
+        var part = (isIt: false, end: UInt32(0))
+        while at < end, found.count < most {
+            let number = target(at)
+            if number >= part.end { part = layout.ownData(at: number) }
+            guard part.isIt else {
+                let here = at
+                at += Self.first(end - here) { target(here + $0) >= part.end }
+                continue
+            }
+            var count = 0, isOfCode = false
+            while at < end, target(at) == number {
+                if rows[Int(order[at])].kind != ImageUseKind.pointer.rawValue { isOfCode = true }
+                (count, at) = (count + 1, at + 1)
+            }
+            let address = layout.address(of: number)
+            if isOfCode, count >= least, importedName(at: address) == nil { found.append(ImageDataTarget(address: address, count: count)) }
+        }
+        return ImageUsesPage(rows: found, total: nil, next: at < end ? at : nil)
     }
 
     // MARK: What does this use

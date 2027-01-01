@@ -78,6 +78,9 @@ final class ProcessLabTextList: ObservableObject, ProcessLabRowsSource {
     var field: ProcessLabModel.Field?
     weak var pane: ProcessLabRowsPane?
 
+    /// #3623: another library, or other news of it.
+    var onRenew: () -> Void = {}
+
     private struct Question: Equatable { let key: ProcessLabLibrary.Key, shift: UInt64, text: String, sort: ProcessLabTextRows.Sort }
     private var asked: Question?, asking: ProcessLabFiles.Wanted?, turn = 0
     private var names: ProgramNames?, isSeen = false, watch: AnyCancellable?
@@ -128,10 +131,14 @@ final class ProcessLabTextList: ObservableObject, ProcessLabRowsSource {
         if isAsking { isAsking = false }
     }
 
+    /// #3623: as it is kept, so that it holds after a new start. nil: the files are not known.
+    func place(of address: UInt64) -> KeptPlace? { names?.modules?.place(of: address) }
+
     private func renew() {
         let new = module.map { uses.state(of: $0) } ?? .never
         if new != state { state = new }
         if uses.isOver != isOver { isOver = uses.isOver }
+        onRenew()
         ask()
     }
 

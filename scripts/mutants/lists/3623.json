@@ -1,0 +1,27 @@
+{
+  "entry": 3623,
+  "filter": "ImageUsesDataTests|ProcessLabFixedTests",
+  "mutants": [
+    {"name": "m1_a_code_target_is_listed", "file": "app/Sources/ImageUsesCore/ImageUses.swift",
+     "old": "return (span.isData && !room.isCode && !isText", "new": "return ((span.isData || room.isCode) && !isText",
+     "expect": "killed", "filter": "ImageUsesDataTests/testOnlyPlacesInTheDataAreListedWithAllTheirUses"},
+    {"name": "m2_the_slot_of_an_import_is_listed", "file": "app/Sources/ImageUsesCore/ImageUsesTable.swift",
+     "old": "count >= least, importedName(at: address) == nil {", "new": "count >= least {",
+     "expect": "killed", "filter": "ImageUsesDataTests/testOnlyPlacesInTheDataAreListedWithAllTheirUses"},
+    {"name": "m3_a_page_starts_one_late", "file": "app/Sources/ImageUsesCore/ImageUsesTable.swift",
+     "old": "return ImageUsesPage(rows: found, total: nil, next: at < end ? at : nil)", "new": "return ImageUsesPage(rows: found, total: nil, next: at < end ? at + 1 : nil)",
+     "expect": "killed", "filter": "ImageUsesDataTests/testPagesJoinWithoutAHoleOrADouble"},
+    {"name": "m4_values_are_read_for_all_rows", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFixed.swift",
+     "old": "places = seen.compactMap { row in target(row)", "new": "places = (0..<rowCount).compactMap { row in target(row)",
+     "expect": "killed", "filter": "ProcessLabFixedTests/testOnlyTheRowsInSightAreReadAndOnlyWhileTheyAre"},
+    {"name": "m5_late_rows_of_another_library_are_kept", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFixed.swift",
+     "old": "guard let self, self.turn == mine else { return }", "new": "guard let self else { return }",
+     "expect": "killed", "filter": "ProcessLabFixedTests/testALateAnswerOfTheLibraryBeforeCountsForNothing"},
+    {"name": "m6_late_values_of_another_library_are_kept", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFixed.swift",
+     "old": "        guard mine == readTurn else { return }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabFixedTests/testALateAnswerOfTheLibraryBeforeCountsForNothing"},
+    {"name": "m7_a_kept_row_lacks_its_library", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabFixed.swift",
+     "old": "texts.place(of: $0.address) ?? .address($0.address)", "new": "KeptPlace.address($0.address)",
+     "expect": "killed", "filter": "ProcessLabFixedTests/testAKeptRowHoldsAfterANewStart"}
+  ]
+}

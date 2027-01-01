@@ -12,7 +12,7 @@ final class ProcessLabFiles: ObservableObject {
     typealias Run = (@escaping @Sendable () -> Void) -> Void
     enum Stand: Equatable { case none, open, ended, closed }
     /// #3485: what is shown of the chosen file.
-    enum Page: String, CaseIterable { case names = "Names", texts = "Texts", head = "Head" }
+    enum Page: String, CaseIterable { case names = "Names", texts = "Texts", fixed = "Data", head = "Head" }
 
     /// The kinds of names as a person switches them.
     enum Switch: String, CaseIterable {
@@ -57,9 +57,12 @@ final class ProcessLabFiles: ObservableObject {
     /// In the names and paths of the files.
     @Published var filter = "" { didSet { if filter != oldValue { filterFiles(was: oldValue) } } }
     @Published private(set) var chosen: ProgramModule? { didSet { texts.follow(chosen, names); head.follow(chosen) } }
-    @Published var page = Page.names { didSet { if page != oldValue { head.see(page == .head) } } }
+    @Published var page = Page.names { didSet { if page != oldValue { head.see(page == .head); seeFixed() } } }
     /// #3485: the texts of the chosen file, and who uses what.
     let texts: ProcessLabTextList
+    /// #3623: the places in its data that its code uses.
+    let fixed: ProcessLabFixedList
+    private func seeFixed() { fixed.see(isVisible && page == .fixed) }
     /// #3505: what the head of the chosen file says.
     let head: ProcessLabHeadList
     @Published private(set) var chosenState = ProgramNamesState.notLoaded
@@ -105,6 +108,7 @@ final class ProcessLabFiles: ObservableObject {
         (self.session, self.locale, self.clock, self.now, self.run, namesOf) = (session, locale ?? session.locale, clock, now, run, names)
         list = PlainList(name: "loaded files", columns: Self.columns)
         texts = ProcessLabTextList(ProcessLabUses(session: session, locale: locale, run: run, names: names))
+        fixed = ProcessLabFixedList(texts, clock: clock)
         head = ProcessLabHeadList(locale: self.locale, run: run)
         list.isPrivate = true
         list.treeColumn = Column.name.rawValue
@@ -185,7 +189,7 @@ final class ProcessLabFiles: ObservableObject {
     // MARK: when it reads
 
     /// Something of the window can be seen. Covered, nothing is read and no timer runs.
-    var isVisible = false { didSet { if isVisible != oldValue { wake(); texts.see(isVisible) } } }
+    var isVisible = false { didSet { if isVisible != oldValue { wake(); texts.see(isVisible); seeFixed() } } }
 
     private func wake() {
         guard isVisible, stand == .open, let names, names.listState != .gone else {
@@ -469,7 +473,7 @@ final class ProcessLabFiles: ObservableObject {
         if let find = (responder as? PlainListTable)?.onFind { return find() }       // #3505: the files, or the page "Head"
         var view = responder as? NSView
         while let one = view, !(one is ProcessLabNamesPane || one is ProcessLabRowsPane) { view = one.superview }
-        guard let field = (view == nil ? filesField : view is ProcessLabRowsPane ? texts.field : namesField)?.view else { return }
+        guard let field = (view == nil ? filesField : view is ProcessLabRowsPane ? page == .fixed ? fixed.field : texts.field : namesField)?.view else { return }
         field.window?.makeFirstResponder(field)
     }
 
