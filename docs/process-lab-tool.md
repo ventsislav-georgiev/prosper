@@ -30,7 +30,7 @@ A build without a team (self-signed, ad hoc) trusts nobody, so there Process Lab
 
 Whoever makes a tool says what it may do with the program (`LabReach`): `lab` or `onlyReading`. Nothing has a default for it, and the word
 goes over the wire in the opening, before the question. One the tool does not know ends it, as any broken word does. Process Lab says
-`lab`, and for it nothing is different. Nothing in Prosper says `onlyReading` yet.
+`lab`, and for it nothing is different. The memory windows of the Process Inspector say `onlyReading` (#3561).
 
 With `onlyReading`:
 
@@ -41,6 +41,12 @@ With `onlyReading`:
 - `stop`, `cancel`, the end of the pipe and the end of the program do the same as in Process Lab, also while texts are looked for.
 
 This is the tool's own code. Its right, `com.apple.security.cs.debugger`, is the same in both, and macOS would allow changing too.
+
+In Prosper the Inspector never has the tool itself. `ProcessLabToolCalls.reader` makes it and hands over a `MemoryReading`, which has five
+functions and no word for changing. `ProcessMemoryDesk` has the one program that may be read: it opens nothing while its switch (Tools >
+Memory Contents) is off, while Process Lab has a program open, or for a second program. The lab may take the turn from it. The access
+ends with the program, the last memory window, a locked screen or another user in front, the switch, the Process Inspector, Prosper, or
+ten minutes without a call, which the tool counts. At a lock a look for texts that runs may finish, and nothing else is read.
 
 ### It ends after ten minutes without a call (#3560)
 

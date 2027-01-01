@@ -14,6 +14,7 @@ struct ProcessColumnLayer: View {
         case .toolbar: if let model = choice.model { ProcessToolbarEditorView(editor: choice.toolbar, frame: model.frame, close: { choice.close() }) }
         case .address: ProcessAddressCard(question: choice.address)
         case .helper: if let model = choice.model { ProcessHelperCard(helper: model.frame.helper, choice: choice) }
+        case .memory: if let model = choice.model { ProcessMemoryPanel(desk: model.frame.memory, choice: choice) }
         case nil: EmptyView()
         }
     }

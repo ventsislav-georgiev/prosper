@@ -29,6 +29,7 @@ final class ProcessInspectorWindow {
         shared.traces.tools = .live()
         shared.whois.tools = .live()
         shared.details.allFacts.goLive()
+        shared.details.memory.use(.live(), isOffered: ProcessLabGate.isOffered, isOn: Preferences.processInspectorMemory)       // #3561
         shared.lab = .shared
         return shared
     }()
@@ -327,6 +328,7 @@ final class ProcessInspectorWindow {
         }
         let model = makeModel()
         model.frame.helper = details.allFacts
+        model.frame.memory = details.memory
         model.history = details.history
         model.onReading = { [weak self, weak model] in
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }

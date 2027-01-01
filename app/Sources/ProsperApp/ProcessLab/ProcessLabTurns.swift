@@ -7,19 +7,26 @@ import Foundation
 @MainActor
 final class ProcessLabTurns {
     static let shared = ProcessLabTurns()
+    /// #3561
+    enum Owner { case lab, inspector }
 
-    private typealias Waiting = (leave: @MainActor () -> Void, begin: @MainActor (ProcessLabTurn) -> Void)
+    private typealias Waiting = (owner: Owner, leave: @MainActor () -> Void, begin: @MainActor (ProcessLabTurn) -> Void)
     /// `leave` of the one that has the turn.
-    private var holder: (number: Int, leave: @MainActor () -> Void)?
+    private var holder: (number: Int, owner: Owner, leave: @MainActor () -> Void)?
+    private weak var turn: ProcessLabTurn?
     private var waiting: Waiting?
     private var last = 0
 
+    /// #3561: Process Lab has a program open or asks for one. The Process Inspector looks here first: it takes nothing away from the
+    /// lab, and the lab may take it from the Inspector. Not a tool of the lab that was told to stop: for that one it waits.
+    var isTaken: Bool { waiting?.owner == .lab || holder?.owner == .lab && turn?.isLeaving == false }
+
     /// `begin`: with the turn, at once when nobody has it. `leave`: another one wants it. Whoever has it or waits for it is asked
     /// to end; the last one that came is the next.
-    func take(leave: @escaping @MainActor () -> Void, begin: @escaping @MainActor (ProcessLabTurn) -> Void) {
-        guard let holder else { return give((leave, begin)) }
+    func take(for owner: Owner = .lab, leave: @escaping @MainActor () -> Void, begin: @escaping @MainActor (ProcessLabTurn) -> Void) {
+        guard let holder else { return give((owner, leave, begin)) }
         let before = waiting
-        waiting = (leave, begin)
+        waiting = (owner, leave, begin)
         before?.leave()
         holder.leave()
     }
@@ -27,10 +34,11 @@ final class ProcessLabTurns {
     private func give(_ next: Waiting) {
         last += 1
         let mine = last
-        holder = (mine, next.leave)
-        next.begin(ProcessLabTurn { [weak self] in
+        let turn = ProcessLabTurn { [weak self] in
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.ended(mine) } }
-        })
+        }
+        (holder, self.turn) = ((mine, next.owner, next.leave), turn)
+        next.begin(turn)
     }
 
     private func ended(_ number: Int) {
@@ -62,4 +70,6 @@ final class ProcessLabTurn: @unchecked Sendable {
 
     /// Until the turn ends: a tool that was told to stop and hangs is ended hard by its client, so that one has to stay.
     func keep(_ one: AnyObject) { lock.withLock { if ended != nil { kept = one } } }
+    /// Told to stop, or over.
+    var isLeaving: Bool { lock.withLock { ended == nil || kept != nil } }
 }

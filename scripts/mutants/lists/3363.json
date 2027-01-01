@@ -15,7 +15,7 @@
      "old": "!= '{\"com.apple.security.cs.debugger\":true}' ]]", "new": "!= *'\"com.apple.security.cs.debugger\":true'* ]]",
      "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testThePreflightOfAReleaseLooksAtTheTool", "note": "exactly one right"},
     {"name": "m5_two_questions_at_once", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTurns.swift",
-     "old": "guard let holder else { return give((leave, begin)) }", "new": "guard let holder, last < 0 else { return give((leave, begin)) }",
+     "old": "guard let holder else { return give((owner, leave, begin)) }", "new": "guard let holder, last < 0 else { return give((owner, leave, begin)) }",
      "expect": "killed", "filter": "ProcessLabTurnsTests/testAnotherProgramIsAskedForOnlyWhenTheOlderToolIsGone", "note": "the second window lies on the first"},
     {"name": "m6_told_to_stop_counts_as_gone", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
      "old": "turn?.keep(self)", "new": "turn?.end()",

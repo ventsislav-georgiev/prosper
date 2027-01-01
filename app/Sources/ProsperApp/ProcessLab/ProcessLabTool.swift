@@ -41,10 +41,34 @@ struct ProcessLabToolCalls: Sendable {
         { choice, news in
             guard calls.check(choice) != nil else { return nil }
             return ProcessLabOpening(ask: { await calls.session(choice.id) }, clock: clock, turns: turns, news: news) { session, gone in
-                calls.check(choice).map {
-                    MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, reach: .lab, program: program, news, gone: gone)
-                }
+                calls.tool(choice, session, reach: .lab, program: program, news, gone)
             }
+        }
+    }
+
+    /// #3561: the same for the memory windows of the Process Inspector: another tool, started as only reading, and the Inspector gets
+    /// no more of it than a `MemoryReading`.
+    @MainActor static func reader(_ calls: ProcessLabToolCalls = ProcessLabToolCalls(), clock: ProcessLabClock = .live, turns: ProcessLabTurns = .shared,
+                                  program: String = ProcessLabToolCalls.program) -> ProcessMemoryDesk.Maker {
+        { choice, news, taken in
+            guard calls.check(choice) != nil else { return nil }
+            var made: ProcessLabOpening?
+            let reading = MemoryReading(news: news) { news in
+                made = ProcessLabOpening(ask: { await calls.session(choice.id) }, clock: clock, turns: turns, owner: .inspector, taken: taken, news: news) { session, gone in
+                    calls.tool(choice, session, reach: .onlyReading, program: program, news, gone)
+                }
+                return made
+            }
+            guard let reading, let made else { return nil }
+            return ProcessMemoryAccess(reading: reading, start: { made.start() }, stop: { made.stop() })
+        }
+    }
+
+    /// The one call that makes a tool. Whoever calls says what it may do.
+    @MainActor private func tool(_ choice: ProcessLabChoice, _ session: MemoryToolStart.Session, reach: MemoryToolStart.Reach, program: String,
+                                 _ news: @escaping @Sendable (MemoryNews) -> Void, _ gone: @escaping @Sendable () -> Void) -> (any MemoryTool)? {
+        check(choice).map {
+            MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, reach: reach, program: program, news, gone: gone)
         }
     }
 
@@ -64,21 +88,27 @@ final class ProcessLabOpening: MemoryTool, @unchecked Sendable {       // on the
     private var state = State.new, asking: Task<Void, Never>?, alarm: AnyObject?
     private let ask: @MainActor () async -> Session, clock: ProcessLabClock, turns: ProcessLabTurns, news: @Sendable (MemoryNews) -> Void
     private let make: Make
+    private let owner: ProcessLabTurns.Owner, taken: @MainActor () -> Void
     private var turn: ProcessLabTurn?, isLeaving = false
 
+    /// `taken`: another one wants the turn, and this tool is told to stop (#3561).
     /// nil: it is not the program that was chosen any more. `gone`: the tool's process has ended, or there never was one.
     typealias Make = @MainActor (_ session: Session, _ gone: @escaping @Sendable () -> Void) -> (any MemoryTool)?
 
-    @MainActor init(ask: @escaping @MainActor () async -> Session, clock: ProcessLabClock, turns: ProcessLabTurns, news: @escaping @Sendable (MemoryNews) -> Void,
-                    make: @escaping Make) {
+    @MainActor init(ask: @escaping @MainActor () async -> Session, clock: ProcessLabClock, turns: ProcessLabTurns, owner: ProcessLabTurns.Owner = .lab,
+                    taken: @escaping @MainActor () -> Void = {}, news: @escaping @Sendable (MemoryNews) -> Void, make: @escaping Make) {
         (self.ask, self.clock, self.turns, self.news, self.make) = (ask, clock, turns, news, make)
+        (self.owner, self.taken) = (owner, taken)
     }
 
     func start() {
         MainActor.assumeIsolated {
             guard case .new = state else { return }
             state = .waiting
-            turns.take(leave: { [weak self] in self?.stop() }, begin: { [weak self] in self?.begin($0) })
+            turns.take(for: owner, leave: { [weak self] in
+                self?.taken()
+                self?.stop()
+            }, begin: { [weak self] in self?.begin($0) })
         }
     }
 

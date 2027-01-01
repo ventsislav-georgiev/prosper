@@ -1012,6 +1012,7 @@ final class ProcessDetailWindows {
         didSet {
             stuck.extLive = extLive
             services.extLive = extLive
+            memory.isLive = extLive
             if !extLive { closeAll() }
             if !extLive { sessions.forget() }
         }
@@ -1053,6 +1054,8 @@ final class ProcessDetailWindows {
     let allFacts: ProcessHelperSwitch
     /// #3507: for the list of the main window too, so that there is one reader. It reads nothing before one of them shows it.
     let flows = ProcessFlowDesk()
+    /// #3561: whose memory may be read now, for all memory windows. Without the app's own tools it opens nothing.
+    let memory = ProcessMemoryDesk()
     init(allFacts: ProcessHelperSwitch = ProcessHelperSwitch(), windowBook: ProcessWindowBook = ProcessWindowBook()) {
         (self.allFacts, self.windowBook) = (allFacts, windowBook)
         helper = ProcessHelperPages(.of(allFacts.client))

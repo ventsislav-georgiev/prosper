@@ -287,6 +287,7 @@ enum Preferences {
         static let processInspectorSystemOrder = "processInspectorSystemOrder"
         static let processInspectorSystemInterval = "processInspectorSystemInterval"
         static let processInspectorHelper = "processInspectorHelper"
+        static let processInspectorMemory = "processInspectorMemory"
         static let processInspectorNotices = "processInspectorNotices"
         static let processInspectorKnownServices = "processInspectorKnownServices"
         static let processInspectorSearchEngine = EngineSettings.Key.processInspectorSearchEngine
@@ -2063,6 +2064,13 @@ enum Preferences {
         set {
             if let newValue { defaults.set(newValue.stored, forKey: Keys.processInspectorHelper) } else { defaults.removeObject(forKey: Keys.processInspectorHelper) }
         }
+    }
+
+    /// #3561: the switch of Memory Contents in the Process Inspector. Off at first. It opens nothing: the person is asked for each program.
+    /// No Settings pane, no control channel and no sync has it.
+    static var processInspectorMemory: Bool {
+        get { defaults.bool(forKey: Keys.processInspectorMemory) }
+        set { defaults.set(newValue, forKey: Keys.processInspectorMemory) }
     }
 
     /// #3442: which notices of programs and services come, and their rules. Per Mac; no control channel has them.

@@ -223,7 +223,8 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(Set(ImportScan.modules(in: door)), ["Foundation", "ProcessMemoryCore", "ProcessMemoryToolAppSide", "ProsperEngineKernel", "StatsCore"])
         XCTAssertEqual(count("MemoryToolStart.make(", door), 1)
         XCTAssertFalse(door.contains("MemoryToolClient"))
-        XCTAssertEqual(count("session: session, reach: .lab, program: program", door), 1, "#3559: what it may do is said here")
+        // #3561: the door makes two kinds, and each maker says which: the lab's, and the one of the memory windows, which can only read.
+        for reach in [".lab", ".onlyReading"] { XCTAssertEqual(count("calls.tool(choice, session, reach: \(reach), program: program, news, gone)", door), 1, "#3559: what it may do is said here") }
         let start = try XCTUnwrap(sources("ProcessMemoryToolAppSide")["MemoryToolStart.swift"])
         XCTAssertEqual(count("            news(said(event, session))\n", start), 1, "#3426: every word of the tool goes through it")
         // "ProcessLabWindowButtons" opens nothing. Simple: the usual \b sees one word in "ProcessLabWindow.themedIdentifier".
@@ -238,7 +239,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         XCTAssertEqual(callers, ["AppDelegate.swift", "ControlExtensions.swift", "ProcessInspectorWindow.swift", "RunnerPanel.swift"])
         XCTAssertEqual(count("ProcessLabGate", try XCTUnwrap(app["ControlExtensions.swift"])), 1, "its id, to keep agents out")
         XCTAssertEqual(app.values.map { count("ProcessLabToolCalls.isThere(", $0) }.reduce(0, +), 1, "asked in one place")
-        XCTAssertEqual(app.values.map { count("ProcessLabGate.isOffered", $0) }.reduce(0, +), 2, "at the start, and in a comment")
+        XCTAssertEqual(app.values.map { count("ProcessLabGate.isOffered", $0) }.reduce(0, +), 3, "at the start, in a comment, and #3561: for the menu entry of the memory windows, which need the same tool")
         XCTAssertFalse(try XCTUnwrap(app["ProcessLabWindow.swift"]).contains("static let shared"))
         let repo = Self.appDir.deletingLastPathComponent()
         let root = try String(contentsOf: repo.appendingPathComponent("Package.swift"), encoding: .utf8)

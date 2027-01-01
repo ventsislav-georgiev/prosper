@@ -4,7 +4,7 @@ import Foundation
 /// the columns; it publishes nothing at a refresh.
 @MainActor
 final class ProcessColumnChoice: ObservableObject {
-    enum Panel { case chooser, naming, sets, colours, toolbar, address, helper }
+    enum Panel { case chooser, naming, sets, colours, toolbar, address, helper, memory }
 
     @Published private(set) var panel: Panel?
     @Published var filter = ""
@@ -84,6 +84,8 @@ final class ProcessColumnChoice: ObservableObject {
 
     /// #3202
     func openHelper() { open(.helper) }
+    /// #3561
+    func openMemory() { open(.memory) }
 
     /// #3180
     func openAddress(_ tool: ProcessNetTool) {

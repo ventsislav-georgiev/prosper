@@ -1,0 +1,78 @@
+{
+ "entry": 3561,
+ "filter": "ProcessMemoryDeskTests",
+ "mutants": [
+  {
+   "name": "a-late-yes-of-an-earlier-opening-counts",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
+   "old": "        guard let opening, opening.number == number else { return }\n",
+   "new": "        guard let opening else { return }\n",
+   "filter": "ProcessMemoryDeskTests/testStopAndCancelWhileItAsksAndAYesAfterIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-lock-does-not-stop-the-tool",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
+   "old": "        if finishes, state == .open, ending.access.reading.isLooking {",
+   "new": "        if finishes, state == .open {",
+   "filter": "ProcessMemoryDeskTests/testALockWhileItAsksAndWhileItIsOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "a-kept-reader-reads-after-the-lock",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
+   "old": "        ending.access.reading.endAccess()\n",
+   "new": "",
+   "filter": "ProcessMemoryDeskTests/testALockWhileTextsAreLookedForLetsThatFinishAndNothingElse",
+   "expect": "killed"
+  },
+  {
+   "name": "what-finishes-never-ends",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
+   "old": "            if !access.reading.isLooking { letGo() }\n",
+   "new": "",
+   "filter": "ProcessMemoryDeskTests/testALockWhileTextsAreLookedForLetsThatFinishAndNothingElse",
+   "expect": "killed"
+  },
+  {
+   "name": "the-inspector-takes-the-turn-of-the-lab",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
+   "old": "        if tools.turns.isTaken { return Self.labHasOne }\n",
+   "new": "",
+   "filter": "ProcessMemoryDeskTests/testTheInspectorTakesNothingFromTheLab",
+   "expect": "killed"
+  },
+  {
+   "name": "a-leaving-tool-of-the-lab-counts-as-open",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTurns.swift",
+   "old": "holder?.owner == .lab && turn?.isLeaving == false }",
+   "new": "holder?.owner == .lab }",
+   "filter": "ProcessMemoryDeskTests/testTheInspectorTakesNothingFromTheLab",
+   "expect": "killed"
+  },
+  {
+   "name": "switched-off-it-stays-open",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryDesk.swift",
+   "old": "        if !new { end(.off) }\n",
+   "new": "",
+   "filter": "ProcessMemoryDeskTests/testSwitchedOffWhileItAsksAndWhileItIsOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-door-makes-the-reader-as-the-labs",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
+   "old": "calls.tool(choice, session, reach: .onlyReading,",
+   "new": "calls.tool(choice, session, reach: .lab,",
+   "filter": "ProcessMemoryReachTests/testOnlyTheDoorMakesAReaderAndAsOnlyReading",
+   "expect": "killed"
+  },
+  {
+   "name": "the-entry-is-there-without-the-tool",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+   "old": "(model.frame.memory.isOffered ? [.command(.memoryContents)] : [])",
+   "new": "[.command(.memoryContents)]",
+   "filter": "ProcessInspectorMemoryPanelTests/testABuildWithoutTheToolHasNoEntry",
+   "expect": "killed"
+  }
+ ]
+}

@@ -46,6 +46,8 @@ enum ProcessCommand: Hashable {
     case tipArguments
     /// #3202: only in a build that has the helper.
     case allFacts
+    /// #3561: only in a build that has the memory tool.
+    case memoryContents
     /// #3538
     case fullScreen
     /// #3543: see `ProcessEndRule`; this many seconds.
@@ -172,6 +174,7 @@ enum ProcessCommand: Hashable {
         case .allFacts:
             let state = model.frame.helper.state
             return Look(title: ProcessHelperSwitch.title + (state.canTurnOff ? "" : "\u{2026}"), tip: state.tip, symbol: ProcessHelperSwitch.symbol, isEnabled: !state.isBusy, isOn: state.isOn)
+        case .memoryContents: return Look(title: ProcessMemoryPanel.title + "\u{2026}", tip: ProcessMemoryPanel.tip, isOn: model.frame.memory.isOn)
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
         case .forceEnd: return ending("Force End", "end the selected programs at once (\u{2325}\u{2318}\u{232B})", "exclamationmark.octagon")
         case .details:
@@ -251,6 +254,7 @@ enum ProcessCommand: Hashable {
         case .whois: model.choice.openAddress(.whois)
         case .opacity(let percent): frame.change { $0.opacity = percent }
         case .allFacts: if frame.helper.state.canTurnOff { frame.helper.turnOff() } else { model.choice.openHelper() }
+        case .memoryContents: model.choice.openMemory()
         case .activityMonitor:
             frame.services.actions.forget(ProcessActivityMonitor.noteID)
             frame.openActivityMonitor { [weak model] in
@@ -304,7 +308,11 @@ struct ProcessMenu {
     /// #3148: the View menu has the options of the tab Services while that is shown.
     @MainActor
     func entries(in model: ProcessInspectorModel) -> [Entry] {
-        if name == "Tools", model.frame.helper.state != .absent { return entries + [.line, .command(.allFacts)] }     // #3202
+        if name == "Tools" {
+            let more = (model.frame.helper.state != .absent ? [Entry.command(.allFacts)] : [])     // #3202
+                + (model.frame.memory.isOffered ? [.command(.memoryContents)] : [])     // #3561
+            return more.isEmpty ? entries : entries + [.line] + more
+        }
         if name == "View", model.frame.isOnNetwork { return NetworkOption.allCases.map { .command(.network($0)) } + [.line] + entries }     // #3374
         return name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [Self.groupings, .line] + entries : entries
     }

@@ -121,6 +121,8 @@ final class ProcessFrame: ObservableObject {
     let hover = ProcessHover()
     /// #3202: the facts of all programs. The window sets the one of the app before its views are made; without it there is none.
     var helper = ProcessHelperSwitch()
+    /// #3561: likewise; without the one of the app the menu has no entry.
+    var memory = ProcessMemoryDesk()
     /// #3150
     let finder = ProcessWindowFinder()
     /// #3167
