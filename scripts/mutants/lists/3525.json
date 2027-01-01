@@ -1,0 +1,33 @@
+{
+  "entry": 3525,
+  "filter": "InstructionFindTests|ProcessLabCodeFindTests",
+  "mutants": [
+    {"name": "m1_an_overlapping_start_is_lost", "file": "app/Sources/InstructionLines/CodeFind.swift",
+     "old": "found.append(CodeFindHit(last))", "new": "found.append(CodeFindHit(last)); fitting = 0",
+     "expect": "killed", "filter": "InstructionFindTests/testAnOverlappingStartIsNotLost"},
+    {"name": "m2_a_hit_over_the_border_is_lost", "file": "app/Sources/InstructionLines/CodeFind.swift",
+     "old": "rest = Array(bytes[min(offset, bytes.count)...])", "new": "rest = []",
+     "expect": "killed", "filter": "InstructionFindTests/testAHitOverTheBorderOfAPieceIsFoundOnce"},
+    {"name": "m3_case_counts", "file": "app/Sources/InstructionLines/CodeFind.swift",
+     "old": "out.append((0x41...0x5A).contains(byte) ? byte | 0x20 : byte)", "new": "out.append(byte)",
+     "expect": "killed", "filter": "InstructionFindTests/testNeitherCaseNorBlanksCount"},
+    {"name": "m4_the_start_sign_is_ignored", "file": "app/Sources/InstructionLines/CodeFind.swift",
+     "old": "if !isStart { stay(0) }", "new": "stay(0)",
+     "expect": "killed", "filter": "InstructionFindTests/testTheSigns"},
+    {"name": "m5_an_older_answer_is_shown", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodeFind.swift",
+     "old": "await Self.piece(range, walk, source) }\n                guard turn == mine, !Task.isCancelled else { return }", "new": "await Self.piece(range, walk, source) }",
+     "expect": "killed", "filter": "ProcessLabCodeFindTests/testAnOlderAnswerIsNeverShown"},
+    {"name": "m6_the_limit_is_not_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodeFind.swift",
+     "old": "finish(walk.isFull ?", "new": "finish(walk.count < 0 ?",
+     "expect": "killed", "filter": "ProcessLabCodeFindTests/testTheLimitIsSaid"},
+    {"name": "m7_unreadable_parts_are_not_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodeFind.swift",
+     "old": "return (walk.unread > 0 ?", "new": "return (walk.unread < 0 ?",
+     "expect": "killed", "filter": "ProcessLabCodeFindTests/testWhatCannotBeReadIsSaid"},
+    {"name": "m8_stop_is_not_heard", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodeFind.swift",
+     "old": "let walk = walk\n        forget()\n        finish(walk.map", "new": "let walk = walk\n        finish(walk.map",
+     "expect": "killed", "filter": "ProcessLabCodeFindTests/testStop"},
+    {"name": "m9_a_double_click_goes_to_the_second_line", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabCodeFind.swift",
+     "old": "code.show(hits[row].address)", "new": "code.show(hits[row].address &+ 4)",
+     "expect": "killed", "filter": "ProcessLabCodeFindTests/testItGoesThereAndBackComesBack"}
+  ]
+}

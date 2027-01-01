@@ -33,6 +33,8 @@ struct ProcessLabRowsView: NSViewRepresentable {
     let turn: Int
     /// ThemeStore.generation
     let generation: Int
+    /// #3525: another number when rows came behind the others, or cells have other texts. What is chosen and the place stay.
+    var more = 0
     var made: (ProcessLabRowsPane) -> Void = { _ in }
 
     func makeNSView(context: Context) -> ProcessLabRowsPane {
@@ -42,7 +44,7 @@ struct ProcessLabRowsView: NSViewRepresentable {
     }
     func updateNSView(_ view: ProcessLabRowsPane, context: Context) {
         view.look(at: generation)
-        view.show(turn)
+        view.show(turn, more: more)
     }
 }
 
@@ -50,7 +52,7 @@ final class ProcessLabRowsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     let scroll = ProcessScrollView(), table = PlainListTable()
     private weak var source: (any ProcessLabRowsSource)?
     private let columns: [ProcessLabRowsColumn]
-    private var look = ProcessTableLook(generation: -1), turn: Int?
+    private var look = ProcessTableLook(generation: -1), turn: Int?, more = 0
     /// Shows a sheet; a test takes it instead.
     var present: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
 
@@ -133,8 +135,20 @@ final class ProcessLabRowsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         table.headerView?.needsDisplay = true
     }
 
-    func show(_ new: Int) {
-        guard new != turn else { return }
+    func show(_ new: Int, more: Int = 0) {
+        let hasMore = more != self.more
+        self.more = more
+        guard new != turn else {
+            if hasMore {
+                // At once: new rows would come in slowly, again with each piece.
+                NSAnimationContext.runAnimationGroup { context in
+                    (context.duration, context.allowsImplicitAnimation) = (0, false)
+                    table.noteNumberOfRowsChanged()
+                }
+                renew()
+            }
+            return
+        }
         turn = new
         let sort = source?.rowSort
         for (own, column) in zip(table.tableColumns, columns) {

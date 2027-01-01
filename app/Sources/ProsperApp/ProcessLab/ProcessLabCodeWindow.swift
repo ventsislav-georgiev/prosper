@@ -11,6 +11,8 @@ final class ProcessLabCodeWindow {
     private(set) var window: NSWindow?
     private var observers: [any NSObjectProtocol] = []
     var onClose: () -> Void = {}
+    /// #3525: the small window that finds instructions, one for this window.
+    private(set) var finder: ProcessLabCodeFindWindow?
 
     // Seams, as those of the window of Process Lab.
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
@@ -20,7 +22,18 @@ final class ProcessLabCodeWindow {
         if !window.setFrameUsingName(ProcessLabCodeWindow.frameName) { window.centerOnScreen() }
     }
 
-    init(_ model: ProcessLabCode) { self.model = model }
+    var makeFinder: (ProcessLabCodeFind) -> ProcessLabCodeFindWindow = { ProcessLabCodeFindWindow($0) }
+    /// Brings the first one to sight under the second one, which keeps the keys.
+    var order: (NSWindow, NSWindow) -> Void = { window, over in
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.order(.below, relativeTo: over.windowNumber)
+    }
+
+    init(_ model: ProcessLabCode) {
+        self.model = model
+        model.showFind = { [weak self] in self?.showFinder() }
+        model.raise = { [weak self] in if let self, let window, let over = finder?.window { order(window, over) } }
+    }
 
     static func live(_ lab: ProcessLabModel) -> ProcessLabCodeWindow {
         ProcessLabCodeWindow(ProcessLabCode(session: lab.session, own: lab.own, widths: Preferences.processLabCodeWidths, keepWidths: { Preferences.processLabCodeWidths = $0 }))
@@ -44,12 +57,25 @@ final class ProcessLabCodeWindow {
 
     func close() { window?.close() }
 
+    private func showFinder() {
+        guard window != nil else { return }
+        if let finder { return finder.show() }
+        let new = makeFinder(model.openFind())
+        new.onClose = { [weak self] in
+            self?.finder = nil
+            self?.model.closeFind()
+        }
+        finder = new
+        new.show()
+    }
+
     private func look() { if let window { model.isVisible = !isCovered(window) } }
 
     private func closed() {
         guard let window else { return }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
+        finder?.close()
         model.close()
         self.window = nil
         DockPolicy.windowDidHide(window)

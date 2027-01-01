@@ -90,6 +90,7 @@ enum ProcessLabCodeMenu {
     static func ways(_ model: ProcessLabCode) -> NSMenu {
         let menu = empty(), isOn = !model.lines.isEmpty, isLive = isOn && !model.isOld
         add("Go to Address\u{2026}", menu, model.stand == .open, key: "g", .command) { [weak model] in model?.typeAddress() }
+        add(ProcessLabCodeFind.menuTitle, menu, model.stand == .open, key: "f", .command, "Looks for instructions by their text and lists them") { [weak model] in model?.showFind() }
         add("Follow", menu, isLive && model.chosen.flatMap(ProcessLabCode.goal) != nil, key: " ", [], "Goes where the chosen line leads (also a double click)") { [weak model] in model?.follow() }
         add("Back", menu, !model.back.isEmpty && !model.isOld, key: "[", .command) { [weak model] in model?.goBack() }
         add("Forward", menu, !model.forward.isEmpty && !model.isOld, key: "]", .command) { [weak model] in model?.goForward() }

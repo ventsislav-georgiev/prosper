@@ -45,7 +45,7 @@ final class ProcessLabCode: ObservableObject {
     @Published private(set) var info = ""
     @Published private(set) var back: [Place] = []
     @Published private(set) var forward: [Place] = []
-    @Published var addresses = Addresses.names { didSet { if addresses != oldValue { arrange(); onChange() } } }
+    @Published var addresses = Addresses.names { didSet { if addresses != oldValue { arrange(); onChange(); find?.renew() } } }
 
     // What is drawn. Not published: it changes while the window is laid out.
     private(set) var rows: [Row] = [], lines: [CodeLine] = [], arrows: [CodeArrow] = [], selection: Selection?
@@ -112,7 +112,10 @@ final class ProcessLabCode: ObservableObject {
         }.store(in: &watches)
         // Both are told a moment before they stand there.
         session.$namesTurn.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.namesCame() } }.store(in: &watches)
-        own.$names.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.compute() } }.store(in: &watches)
+        own.$names.dropFirst().sink { [weak self] _ in DispatchQueue.main.async {
+            self?.compute()
+            self?.find?.renew()
+        } }.store(in: &watches)
         session.$state.removeDuplicates().sink { [weak self] state in
             self?.follow(state)
             DispatchQueue.main.async { [weak self] in self?.settle() }
@@ -163,6 +166,7 @@ final class ProcessLabCode: ObservableObject {
         goTo.leave()
         stand = .over
         compute()
+        find?.over()
     }
 
     /// The lines go too.
@@ -173,6 +177,7 @@ final class ProcessLabCode: ObservableObject {
         (rows, lines, above, arrows, labels, shownLines, selection, top, program) = ([], [], [], [], [], 0, nil, nil, "")
         (back, forward, info, wantsRegions, areFresh, isLooking, beats) = ([], [], "", true, false, false, 0)
         say(nil)
+        find?.clear()
     }
 
     /// Without a word of the session yet: it says the reason a moment later.
@@ -200,6 +205,7 @@ final class ProcessLabCode: ObservableObject {
             compute()
             pump()
         } else if !isReadElsewhere() { loaded?.leave() }
+        find?.look()
     } } }
     private func asks(_ text: String) { own.set(.code, isVisible: isVisible && !text.allSatisfy(\.isWhitespace)) }
 
@@ -276,6 +282,7 @@ final class ProcessLabCode: ObservableObject {
         if modules?.number != memory.kinds.modules?.number || isUnreadable != memory.kinds.isUnreadable { memory.kinds = ProcessLabCodeKinds(modules, isUnreadable: isUnreadable) }
         start()
         compute()
+        find?.renew()
         pump()
     }
 
@@ -687,6 +694,35 @@ final class ProcessLabCode: ObservableObject {
         }
     }
 
+    // MARK: find (#3525)
+
+    /// While its window is open.
+    private(set) var find: ProcessLabCodeFind?
+    var showFind: () -> Void = {}, raise: () -> Void = {}
+    var makeFind: (ProcessLabCode) -> ProcessLabCodeFind = { ProcessLabCodeFind($0) }
+    func openFind() -> ProcessLabCodeFind {
+        if let find { return find }
+        let new = makeFind(self)
+        find = new
+        return new
+    }
+    func closeFind() {
+        find?.clear()
+        find = nil
+    }
+    /// What it looks through. nil: there is nothing yet, or no more.
+    var ground: (source: any ProcessLabBytesMemory, top: UInt64, kinds: ProcessLabCodeKinds, names: ProcessLabCodeNames)? {
+        guard stand == .open, let source, let top else { return nil }
+        return (source, top, memory.kinds, names)
+    }
+    /// What this window reads goes first.
+    func calm() async { while !Task.isCancelled, let last = reading ?? copying { await last.value } }
+    /// Of the function an address lies in, or the nearest name before it.
+    func functionName(at address: UInt64) -> String? {
+        let start = names.function(at: address)?.lowerBound ?? address
+        return names.name(near: start).flatMap { $0.name.isEmpty ? nil : ImageReadable.shown(ImageReadable.text($0.name)) }
+    }
+
     /// For the rows: nothing is on its way.
     var isIdle: Bool { reading == nil && copying == nil && !isLooking }
 
@@ -700,6 +736,7 @@ final class ProcessLabCode: ObservableObject {
         case "]": goForward()
         case "g", "l": if !event.isARepeat { typeAddress() }
         case ";": if !event.isARepeat { writeNote() }
+        case "f": if !event.isARepeat { showFind() }
         default: return false
         }
         return true

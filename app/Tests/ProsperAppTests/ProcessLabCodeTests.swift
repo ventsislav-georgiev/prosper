@@ -354,7 +354,7 @@ final class ProcessLabCodeTests: XCTestCase {
         try choose(s, 0x404)
         XCTAssertEqual(ProcessLabCodeMenu.menu(s.model).items.first { $0.title == "Keep" }?.isEnabled, false)
         let ways = ProcessLabCodeMenu.ways(s.model).items.filter { !$0.isSeparatorItem }
-        XCTAssertEqual(ways.map(\.title), ["Go to Address\u{2026}", "Follow", "Back", "Forward", "Previous Function", "Next Function", "Start of Function", "End of Function",
+        XCTAssertEqual(ways.map(\.title), ["Go to Address\u{2026}", "Find Instructions\u{2026}", "Follow", "Back", "Forward", "Previous Function", "Next Function", "Start of Function", "End of Function",
                                            "Line Up", "Line Down", "Page Up", "Page Down"])
         XCTAssertTrue(ways.allSatisfy { !$0.keyEquivalent.isEmpty }, "each with its key")
         XCTAssertEqual(ways.first?.keyEquivalent, "g")
