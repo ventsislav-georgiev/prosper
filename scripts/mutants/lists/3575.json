@@ -1,0 +1,21 @@
+{
+  "entry": 3575,
+  "filter": "ProcessGraphSwitchTests",
+  "mutants": [
+    {"name": "m1_a_core_without_its_value_has_no_name", "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoCores.swift",
+     "old": "ProcessGraphStyle.shown.hasText ? lines : text.name(core)", "new": "ProcessGraphStyle.shown.hasText ? lines : []",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testTheSummaryAndACoreKeepTheirNamesAndLoseTheirValues", "note": "QA, n2; drawn into a picture of the row"},
+    {"name": "m2_the_sentence_about_older_values_goes", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+     "old": "        let corner = hasText || data.cornerSaysWhy ? drawCorner() : .null", "new": "        let corner = hasText ? drawCorner() : .null",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testASentenceAboutOlderValuesStaysAndAValueGoes", "note": "QA, n3; drawn into a picture of the row"},
+    {"name": "m3_a_value_after_a_lost_ping_is_a_sentence", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPingModel.swift",
+     "old": "        graph.cornerSaysWhy = false         // it is the graph of the ping before\n", "new": "",
+     "expect": "killed", "filter": "ProcessPingWindowTests/testNumbersPauseAndGoOn", "note": "fake sockets"},
+    {"name": "m4_an_answer_does_not_set_it_back", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+     "old": "        if isStuck { isStuck = false }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabLargeWriteTests/testAToolThatHangsLetsTheLabCloseUntilItAnswers", "note": "sec-1, w1; a made-up tool"},
+    {"name": "m5_the_closed_lab_waits_once_more", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+     "old": "        if isStuck { session.writeEnded(self) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabLargeWriteTests/testClosingTheLabEndsAToolThatHangsAtOnce", "note": "a made-up tool, the clock of the row"}
+  ]
+}

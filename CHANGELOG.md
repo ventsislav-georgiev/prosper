@@ -248,6 +248,8 @@ tag from the now-released section and put it on the new top draft.
 - Extensions: turning JSON into a table and back now counts toward the budget and the memory of a call and can be
   stopped, so a very large text, or one made to be slow, ends with an error instead of holding Prosper up. Ordinary
   JSON gives the same values as before. (#3572)
+- With the text in the graphs switched off, each core's graph keeps its name, and a graph that gets no new values
+  still says why. (#3575)
 
 ## v2.215.0
 

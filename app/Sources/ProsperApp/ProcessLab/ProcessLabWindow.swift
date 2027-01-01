@@ -384,7 +384,9 @@ final class ProcessLabWindow {
         new.show()
     }
     /// #3571: while it writes or puts back, the sheet comes to the front: its Cancel is the way out, and it says how that went.
+    /// #3575: unless the tool does not answer: then closing is the way out.
     private func mayCloseWriting() -> Bool {
+        if writing?.sheet.model.isStuck == true { return true }
         guard let writing, writing.sheet.model.isAtWork else { return true }
         if let over = writing.sheet.sheetParent ?? (writing.isOfBytes ? bytes?.window : regions?.window) { present(over) }
         return false

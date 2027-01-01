@@ -399,10 +399,12 @@ final class ProcessPingWindowTests: XCTestCase {
         try r.ping(after: 10)
         try r.ping(after: 20)
         XCTAssertEqual(model.graph.corner, "20.00 ms")
+        XCTAssertFalse(model.graph.cornerSaysWhy)
         XCTAssertEqual(model.status, "It answers.")
         XCTAssertEqual(r.text("Pings lost", model), "0 (0%)")
         try r.ping(.none)
         XCTAssertEqual(model.graph.corner, "No answer")
+        XCTAssertTrue(model.graph.cornerSaysWhy)        // #3575
         XCTAssertEqual(model.status, "No answer within a second.")
         func texts() -> [String] { model.numbers.columns.joined().map(\.text) }
         XCTAssertEqual(texts(), ["15.00 ms", "10.00 ms", "20.00 ms", "3", "1 (33.3%)", "5.00 ms"], "a lost one is in no time")
@@ -417,6 +419,7 @@ final class ProcessPingWindowTests: XCTestCase {
         r.advance()
         try r.ping(after: 30)
         XCTAssertEqual(r.net.sockets.count, 2)
+        XCTAssertFalse(model.graph.cornerSaysWhy, "a value again")
         XCTAssertEqual(texts(), ["20.00 ms", "10.00 ms", "30.00 ms", "4", "1 (25.0%)", "8.16 ms"])
         model.copy()
         defer { Pasteboard.general.clearContents() }
@@ -430,6 +433,7 @@ final class ProcessPingWindowTests: XCTestCase {
         try r.ping(.unreachable(by: "192.0.2.1"))
         XCTAssertEqual(model.status, "192.0.2.1 says: The computer cannot be reached.")
         XCTAssertEqual(model.graph.corner, "Unreachable")
+        XCTAssertTrue(model.graph.cornerSaysWhy)
         XCTAssertEqual(model.graph.samples.last?.lost, model.status)
         XCTAssertEqual(r.text("Pings lost", model), "1 (50.0%)")
         XCTAssertEqual(model.numbers.columns.count, 2)

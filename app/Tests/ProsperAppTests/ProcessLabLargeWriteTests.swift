@@ -817,6 +817,94 @@ final class ProcessLabLargeWriteTests: XCTestCase {
         XCTAssertEqual(s.rig.tools.count, 2)
     }
 
+    // MARK: #3575: the tool hangs
+
+    /// What waits for the answer of the tool.
+    private func alarm(_ s: Stage) -> LabSessionRig.Beat? { s.rig.alarms.last { $0.seconds == ProcessLabSession.patience } }
+    /// As `longWindow`, its write begun: from this question on the tool answers none while `hangs`. `asked`: may the lab be closed, at each later one.
+    private func hanging(from first: Int = 2, label: String = #function) async throws -> (s: Stage, lab: ProcessLabWindow, m: ProcessLabLargeWrite, window: ProcessLabNSWindow, hangs: Shared<Bool>, asked: Shared<[Bool]>) {
+        let (s, lab, m) = try await longWindow(label), window = try XCTUnwrap(lab.window as? ProcessLabNSWindow), hangs = Shared(true), asked = Shared<[Bool]>([]), hands = s.hands
+        m.announce = { hands.said.append($0) }
+        hands.before = { number in
+            guard number >= first else { return false }
+            if !hangs.value { asked.value.append(window.windowShouldClose(window)) }
+            return hangs.value
+        }
+        XCTAssertTrue(m.canWrite)
+        m.enter()
+        await eventually(s, "the tool is asked and hangs") { hands.changes >= first }
+        return (s, lab, m, window, hangs, asked)
+    }
+
+    func testAToolThatHangsLetsTheLabCloseUntilItAnswers() async throws {
+        let (s, _, m, window, hangs, asked) = try await hanging()
+        func needed() -> CGFloat { NSHostingController(rootView: ProcessLabWriteFrame(model: m, title: "", press: "", sum: "", isWrong: false) { EmptyView() }).sizeThatFits(in: NSSize(width: 560, height: 10)).height }
+        let usual = needed()
+        XCTAssertTrue(alarm(s) == nil, "before Cancel nothing waits")
+        m.cancel()
+        weak let first = alarm(s)       // the sheet alone holds it
+        XCTAssertTrue(first != nil)
+        m.cancel()
+        XCTAssertTrue(alarm(s) === first, "a second press does not begin it anew")
+        XCTAssertFalse(m.isStuck)
+        XCTAssertFalse(window.windowShouldClose(window), "the tool may still answer")
+        XCTAssertEqual(s.hands.said, [])
+        try XCTUnwrap(first).body()
+        XCTAssertTrue(m.isStuck)
+        XCTAssertEqual(s.hands.said, [ProcessLabLargeWrite.noAnswer], "VoiceOver hears it")
+        XCTAssertGreaterThan(needed(), usual, "the sheet says it")
+        XCTAssertTrue(window.windowShouldClose(window))
+        hangs.value = false
+        await eventually(s, "it is over") { m.phase == .done }
+        XCTAssertEqual(asked.value.first, true, "until the answer comes")
+        XCTAssertGreaterThan(asked.value.count, 1)
+        XCTAssertTrue(asked.value.dropFirst().allSatisfy { !$0 }, "an answer sets it back: \(asked.value)")
+        XCTAssertFalse(m.isStuck)
+        XCTAssertEqual(m.result, "Cancelled. The 524,288 bytes written by then were put back.")
+        XCTAssertTrue(s.program.bytes(Self.heap, Self.long) == Self.numbers(Self.long), "as before")
+        XCTAssertTrue(alarm(s) == nil, "nothing waits any more")
+    }
+
+    func testAnswersInTimeNeverLetTheLabClose() async throws {
+        let (s, _, m, _, hangs, asked) = try await hanging()
+        m.cancel()
+        weak let first = alarm(s)
+        XCTAssertTrue(first != nil)
+        hangs.value = false
+        await eventually(s, "it is over") { m.phase == .done }
+        XCTAssertFalse(asked.value.isEmpty)
+        XCTAssertTrue(asked.value.allSatisfy { !$0 }, "\(asked.value)")
+        XCTAssertTrue(first == nil, "the answer ends it")
+        XCTAssertEqual(s.hands.said, [m.result])
+    }
+
+    /// No Cancel: it puts back by itself, and the button is grey then.
+    func testAToolThatHangsWhileItPutsBackLetsTheLabCloseToo() async throws {
+        let (s, lab, m) = try await longWindow(), window = try XCTUnwrap(lab.window as? ProcessLabNSWindow), hands = s.hands
+        hands.refusal = [2: .busy]
+        hands.before = { $0 >= 3 }
+        m.enter()
+        await eventually(s, "it puts back and the tool hangs") { m.phase == .puttingBack && hands.changes >= 3 }
+        XCTAssertFalse(window.windowShouldClose(window))
+        try XCTUnwrap(alarm(s)).body()
+        XCTAssertTrue(window.windowShouldClose(window))
+    }
+
+    func testClosingTheLabEndsAToolThatHangsAtOnce() async throws {
+        let (s, lab, m, window, _, _) = try await hanging(), tool = s.rig.tool
+        m.cancel()
+        try XCTUnwrap(alarm(s)).body()
+        XCTAssertTrue(window.windowShouldClose(window))
+        lab.close()
+        XCTAssertEqual(s.rig.session.state, .none, "it does not wait once more")
+        XCTAssertTrue(lab.window == nil)
+        XCTAssertTrue(alarm(s) == nil)
+        await s.rig.answer(.failure(.over), tool)
+        await eventually(s, "the write is over") { m.isIdle }
+        XCTAssertFalse(m.isStuck)
+        XCTAssertTrue(s.program.bytes(Self.heap, Self.long) == Self.numbers(Self.long).prefix(262_144).map { $0 ^ 0x80 } + Self.numbers(Self.long).dropFirst(262_144), "some bytes stay changed")
+    }
+
     func testAnOldQuestionForAFileIsOverWithItsWindow() async throws {
         let s = await stage(), made = Shared<[String]>([]), (lab, model) = window(s, Shared(0), made), session = s.rig.session
         try save(s, [Part(start: Self.heap, bytes: [[1]])])

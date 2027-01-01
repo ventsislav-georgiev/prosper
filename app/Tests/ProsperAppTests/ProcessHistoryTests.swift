@@ -304,6 +304,11 @@ final class ProcessStatisticsTests: XCTestCase {
                                                                            network: .given(ProcessNetwork(received: 9, sent: 9, rates: FlowRates(received: 15_000, sent: 4_000), since: at(0)))))
         XCTAssertEqual(all.all.map(\.corner), ["3.1%  (system 1.0%, user 2.1%)", "40 MB", "Read 12 KB/s,  write 3 KB/s", "Receive 15 KB/s,  send 4 KB/s", "25.6%"])
         XCTAssertEqual(ProcessPerformance([], newest: 0, row: made(user: geteuid() + 1, isRefused: true)).cpu.corner, "Not told: it belongs to example")
+        // #3575: a value, or why there is none: in the order of the graphs.
+        func whys(_ row: ProcessRow) -> [Bool] { ProcessPerformance([calm], newest: 1, row: row).all.map(\.cornerSaysWhy) }
+        XCTAssertEqual(all.all.map(\.cornerSaysWhy), [false, false, false, false, false])
+        XCTAssertEqual(whys(made(isRefused: true)), [true, true, true, true, true])
+        XCTAssertEqual(whys(made(cpu: nil)), [true, false, true, true, true], "before the second reading")
     }
 
     @MainActor func testBothColoursReadOnEveryTheme() throws {

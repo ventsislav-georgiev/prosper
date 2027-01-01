@@ -56,6 +56,22 @@ final class ProcessGraphSwitchTests: XCTestCase {
         XCTAssertEqual(try pixels(large(refused)), usual)
     }
 
+    /// #3575: older values are drawn, and no new ones come.
+    func testASentenceAboutOlderValuesStaysAndAValueGoes() throws {
+        usualAfter()
+        let old = Array(wave.prefix(60)) + [nil, nil]
+        func picture(_ corner: String, isWhy: Bool, hasSpan: Bool = true) throws -> Data {
+            var data = data(old, corner: corner)
+            (data.cornerSaysWhy, data.showsSpan) = (isWhy, hasSpan)
+            return try pixels(large(data))
+        }
+        let sentence = try picture("Not told: macOS refuses", isWhy: true, hasSpan: false), empty = try picture("", isWhy: false, hasSpan: false)
+        XCTAssertNotEqual(sentence, empty)
+        ProcessGraphStyle.take(.init(graphsHaveText: false))
+        XCTAssertEqual(try picture("Not told: macOS refuses", isWhy: true), sentence, "it stays, the time goes")
+        XCTAssertEqual(try picture("42.0%", isWhy: false), empty, "a value goes")
+    }
+
     func testTheHighestValueGoesAndComesBack() throws {
         usualAfter()
         let usual = try pixels(large(data(wave)))
@@ -69,7 +85,7 @@ final class ProcessGraphSwitchTests: XCTestCase {
         XCTAssertEqual(try pixels(large(data(wave))), usual)
     }
 
-    func testTheSummaryKeepsItsNamesAndACoreLosesItsText() throws {
+    func testTheSummaryAndACoreKeepTheirNamesAndLoseTheirValues() throws {
         usualAfter()
         let size = NSSize(width: 400, height: 90)
         func summary(_ lines: [String]) throws -> Data {
@@ -77,18 +93,31 @@ final class ProcessGraphSwitchTests: XCTestCase {
             view.show(data(wave, corner: ""), lines)
             return try pixels(view, size)
         }
-        func core(_ text: SystemCoreText) throws -> Data {
-            let view = SystemCoreView(data(wave))
-            view.show(data(wave), SystemCore(place: 0, kind: nil, number: 1), text)
-            return try pixels(view)
+        func view(_ text: SystemCoreText, number: Int, _ values: [Double?]) -> SystemCoreView {
+            let view = SystemCoreView(data(values))
+            view.show(data(values), SystemCore(place: 0, kind: nil, number: number), text)
+            view.frame = NSRect(x: 0, y: 0, width: 240, height: 120)        // VoiceOver says what is visible
+            return view
         }
+        func core(_ text: SystemCoreText, number: Int = 1, _ values: [Double?]? = nil) throws -> Data { try pixels(view(text, number: number, values ?? wave)) }
+        func said() -> [String?] { [view(.line, number: 1, wave).accessibilityLabel(), view(.line, number: 1, wave).accessibilityValue() as? String] }
+        let voice = said()
         ProcessGraphStyle.take(.init(graphsHaveText: false))
         let named = try summary([]), empty = try core(.none)
         XCTAssertEqual(try summary(["30.0%", "9.0 GB"]), named)
-        XCTAssertEqual(try core(.line), empty)
+        // #3575: which core it is stays, where it stood before.
+        let name = try core(.line)
+        XCTAssertNotEqual(name, empty)
+        XCTAssertNotEqual(name, try core(.line, number: 2), "its own name")
+        XCTAssertEqual(try core(.stack), name, "no value under it")
+        for text in [SystemCoreText.use, .whole] { XCTAssertEqual(try core(text), empty, "\(text): no room for a name, so nothing new") }
+        XCTAssertEqual(said(), voice)
+        XCTAssertEqual(voice.first, "Core 1")
         ProcessGraphStyle.take(.init())
         XCTAssertNotEqual(try summary(["30.0%", "9.0 GB"]), named)
         XCTAssertNotEqual(try core(.line), empty)
+        XCTAssertNotEqual(try core(.line), name, "with its value")
+        XCTAssertNotEqual(try core(.use), empty)
     }
 
     // MARK: the scale

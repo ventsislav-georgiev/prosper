@@ -41,6 +41,7 @@ struct ProcessLabWriteFrame<Form: View>: View {
             }
         }
         .frame(height: sz(6)).accessibilityElement().accessibilityLabel("Written so far").accessibilityValue(part.formatted(.percent.precision(.fractionLength(0)).locale(model.locale)))
+        if model.isStuck { ProcessLabWrong(text: ProcessLabLargeWrite.noAnswer) }
     }
 
     private var buttons: some View {

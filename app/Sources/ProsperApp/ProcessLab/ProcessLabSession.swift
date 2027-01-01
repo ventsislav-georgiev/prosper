@@ -265,7 +265,9 @@ final class ProcessLabSession: ObservableObject {
         ending = (then, alarm())
         for cancel in writes.values { cancel() }
     }
-    private func alarm() -> AnyObject { clock.once(Self.patience) { [weak self] in self?.endNow() } }
+    private func alarm() -> AnyObject { afterPatience { [weak self] in self?.endNow() } }
+    /// Once, and never when what comes back is dropped before.
+    func afterPatience(_ then: @escaping @MainActor () -> Void) -> AnyObject { clock.once(Self.patience, then) }
     private func endNow() {
         let now = ending
         ending = nil

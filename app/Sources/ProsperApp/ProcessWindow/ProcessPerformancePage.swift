@@ -51,7 +51,7 @@ struct ProcessPerformance: Equatable {
         gpu.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.gpu) }
         network.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.received, second: $0.sent) }
         (cpu.newest, memory.newest, disk.newest, network.newest, gpu.newest) = (newest, newest, newest, newest, newest)
-        gpu.corner = row.gpu.value?.share.map(ProcessGraphUnit.percent.text) ?? ProcessColumnSpec.lackingGPU(row)
+        if let share = row.gpu.value?.share { gpu.corner = ProcessGraphUnit.percent.text(share) } else { gpu.say(why: ProcessColumnSpec.lackingGPU(row)) }
         let peak = samples.reduce(Double(row.numbers?.peakMemory ?? 0)) { max($0, $1.memory ?? 0) }
         if peak > 0 { memory.scale = .fixed(peak) }
 
@@ -60,22 +60,25 @@ struct ProcessPerformance: Equatable {
         if let now = row.network.value?.rates {
             network.corner = "Receive \(ProcessGraphUnit.bytesPerSecond.text(now.received)),  send \(ProcessGraphUnit.bytesPerSecond.text(now.sent))"
         } else {
-            network.corner = isPaused && row.network == .notAsked ? ProcessColumnSpec.paused : ProcessColumnSpec.lackingNetwork(row) ?? why
+            network.say(why: isPaused && row.network == .notAsked ? ProcessColumnSpec.paused : ProcessColumnSpec.lackingNetwork(row) ?? why)
         }
         guard let numbers = row.numbers else {
-            (cpu.corner, memory.corner, disk.corner) = (why, why, why)
+            cpu.say(why: why)
+            memory.say(why: why)
+            disk.say(why: why)
             return
         }
-        memory.corner = numbers.memory.map { StatsFormat.bytes(Double($0)) } ?? ProcessColumnSpec.refused
+        if let now = numbers.memory { memory.corner = StatsFormat.bytes(Double(now)) } else { memory.say(why: ProcessColumnSpec.refused) }
         guard let rates = row.rates else {
-            (cpu.corner, disk.corner) = (ProcessColumnSpec.tooEarly, ProcessColumnSpec.tooEarly)
+            cpu.say(why: ProcessColumnSpec.tooEarly)
+            disk.say(why: ProcessColumnSpec.tooEarly)
             return
         }
         let percent = ProcessGraphUnit.percent, rate = ProcessGraphUnit.bytesPerSecond
         cpu.corner = percent.text(rates.cpu)
             + (rates.cpuSystem.map { "  (system \(percent.text($0)), user \(percent.text(max(rates.cpu - $0, 0))))" } ?? "")
         guard let read = rates.diskRead, let written = rates.diskWritten else {
-            disk.corner = ProcessColumnSpec.refused
+            disk.say(why: ProcessColumnSpec.refused)
             return
         }
         disk.corner = "Read \(rate.text(read)),  write \(rate.text(written))"

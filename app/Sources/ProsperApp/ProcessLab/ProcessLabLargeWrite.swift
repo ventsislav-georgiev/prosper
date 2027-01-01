@@ -64,6 +64,7 @@ class ProcessLabLargeWrite: ObservableObject {
 
     static let needsRight = "Allow changing first: this writes into the program."
     static let gone = "The program is no longer open."
+    static let noAnswer = "The program's helper does not answer. Close the lab to end it; some bytes may stay changed."
     static let goesOn = "The program goes on meanwhile. When it changes one of these bytes before it is written, all of it is put back. Paused, it cannot."
     static let standsStill = "The program is paused: it changes nothing meanwhile."
     static let waits = "Waits until the search is over."
@@ -97,6 +98,8 @@ class ProcessLabLargeWrite: ObservableObject {
     @Published private(set) var done: UInt64 = 0
     @Published private(set) var all: UInt64 = 0
     @Published private(set) var result = ""
+    /// #3575: it is to end, and the tool has not answered for `ProcessLabSession.patience`: the lab may be closed. An answer takes it back.
+    @Published private(set) var isStuck = false
     private(set) var found: [Int: Found] = [:]
     /// nil: they are not known yet.
     private(set) var regions: ByteRegions?
@@ -113,6 +116,8 @@ class ProcessLabLargeWrite: ObservableObject {
     private var turn = 0
     private var comparing: Task<Void, Never>?, looking: Task<Void, Never>?, work: Task<Void, Never>?, waiter: CheckedContinuation<Void, Never>?
     private var isStopping = false, isLeft = false
+    /// #3575: a question of the write is at the tool; and what waits for its answer.
+    private var isAsking = false, alarm: AnyObject?
 
     init(_ session: ProcessLabSession, hand: ProcessLabHand?, libraries: @escaping () -> PlaceLibraries?, source: (ProcessLabSession) -> (any ProcessLabBytesMemory)?) {
         (self.session, self.hand, self.libraries, choice, locale) = (session, hand, libraries, session.program, session.panel.locale)
@@ -375,9 +380,26 @@ class ProcessLabLargeWrite: ObservableObject {
     }
 
     private func change(_ part: [MemoryChange], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {
-        await session.change(part.compactMap { change in
+        isAsking = true
+        wait()
+        defer { answered() }
+        return await session.change(part.compactMap { change in
             KeptLength(change.new.count).map { ProcessLabWrite(change: change, kind: .bytes($0), show: .usual) }
         }, act)
+    }
+
+    /// #3575: only while it is to end: before that Cancel is the way out. Where the program is closed or changed, the session itself waits no longer.
+    private func wait() {
+        guard isAsking, isStopping || phase == .puttingBack, isOpen, !isLeft, !session.isEnding else { return }
+        alarm = session.afterPatience { [weak self] in
+            guard let self, isAsking, isOpen else { return }
+            (alarm, isStuck) = (nil, true)
+            announce(Self.noAnswer)
+        }
+    }
+    private func answered() {
+        (isAsking, alarm) = (false, nil)
+        if isStuck { isStuck = false }
     }
 
     /// What was written by now, the last first, and only where our bytes still lie. nil: the program is gone.
@@ -447,7 +469,11 @@ class ProcessLabLargeWrite: ObservableObject {
     // MARK: each way it ends
 
     /// What was written is put back.
-    func cancel() { if phase == .working { isStopping = true } }
+    func cancel() {
+        guard phase == .working, !isStopping else { return }
+        isStopping = true
+        wait()
+    }
 
     /// The program is over, was closed or is another one.
     private func ended() {
@@ -464,6 +490,9 @@ class ProcessLabLargeWrite: ObservableObject {
     func end() {
         guard !isLeft else { return }
         isLeft = true
+        alarm = nil
+        // #3575: nobody waits for it once more.
+        if isStuck { session.writeEnded(self) }
         cancel()
         turn += 1
         looking?.cancel()

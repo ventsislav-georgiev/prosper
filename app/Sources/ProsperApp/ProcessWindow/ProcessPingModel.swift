@@ -122,14 +122,17 @@ final class ProcessPingModel: ObservableObject, ProcessAddressModel {
 
     private func graph(with outcome: NetPingOutcome) -> ProcessGraphData {
         var graph = graph, sample = ProcessGraphSample(time: now())
+        graph.cornerSaysWhy = false         // it is the graph of the ping before
         switch outcome {
         case .answered(let ms): (sample.first, graph.corner) = (ms, graph.unit.text(ms))
         case .otherAddress(_, let ms), .wrongContent(let ms): (sample.first, sample.note, graph.corner) = (ms, Self.sentence(outcome), graph.unit.text(ms))
         case .lost:
             // It is known a second after it was sent.
             sample = ProcessGraphSample(time: sample.time.addingTimeInterval(-1), lost: Self.sentence(outcome))
-            graph.corner = "No answer"
-        case .unreachable: (sample.lost, graph.corner) = (Self.sentence(outcome), "Unreachable")
+            graph.say(why: "No answer")
+        case .unreachable:
+            sample.lost = Self.sentence(outcome)
+            graph.say(why: "Unreachable")
         }
         graph.samples = Array((graph.samples + [sample]).suffix(NetPing.keeps))
         graph.newest = numbers.sent

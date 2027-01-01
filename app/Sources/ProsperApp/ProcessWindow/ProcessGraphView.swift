@@ -85,6 +85,8 @@ struct ProcessGraphData: Equatable {
     var newest = 0
     /// At the upper left of a large graph.
     var corner = ""
+    /// #3575: the corner says why no new value comes, and is none itself: it stays where the text is switched off.
+    var cornerSaysWhy = false
     /// #3100: how far from its left edge a large graph fades into the background, for a text of the caller. 0: not at all.
     var fade: CGFloat = 0
     /// #3429: a large graph says at its lower left how much time is on screen: its samples are not always a second apart.
@@ -98,6 +100,8 @@ struct ProcessGraphData: Equatable {
         let text: String
         var color: ProcessGraphColor?
     }
+
+    mutating func say(why: String) { (corner, cornerSaysWhy) = (why, true) }
 
     /// A third series stands only on a second.
     var isTriple: Bool { second != nil && third != nil }
@@ -468,7 +472,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         // #3569: where nothing is drawn the text stays: it says why.
         let hasText = ProcessGraphStyle.shown.hasText || plot.highest == nil
         if hasText { drawSpan(plot) }
-        let corner = hasText ? drawCorner() : .null
+        let corner = hasText || data.cornerSaysWhy ? drawCorner() : .null       // #3575
         if ProcessGraphStyle.shown.hasPeak { drawPeak(plot, under: corner) }
     }
 

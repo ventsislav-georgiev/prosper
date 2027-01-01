@@ -202,6 +202,13 @@ enum SystemCoreText: CaseIterable {
         case .none: []
         }
     }
+    /// #3575: the same without the value: no name where there is no room for one.
+    func name(_ core: SystemCore) -> [String] {
+        switch self {
+        case .line, .stack: [core.short]
+        case .use, .whole, .none: []
+        }
+    }
 
     static func size(_ lines: [String], _ font: NSFont) -> CGSize {
         let sizes = lines.map { ($0 as NSString).size(withAttributes: [.font: font]) }
@@ -262,7 +269,7 @@ class SystemCoreView: ProcessGraphView {
         super.draw(dirtyRect)
         look.line.setFill()
         bounds.frame(withWidth: 1, using: .sourceOver)
-        let lines = ProcessGraphStyle.shown.hasText ? lines : []        // #3569
+        let lines = ProcessGraphStyle.shown.hasText ? lines : text.name(core)       // #3569, #3575: which core it is stays
         guard !lines.isEmpty else { return }
         let font = SystemCoreText.font, plate = CGRect(origin: CGPoint(x: SystemCoreText.margin, y: SystemCoreText.margin), size: SystemCoreText.size(lines, font))
         look.background.withAlphaComponent(0.88).setFill()
