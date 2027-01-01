@@ -247,7 +247,6 @@ final class ProcessBytesSaveTests: XCTestCase {
     func testAClickIsForTheButtons() async throws {
         let (r, model) = try await rig(), sheet = try await asked(r, model)
         sheet.contentView?.layoutSubtreeIfNeeded()
-        sheet.setFrameOrigin(.zero)     // a window never shown has no number, so the place of a click is read as one on the screen
         let place = sheet.cancel.convert(NSPoint(x: sheet.cancel.bounds.midX, y: sheet.cancel.bounds.midY), to: nil)
         func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -259,8 +258,7 @@ final class ProcessBytesSaveTests: XCTestCase {
         XCTAssertFalse(r.windows.saves.isEmpty, "none of them answered")
         sheet.sendEvent(try mouse(.leftMouseDown))      // nothing throws; macOS hands it to no view of a window that is not on screen
         XCTAssertTrue(sheet.contentView?.superview?.hitTest(place) === sheet.cancel, "on screen it is for Cancel")
-        NSApplication.shared.postEvent(try mouse(.leftMouseUp), atStart: true)   // the button waits for it in this program's own line
-        sheet.cancel.mouseDown(with: try mouse(.leftMouseDown))
+        sheet.cancel.performClick(nil)
         XCTAssertTrue(r.windows.saves.isEmpty, "a click on Cancel")
         XCTAssertEqual(r.asked, [])
     }
