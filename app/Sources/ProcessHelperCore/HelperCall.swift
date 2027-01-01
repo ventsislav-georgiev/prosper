@@ -44,7 +44,8 @@ package struct HelperLimits: Sendable, Equatable {
     package let gap: UInt64
 }
 
-/// #3199: the calls of the group "reads": all there are. Each reads the kernel; none takes a path or a text.
+/// #3199: the calls of the group "reads": all there are. Each reads the kernel; none takes a path or a text. #3666: but `diskTrace`,
+/// which starts Apple's own tool for it when this connection has no run, and gives what it has said since the last question.
 package enum HelperCall: Sendable, Equatable {
     case processNumbers
     case processDetails(ProcessRef)
@@ -55,9 +56,11 @@ package enum HelperCall: Sendable, Equatable {
     case memoryMap(ProcessRef, filesOnly: Bool)
     case whoHasFile(device: Int32, inode: UInt64)
     case connections
+    case diskTrace
+    case endDiskTrace
 
     package enum Name: UInt32, Sendable, CaseIterable {
-        case processNumbers = 1, processDetails, processArguments, openFiles, sockets, threads, memoryMap, whoHasFile, connections
+        case processNumbers = 1, processDetails, processArguments, openFiles, sockets, threads, memoryMap, whoHasFile, connections, diskTrace, endDiskTrace
 
         package var limits: HelperLimits {
             switch self {
@@ -69,6 +72,9 @@ package enum HelperCall: Sendable, Equatable {
             case .memoryMap: HelperLimits(entries: 50_000, bytes: 8 << 20, gap: 0)
             case .whoHasFile: HelperLimits(entries: 1_024, bytes: 32 << 10, gap: 0)
             case .connections: HelperLimits(entries: 50_000, bytes: 4 << 20, gap: 1_000_000_000)
+            // The head and the text, each with its length.
+            case .diskTrace: HelperLimits(entries: 2, bytes: DiskTraceAnswer.most + DiskTraceAnswer.head + 8, gap: 500_000_000)
+            case .endDiskTrace: HelperLimits(entries: 0, bytes: 0, gap: 0)
             }
         }
     }
@@ -81,9 +87,14 @@ package enum HelperCall: Sendable, Equatable {
     package init?(groups: UInt32, number: UInt32, values: [UInt64]) {
         guard groups == Self.reads, let name = Name(rawValue: number) else { return nil }
         switch name {
-        case .processNumbers, .connections:
+        case .processNumbers, .connections, .diskTrace, .endDiskTrace:
             guard values.isEmpty else { return nil }
-            self = name == .connections ? .connections : .processNumbers
+            self = switch name {
+            case .connections: .connections
+            case .diskTrace: .diskTrace
+            case .endDiskTrace: .endDiskTrace
+            default: .processNumbers
+            }
         case .whoHasFile:
             guard values.count == 2, let device = UInt32(exactly: values[0]) else { return nil }
             self = .whoHasFile(device: Int32(bitPattern: device), inode: values[1])
@@ -107,7 +118,7 @@ package enum HelperCall: Sendable, Equatable {
     /// What the app sends for this call. A negative pid has no form: it goes as 0, which the helper refuses.
     package var values: [UInt64] {
         switch self {
-        case .processNumbers, .connections: []
+        case .processNumbers, .connections, .diskTrace, .endDiskTrace: []
         case .whoHasFile(let device, let inode): [UInt64(UInt32(bitPattern: device)), inode]
         case .processDetails(let ref), .processArguments(let ref), .openFiles(let ref), .sockets(let ref), .threads(let ref):
             Self.values(ref)
@@ -130,13 +141,15 @@ package enum HelperCall: Sendable, Equatable {
         case .memoryMap: .memoryMap
         case .whoHasFile: .whoHasFile
         case .connections: .connections
+        case .diskTrace: .diskTrace
+        case .endDiskTrace: .endDiskTrace
         }
     }
 
     /// The program it asks about; nil for a call about all of them.
     package var ref: ProcessRef? {
         switch self {
-        case .processNumbers, .whoHasFile, .connections: nil
+        case .processNumbers, .whoHasFile, .connections, .diskTrace, .endDiskTrace: nil
         case .processDetails(let ref), .processArguments(let ref), .openFiles(let ref), .sockets(let ref), .threads(let ref),
              .memoryMap(let ref, _): ref
         }

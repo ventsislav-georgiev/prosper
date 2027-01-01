@@ -19,12 +19,15 @@ package enum HelperLogLine: Sendable, Equatable {
     case approval(HelperAction, pids: [Int32], HelperResult)
     /// What happened to one program of a request that got a yes. `errno`: what macOS said, or 0.
     case action(HelperAction, pid: Int32, HelperResult, errno: Int32)
+    /// #3666: of its text only how much there was. `isHeld`: macOS still named our ended program as the one that has the trace.
+    case diskStarted(user: uid_t)
+    case diskEnded(DiskTraceWhy, lines: UInt64, bytes: UInt64, lost: UInt64, isHeld: Bool)
 
     /// Arguments, open files and sockets are what a caller gains by the helper: that they were asked for is logged each time.
     package static func line(for call: HelperCall, _ result: HelperResult) -> HelperLogLine? {
         switch call {
         case .processArguments(let ref), .openFiles(let ref), .sockets(let ref): .asked(call.name, pid: ref.pid, result)
-        case .processNumbers, .processDetails, .threads, .memoryMap, .whoHasFile, .connections: nil
+        case .processNumbers, .processDetails, .threads, .memoryMap, .whoHasFile, .connections, .diskTrace, .endDiskTrace: nil
         }
     }
 
@@ -41,6 +44,9 @@ package enum HelperLogLine: Sendable, Equatable {
             "approval kind=\(action.kind) value=\(action.value) pids=\(pids.map { "\($0)" }.joined(separator: ",")) \(result)"
         case .action(let action, let pid, let result, let errno):
             "action kind=\(action.kind) value=\(action.value) pid=\(pid) \(result) errno=\(errno)"
+        case .diskStarted(let user): "disk trace start uid=\(user)"
+        case .diskEnded(let why, let lines, let bytes, let lost, let isHeld):
+            "disk trace end \(why) lines=\(lines) bytes=\(bytes) lost=\(lost) held=\(isHeld ? 1 : 0)"
         }
     }
 }

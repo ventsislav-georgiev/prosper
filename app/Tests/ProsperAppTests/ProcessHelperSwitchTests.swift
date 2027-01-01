@@ -157,7 +157,7 @@ final class ProcessHelperSwitchTests: XCTestCase {
         XCTAssertEqual(turn(true, server, id, form), .done)
         XCTAssertEqual(mac.did, ["set", "get", "ask", "save on(user: 501)"], "the rule before the question, the file after it")
         XCTAssertEqual(mac.asked, [form])
-        XCTAssertEqual(mac.texts, ["Prosper wants to read facts of all programs on this Mac, also those of other users and of macOS."])
+        XCTAssertEqual(mac.texts, ["Prosper wants to read facts of all programs on this Mac, also those of other users and of macOS. These facts include the files that are read and written by programs."])
         XCTAssertEqual(read(server, id), .done, "at once: no time has passed")
         XCTAssertEqual(mac.log, ["reads on uid=501 done"])
     }

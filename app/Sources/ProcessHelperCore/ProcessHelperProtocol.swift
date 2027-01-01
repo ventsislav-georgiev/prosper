@@ -25,5 +25,5 @@ package enum ProcessHelper {
     /// The launchd job and its Mach service. bundle.sh writes the same name.
     package static let label = "eu.illegible.prosper.processhelper"
     /// Raised with each change of what the helper answers.
-    package static let version: Int32 = 3
+    package static let version: Int32 = 4
 }

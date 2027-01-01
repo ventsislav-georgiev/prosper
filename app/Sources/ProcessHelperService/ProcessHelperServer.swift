@@ -37,6 +37,8 @@ struct ProcessHelperOutside: Sendable {
     var look: @Sendable (_ pid: Int32) -> ProcessRef.Look
     /// May take long, or never come back.
     var read: @Sendable (_ call: HelperCall, _ person: uid_t) -> HelperReading
+    /// #3666: for `diskTrace`, which is no `read`.
+    var disk = DiskTraceOutside.none
     var log: @Sendable (HelperLogLine) -> Void
     /// Ends the program.
     var end: @Sendable (HelperLogLine.End) -> Void
@@ -99,11 +101,14 @@ final class ProcessHelperServer: @unchecked Sendable {
 
     private var idle: DispatchWorkItem?
     private var isEnding = false
+    /// #3666: has a lock of its own, and never waits for anybody.
+    private let disk: DiskTrace
 
     init(_ outside: ProcessHelperOutside, ours: Int32 = getpid(), idleTime: DispatchTimeInterval = ProcessHelperServer.idleTime,
          endTime: DispatchTimeInterval = ProcessHelperServer.endTime, patience: UInt64 = HelperQuestions.patience) {
         (self.outside, self.idleTime, self.endTime, self.patience) = (outside, idleTime, endTime, patience)
         gate = HelperGate(ours: ours)
+        disk = DiskTrace(outside.disk, now: outside.now, log: outside.log)
         gate.reads = outside.reads()
         switchReadAt = outside.now()
         queue.async { [self] in settle() }
@@ -138,6 +143,7 @@ final class ProcessHelperServer: @unchecked Sendable {
     private func drop(_ id: UInt64) {
         if question?.id == id { giveUp(.notConnected) }
         giveUp([grants.disconnect(id)].compactMap(\.self), .notConnected)
+        disk.end(id, .left)
         gate.disconnect(id)
         callers.removeValue(forKey: id)?.waiting?(HelperResult.notConnected.rawValue, nil)
     }
@@ -161,6 +167,33 @@ final class ProcessHelperServer: @unchecked Sendable {
             switchReadAt = now
         }
         seeWhoIsThere()
+        watchDisk()
+    }
+
+    /// #3666: the run ends with the switch and with the person, like the answers: before every decision, after every call, and while
+    /// there is a run about once a second.
+    private func watchDisk() {
+        guard let user = disk.user, let why = gate.refusal(of: user) else { return }
+        disk.end(nil, why == .switchedOff ? .switchedOff : .otherPerson)
+    }
+
+    /// On the thread of the run.
+    private func diskBeat() {
+        queue.async { [self] in
+            lookAgain()
+            settle()
+        }
+    }
+
+    /// On the queue of the connection.
+    private func find(_ call: HelperCall, _ id: UInt64, _ user: uid_t) -> HelperReading {
+        switch call {
+        case .diskTrace: return disk.ask(id, user: user) { [weak self] in self?.diskBeat() }
+        case .endDiskTrace:
+            disk.end(id, .asked)
+            return HelperReading(result: .done, data: HelperFrame.Writer(call.name.limits).data)
+        default: return outside.read(call, user)
+        }
     }
 
     /// #3662: what the person before was asked, or said yes to, ends with them.
@@ -182,8 +215,9 @@ final class ProcessHelperServer: @unchecked Sendable {
         guard let caller = callers[id] else { return }   // the gate runs no call of a caller who is not there
         running += 1
         caller.work.async { [self] in
-            let reading = outside.read(call, caller.user)
+            let reading = find(call, id, caller.user)
             queue.async { [self] in
+                if callers[id] == nil { disk.end(id, .left) }       // it left while the run began
                 ended(id)
                 // The switch or the person may be another one since it began.
                 answer(call, gate.refusal(of: caller.user).map { HelperReading(result: $0) } ?? reading, reply)
@@ -264,6 +298,7 @@ final class ProcessHelperServer: @unchecked Sendable {
     private func turnOff(_ user: uid_t, _ reply: SwitchReply) {
         giveUp(.switchedOff)
         giveUp(grants.endAll(), .switchedOff)
+        disk.end(nil, .switchedOff)
         let failure = store(.off)
         outside.log(.reads(.off, user: user, failure == 0 ? .done : .failed(failure)))
         guard failure == 0 else { return reply(HelperResult.notStored.rawValue) }
@@ -426,7 +461,10 @@ final class ProcessHelperServer: @unchecked Sendable {
             guard !isEnding else { return }
             isEnding = true
             for id in Array(callers.keys) { drop(id) }
-            queue.asyncAfter(deadline: .now() + endTime) { [self] in outside.end(.term) }
+            queue.asyncAfter(deadline: .now() + endTime) { [self] in
+                guard disk.user != nil else { return outside.end(.term) }
+                queue.asyncAfter(deadline: .now() + endTime) { [self] in outside.end(.term) }      // #3666: its second signal comes only now
+            }
             settle()
         }
     }
@@ -435,7 +473,7 @@ final class ProcessHelperServer: @unchecked Sendable {
     private func settle() {
         idle?.cancel()
         idle = nil
-        guard running == 0 else { return }
+        guard running == 0, disk.user == nil else { return }
         // The last answer needs a moment to leave the program.
         if isEnding { return queue.asyncAfter(deadline: .now() + .milliseconds(100)) { [self] in outside.end(.term) } }
         guard callers.isEmpty else { return }

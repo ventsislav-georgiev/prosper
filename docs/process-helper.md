@@ -5,7 +5,7 @@ another user or change its priority. The app has its side of the second part, `H
 
 - Rules and wire: `app/Sources/ProcessHelperCore`. Calls into macOS: `ProcessHelperService`. The app's end: `ProcessHelperAppSide`.
 - A caller must be Prosper by its signature and belong to the person at the screen. Four connections at most.
-- Only numbers cross the border. A program is named by three: its pid, its unique id and its pid version. A name, a path or a text is never taken.
+- Only numbers go in. A program is named by three: its pid, its unique id and its pid version. A name, a path or a text is never taken.
 
 ## Calls
 
@@ -80,6 +80,7 @@ and takes a password. If a `dch` that gives no answer is above it, or what start
 ## The log
 
 One line for a yes or a no and one for each program of a perform: kind, value, pid, result, errno. Never a name, a path or an argument.
+The disk trace has two lines of its own, below.
 
 ## The app's side of an action
 
@@ -103,3 +104,35 @@ eight programs, one password.
 - One run at a time in the app; the next one gets `anotherRun`. The helper would otherwise drop the first one's request.
 - Limits: 130 s for approve, 30 s for perform, 5 s for the rest. After that the connection is closed, so the helper begins nothing more.
 - The reads go on meanwhile over the same connection. While a run has the place, a read without an answer does not close it.
+
+## The disk trace (calls 10 and 11, from version 4 on)
+
+macOS tells which program reads and writes which file through the kernel's trace alone. Only root may use it, and only one program at a
+time. So the helper runs Apple's `/usr/bin/fs_usage -e -w -f diskio` and hands its text on.
+
+| Call | What it does |
+| --- | --- |
+| `diskTrace` | Starts a run if there is none. Gives what was said since the last question. At most every half second. |
+| `endDiskTrace` | Ends the run of this connection. Twice does no harm. |
+
+An answer is one frame with two entries: 16 bytes (the end and its reason, 0 while it goes on; how many lines were left out since the
+last answer) and the text. Anything else, and a cut one, is no answer.
+
+- **One run in the whole helper.** Another connection gets `busy`.
+- **It takes the trace from nobody.** It starts only when nobody has the trace, or Apple's recorder in the background has it
+  (`ktrace.owning_pid` equals `ktrace.background_pid`). With any other owner the answer is `busy` and nothing is started. macOS goes on
+  naming an owner that died without giving the trace back; one that is gone counts as nobody. The recorder pauses while a run goes on.
+- **When it ends:** with `endDiskTrace`, the connection, the switch, another person at the screen, the helper, and when no question came
+  for 15 seconds. First SIGINT, two seconds later SIGKILL, only ever to the helper's own child, which is then waited for.
+- **The child** gets fixed words, an empty environment, one pipe and nothing else that is open, and every signal as macOS has it. If the
+  helper is gone, it ends at its next line.
+- **The text** is handed on in whole lines. The helper does not look into it: whoever names a file writes a part of it, line breaks
+  too. Up to 4 MB wait for the next question. More than that, and a line over 64 KB, is left out and counted. The pipe is read always,
+  because a full one would hold up the trace of the whole Mac.
+- **What is not counted:** the tool tells what macOS itself dropped only on its error output, which nobody reads. So no sum is complete.
+- **The log** has the start, the end, its reason and counts. Nothing of the text.
+
+The app asks only while the tab Disk can be seen. No command, extension, notification or agent gets any of it. The app itself finds out
+which thread belongs to which program, for this person's programs; for those of others the tab says that it is not known.
+
+The tab is in no window yet: `ProcessDiskLive.feedOfApp` is nil until a person tried it as root.

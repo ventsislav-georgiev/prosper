@@ -566,7 +566,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
         defer { connection.invalidate() }
         let info = Answers(), read = Answers(), off = Answers()
         helper.helperInfo { version, groups in
-            XCTAssertEqual(version, 3)
+            XCTAssertEqual(version, 4)
             info.take(Int32(groups & HelperCall.reads == 0 ? 1 : 0), nil)
         }
         helper.ask(groups: 1, number: 1, count: 0, first: 0, second: 0, third: 0, fourth: 0) { read.take($0, $1) }

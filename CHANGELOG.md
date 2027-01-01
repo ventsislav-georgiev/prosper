@@ -320,6 +320,8 @@ tag from the now-released section and put it on the new top draft.
 - Browser pane: signing in to one product of a company no longer lets Claude into its other products without your
   password. (#3629)
 - Agents can send a message to a session on another Mac, and start or resume one there with a first message. (#3354)
+- Process Inspector: the question of macOS for "Show Facts of All Programs" and its panel now also say that these
+  facts include the files that are read and written by programs. (#3666)
 
 ## v2.215.0
 

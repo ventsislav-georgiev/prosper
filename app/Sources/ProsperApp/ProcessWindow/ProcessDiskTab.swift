@@ -45,7 +45,7 @@ final class ProcessDiskLive: ObservableObject, ProcessTabField {
     var isScreenHidden = false { didSet { if isScreenHidden != oldValue { look() } } }
 
     private weak var model: ProcessInspectorModel?
-    private var watch: AnyCancellable?, refresh = ProcessRefreshState(), screen: DiskScreenWatch?
+    private var watch: AnyCancellable?, watchFacts: AnyCancellable?, refresh = ProcessRefreshState(), screen: DiskScreenWatch?
     private var desk = DiskDesk(), inbox: DiskInbox?, began: Double?
     private var reading: Task<Void, Never>?, waiting: Task<Void, Never>?
     private var programs: [String: ProcessIdentity] = [:]
@@ -106,13 +106,17 @@ final class ProcessDiskLive: ObservableObject, ProcessTabField {
             self?.refresh = $0          // the model has it only after this
             self?.look()
         }
+        // #3666: allowed now, so what was refused is tried again. The state has changed only after this.
+        watchFacts = model?.frame.helper.$state.dropFirst().filter { $0 == .on(nil) }.sink { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in if let self, state == .over(.notAllowed) { renew() } }
+        }
     }
 
     func stop() {
         isStarted = false
         close()
         reading?.cancel()
-        (reading, watch, model, feed, screen, allow) = (nil, nil, nil, nil, nil, nil)
+        (reading, watch, watchFacts, model, feed, screen, allow) = (nil, nil, nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.opening, list.openingHint) = (nil, nil, nil, nil, nil)
         list.copying = []
         list.empty()

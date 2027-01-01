@@ -144,7 +144,7 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertEqual(try sources("ProsperProcessHelper").mapValues(ImportScan.modules), ["main.swift": ["ProcessHelperService"]])
         let service = try sources("ProcessHelperService")
         XCTAssertEqual(Set(service.keys), ["HelperSwitchFile.swift", "ProcessHelperClientRule.swift", "ProcessHelperDaemon.swift",
-                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift"])
+                                           "ProcessHelperReads.swift", "ProcessHelperServer.swift", "ReadsRight.swift", "ProcessHelperActs.swift", "ProcessHelperEyes.swift", "ReadsRightLive.swift", "DiskTraceRun.swift"])
         XCTAssertEqual(Set(service.values.flatMap(ImportScan.modules)),
                        ["Darwin", "Dispatch", "Foundation", "os", "Security", "SystemConfiguration", "ProcessHelperCore", "ProtectedPrograms"])
         XCTAssertEqual(service.filter { ImportScan.modules(in: $0.value).contains("Security") }.keys.sorted(), ["ReadsRight.swift", "ReadsRightLive.swift"])
@@ -165,6 +165,11 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         let allowed: [String: Set<String>] = [
             "ProcessHelperServer.swift": ["SIGTERM"], "ProcessHelperDaemon.swift": ["SIGTERM", "SIG_IGN", "Logger", "write"],
             "ProcessHelperReads.swift": ["task_name_for_pid"],
+            // #3666: one program with fixed words; only its own child gets a signal.
+            "DiskTraceRun.swift": ["posix_spawn", "posix_spawn_file_actions_t", "posix_spawn_file_actions_init", "posix_spawn_file_actions_destroy",
+                                   "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_adddup2", "posix_spawnattr_t", "posix_spawnattr_init",
+                                   "posix_spawnattr_destroy", "posix_spawnattr_setsigmask", "posix_spawnattr_setsigdefault", "posix_spawnattr_setflags",
+                                   "kill", "SIGINT", "SIGKILL", "SIGSTOP", "O_WRONLY"],
             "ProcessHelperActs.swift": ["SIGTERM", "SIGKILL", "proc_signal_with_audittoken", "setpriority"],   // #3654: no signal by number
             "HelperSwitchFile.swift": ["mkdir", "fchmod", "unlinkat", "renameat", "write", "O_WRONLY", "O_CREAT"]]
         XCTAssertEqual(try words(never, "x = kill(pid, SIGSTOP); task_for_pid(a)"), ["kill", "SIGSTOP", "task_for_pid"], "control")

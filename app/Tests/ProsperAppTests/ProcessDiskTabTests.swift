@@ -59,13 +59,14 @@ final class DiskFeed: DiskTraceSource, @unchecked Sendable {
 @MainActor
 final class ProcessDiskTabTests: XCTestCase {
     @MainActor final class Stage {
-        let feed = DiskFeed(), processes: ProcessFeed, w = ProcessInspectorWindow(), window: NSWindow, model: ProcessInspectorModel
+        let feed = DiskFeed(), processes: ProcessFeed, w: ProcessInspectorWindow, window: NSWindow, model: ProcessInspectorModel
         var covered = false, revealed: [String] = [], allowed = 0
         var live: ProcessDiskLive { model.frame.disk }
         var list: PlainList { live.list }
         var table: PlainListTable? { views(PlainListTable.self).first }
 
-        init(size: NSSize, tab: ProcessTab) throws {
+        init(size: NSSize, tab: ProcessTab, facts: ProcessHelperSwitch) throws {
+            w = ProcessInspectorWindow(details: ProcessDetailWindows(allFacts: facts))
             let processes = ProcessFeed([fakeProcess(1, name: "syncer"), fakeProcess(2, name: "browser"), fakeProcess(3, start: 99, name: "worker")]), feed = feed
             self.processes = processes
             let signals = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { $0 == 3 ? 99_000_000 : 10_000_000 },
@@ -124,8 +125,8 @@ final class ProcessDiskTabTests: XCTestCase {
         }
     }
 
-    private func stage(_ size: NSSize = NSSize(width: 980, height: 420), tab: ProcessTab = .disk) async throws -> Stage {
-        let s = try Stage(size: size, tab: tab)
+    private func stage(_ size: NSSize = NSSize(width: 980, height: 420), tab: ProcessTab = .disk, facts: ProcessHelperSwitch = ProcessHelperSwitch()) async throws -> Stage {
+        let s = try Stage(size: size, tab: tab, facts: facts)
         addTeardownBlock { @MainActor in s.feed.held = false; s.w.window?.close() }
         await eventually("processes") { s.processes.reads == 1 }
         await s.settle()
@@ -265,6 +266,28 @@ final class ProcessDiskTabTests: XCTestCase {
         s.model.togglePause()
         XCTAssertEqual(s.live.instead, "Paused. Nothing is read from the disk trace.")
         XCTAssertEqual([s.feed.starts, s.feed.stops], [4, 4])
+    }
+
+    /// #3666: turned on in the panel: the tab tries again by itself.
+    func testItTriesAgainWhenTheFactsAreOn() async throws {
+        let rig = SwitchRig()
+        await rig.live()
+        let s = try await stage(facts: rig.model)
+        s.feed.tell(.end(.notAllowed))
+        await eventually("refused") { s.live.state == .over(.notAllowed) && !s.live.isReading }
+        rig.model.turnOn()
+        await rig.reaches(.on(nil))
+        await eventually("a new run") { s.feed.starts == 2 }
+        XCTAssertEqual(s.live.state, .late)
+        // An end for another reason waits for the person.
+        s.feed.tell(.end(.busy))
+        await eventually("busy") { s.live.state == .over(.busy) && !s.live.isReading }
+        rig.model.turnOff()
+        await rig.reaches(.off(nil))
+        rig.model.turnOn()
+        await rig.reaches(.on(nil))
+        await s.settle()
+        XCTAssertEqual(s.feed.starts, 2)
     }
 
     /// What came before the end is shown, and nothing has a rate then.

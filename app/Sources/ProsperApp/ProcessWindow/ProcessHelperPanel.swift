@@ -8,7 +8,7 @@ extension ProcessHelperSwitch {
     static let symbol = "shield"
     /// Never "every program": the helper tells nothing of launchd and of itself, and macOS keeps some.
     static let about = [
-        "Shows CPU, memory, disk, energy, the working folder, open files, connections and libraries also for programs of other users and of macOS. Arguments only when you press for them. Some facts macOS keeps to itself.",
+        "Shows CPU, memory, disk, energy, the working folder, open files, connections and libraries also for programs of other users and of macOS. Arguments only when you press for them. Some facts macOS keeps to itself. These facts include the files that are read and written by programs.",
         "For this a small program of Prosper runs as root. It only reads, and ends nothing.",
         "macOS tells you once that Prosper added a background item. Each time you turn this on, macOS asks for an administrator: name and password, or fingerprint.",
         "Turning it off needs no password.",

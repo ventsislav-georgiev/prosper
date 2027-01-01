@@ -37,6 +37,7 @@ enum ProcessHelperReads {
         case .memoryMap(let ref, let filesOnly): of(ref, ours, call.name) { memoryMap($0, filesOnly, &$1) }
         case .whoHasFile(let device, let inode): all(call.name) { whoHasFile(device, inode, ours, &$0) }
         case .connections: all(call.name, connections)
+        case .diskTrace, .endDiskTrace: HelperReading(result: .unknownCall)        // the server's: they are no reading of one moment
         }
     }
 

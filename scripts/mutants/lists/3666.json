@@ -1,0 +1,122 @@
+{
+ "entry": 3666,
+ "filter": "ProcessHelperDiskTraceTests",
+ "mutants": [
+  {
+   "name": "m1_the_child_gets_our_environment",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "&words, &nothing)",
+   "new": "&words, environ)",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testAChildGetsNothingOfOurs",
+   "note": "starts env, ls and sh of the row"
+  },
+  {
+   "name": "m2_the_child_gets_our_files",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | ",
+   "new": "Int16(",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testAChildGetsNothingOfOurs",
+   "note": "starts env, ls and sh of the row"
+  },
+  {
+   "name": "m3_an_ignored_signal_stays_ignored",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "        posix_spawnattr_setsigdefault(&attributes, &all)\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testAChildGetsNothingOfOurs",
+   "note": "the shell of the row sends it to itself"
+  },
+  {
+   "name": "m4_the_trace_is_taken_from_anybody",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "        case .other: return not(HelperReading(result: .busy))\n",
+   "new": "        case .other: break\n",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testItTakesTheTraceFromNobodyButTheBackground",
+   "note": "made-up owner and tool: no trace"
+  },
+  {
+   "name": "m5_it_goes_on_without_a_question",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "Self.passed(run.askedAt, time) >= Self.silence",
+   "new": "Self.passed(run.askedAt, time) >= Self.silence * 100",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testWithoutAQuestionItEnds",
+   "note": "made-up clock, tool and signals"
+  },
+  {
+   "name": "m6_there_is_no_second_signal",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "Self.passed(askedToEndAt, time) >= Self.grace",
+   "new": "Self.passed(askedToEndAt, time) >= Self.grace * 100",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testWithoutAQuestionItEnds",
+   "note": "made-up clock, tool and signals"
+  },
+  {
+   "name": "m7_the_switch_does_not_end_it",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "        disk.end(nil, .switchedOff)\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testWhatEndsARun",
+   "note": "made-up tool and signals"
+  },
+  {
+   "name": "m8_a_closed_connection_leaves_it_running",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "        disk.end(id, .left)\n        gate.disconnect(id)\n",
+   "new": "        gate.disconnect(id)\n",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testWhatEndsARun",
+   "note": "made-up tool and signals"
+  },
+  {
+   "name": "m9_another_person_does_not_end_it",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "        seeWhoIsThere()\n        watchDisk()\n",
+   "new": "        seeWhoIsThere()\n",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testWhatEndsARun",
+   "note": "made-up person, tool and signals"
+  },
+  {
+   "name": "m10_more_is_held_than_the_cap",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "piece.count + 1 > DiskTraceAnswer.most",
+   "new": "piece.count + 1 > DiskTraceAnswer.most * 8",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testTheCapAndWhatFitsIntoAnAnswer",
+   "note": "text only"
+  },
+  {
+   "name": "m11_a_line_has_no_longest",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "part.count + piece.count > DiskTraceAnswer.longest",
+   "new": "part.count + piece.count > DiskTraceAnswer.most",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testALineThatIsTooLongIsLeftOut",
+   "note": "text only"
+  },
+  {
+   "name": "m12_the_helper_goes_before_its_child",
+   "file": "app/Sources/ProcessHelperService/ProcessHelperServer.swift",
+   "old": "guard running == 0, disk.user == nil else { return }",
+   "new": "guard running == 0 else { return }",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testTheHelperWaitsForItsChild",
+   "note": "made-up tool, signals and end"
+  },
+  {
+   "name": "m13_a_dead_owner_keeps_it_out",
+   "file": "app/Sources/ProcessHelperService/DiskTraceRun.swift",
+   "old": "look(owning) == .none ? .gone(owning)",
+   "new": "false ? .gone(owning)",
+   "expect": "killed",
+   "filter": "ProcessHelperDiskTraceTests/testItTakesTheTraceFromNobodyButTheBackground"
+  }
+ ]
+}

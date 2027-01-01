@@ -394,14 +394,19 @@ enum FlowFiles {
                            name: ProcessTable.name(short: text(info.pbi_comm), path: path), path: path)
     }
 
-    /// Every program of this person, one after the other.
-    static func read() -> [RawFlow] {
+    /// Every program of this person. Empty: the list could not be read.
+    static func pids() -> [pid_t] {
         let stride = MemoryLayout<pid_t>.stride, room = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), nil, 0)
         guard room > 0 else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(room) / stride + 64)
         let filled = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), &pids, Int32(pids.count * stride))
         guard filled > 0 else { return [] }
-        return pids.prefix(Int(filled) / stride).filter { $0 > 0 }.flatMap { flows(of: $0, ProcessFileReading.read($0, only: [PROX_FDTYPE_SOCKET])?.files ?? []) }
+        return pids.prefix(Int(filled) / stride).filter { $0 > 0 }
+    }
+
+    /// Every program of this person, one after the other.
+    static func read() -> [RawFlow] {
+        pids().flatMap { flows(of: $0, ProcessFileReading.read($0, only: [PROX_FDTYPE_SOCKET])?.files ?? []) }
     }
 
     static func flows(of pid: Int32, _ files: [ProcessOpenFile]) -> [RawFlow] {
