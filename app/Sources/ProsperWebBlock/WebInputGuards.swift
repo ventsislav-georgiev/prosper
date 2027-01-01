@@ -142,6 +142,7 @@ final class WebStandInWindow: WebPickerNet {
             put(name) { old in
                 let old = unsafeBitCast(old, to: Action.self)
                 let new: @convention(block) (WebBlockView, AnyObject?) -> Void = { view, sender in
+                    if view.dropsText { return }   // #3262
                     view.input.edited()
                     old(view, name, sender)
                 }
@@ -152,6 +153,7 @@ final class WebStandInWindow: WebPickerNet {
             put(name) { old in
                 let old = unsafeBitCast(old, to: Action.self)
                 let new: @convention(block) (WebBlockView, AnyObject?) -> Void = { view, sender in
+                    if view.dropsText { return }   // #3262
                     view.input.surelyEdited()
                     if view.input.usesClipboard(name) { old(view, name, sender) }
                 }
@@ -162,6 +164,7 @@ final class WebStandInWindow: WebPickerNet {
             put(name) { old in
                 let old = unsafeBitCast(old, to: Insert.self)
                 let new: @convention(block) (WebBlockView, AnyObject, NSRange) -> Void = { view, text, range in
+                    if view.dropsText { return }   // #3262
                     view.input.edited()
                     old(view, name, text, range)
                 }
@@ -172,6 +175,7 @@ final class WebStandInWindow: WebPickerNet {
         put(mark) { old in
             let old = unsafeBitCast(old, to: Mark.self)
             let new: @convention(block) (WebBlockView, AnyObject, NSRange, NSRange) -> Void = { view, text, selected, range in
+                if view.dropsText { return }   // #3262
                 view.input.edited()
                 old(view, mark, text, selected, range)
             }
@@ -182,6 +186,7 @@ final class WebStandInWindow: WebPickerNet {
         put(answer) { old in
             let old = unsafeBitCast(old, to: Answer.self)
             let new: @convention(block) (WebBlockView, NSPasteboard) -> ObjCBool = { view, board in
+                if view.dropsText { return false }   // #3262
                 view.input.surelyEdited()
                 return old(view, answer, board)
             }

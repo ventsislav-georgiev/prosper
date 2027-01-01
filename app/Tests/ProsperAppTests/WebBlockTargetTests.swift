@@ -14,7 +14,8 @@ final class WebBlockTargetTests: XCTestCase {
                                 "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebScreenshot.swift", "WebSignInFrame.swift",
                                 "WebSignInLimits.swift", "WebSignInMissing.swift", "WebSignInNever.swift", "WebSignInTarget.swift", "WebSignIns.swift",
-                                "WebSteps.swift", "WebStrictCheck.swift", "WebVisits.swift", "WebWaiting.swift", "WebWindow.swift"]
+                                "WebSteps.swift", "WebStrictCheck.swift", "WebVisits.swift", "WebWaiting.swift", "WebWindow.swift",
+                                "WebWindowGuards.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "CryptoKit", "Darwin", "os", "AppKit", "WebKit", "ImageIO", "UniformTypeIdentifiers", "Network", "ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [
@@ -71,6 +72,10 @@ final class WebBlockTargetTests: XCTestCase {
         XCTAssertEqual(sources["WebBlock.swift"]?.ranges(of: one).count, 1)
         XCTAssertEqual(sources["WebBlock.swift"]?.ranges(of: "    static var endCall = \"_killWebContentProcessAndResetState\"\n").count, 1, "this call and no other")
         sources["WebBlock.swift"]?.replace(one, with: "")
+        // #3262: a public property, by its checked name, as WebKit can leave it empty against its own header.
+        let frame = "action.value(forKey: #keyPath(WKNavigationAction.sourceFrame))"
+        XCTAssertEqual(sources["WebWindowGuards.swift"]?.ranges(of: frame).count, 1)
+        sources["WebWindowGuards.swift"]?.replace(frame, with: "")
         for (name, text) in sources {
             for word in ["perform(", "setValue(", "NSSelectorFromString", "Selector(", "value(forKey"] {
                 XCTAssertFalse(text.contains(word), "\(name) contains \(word)")

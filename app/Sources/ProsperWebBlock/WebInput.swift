@@ -677,12 +677,17 @@ enum WebStroke {
         if knows || guards.keyIsOut { return }
         personDid()
         takesOver()
+        view?.handover.typed()   // #3262
     }
+
+    /// #3262: nobody can say that the text that comes now is the person's.
+    var isAgentsText: Bool { knows || guards.keyIsOut }
 
     /// #2976: an edit that no key or text of the agent can be: paste, cut, a drop, Undo, a Command key the page used.
     func surelyEdited() {
         personDid()
         takesOver()
+        view?.handover.typed()
     }
 
     /// The edits in `body` are the agent's, or those of a key that `noted` had before. WebKit makes these calls within `body`.

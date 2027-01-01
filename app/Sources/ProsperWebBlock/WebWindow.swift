@@ -29,6 +29,7 @@ extension WebBlock {
         window = nil
         old.endsAsWindow()
         old.view.removeFromSuperview()
+        view.handover.changes()   // #3262: the opener is under the person's hand again
         let gone = WebClosedWindows.lets(old.view, asks: why == .asked)
         // What the sign-in left goes once nothing of its page can bring it back.
         if why != .withOpener { old.visits?.ends { [weak self] in if await !gone.value { await self?.frees() } } }

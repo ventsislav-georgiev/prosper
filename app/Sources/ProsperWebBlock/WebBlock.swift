@@ -9,6 +9,8 @@ import WebKit
     package let guardian: WebBlockGuard
     /// #2820: the agent's hands.
     package private(set) lazy var input = WebInput(self)
+    /// #3262: what of the person's hand is dropped after a window came, went or changed.
+    let handover = WebHandover()
     private var standIn: WebStandInWindow?, knowsFocus = false
     /// #2981: WebKit asks `window` for the next first responder then, and AppKit raises when that is not the window which
     /// takes the keyboard away. The net stays up: the page may still answer the agent's click.
@@ -172,6 +174,7 @@ import WebKit
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard super.window != nil else { return }
+        if !wasInWindow, guardian.block?.opener != nil { handover.changes() }   // #3262: it can be seen only now
         wasInWindow = true
         observerStarts(surely: true)
     }
@@ -183,26 +186,35 @@ import WebKit
     package override nonisolated func didChangeValue(forKey key: String) {
         super.didChangeValue(forKey: key)
         if key == "loading" || key == "URL" { MainActor.assumeIsolated { guardian.block?.viewChanged() } }
-        if key == "underPageBackgroundColor" { MainActor.assumeIsolated { observerStarts(surely: true) } }
+        if key == "underPageBackgroundColor" { MainActor.assumeIsolated { observerStarts(surely: true); handover.pictured() } }
     }
 
-    package override func mouseDown(with event: NSEvent) { input.noted(event); super.mouseDown(with: event) }
-    package override func mouseUp(with event: NSEvent) { input.noted(event); super.mouseUp(with: event) }
-    package override func rightMouseDown(with event: NSEvent) { input.noted(event); super.rightMouseDown(with: event) }
-    package override func rightMouseUp(with event: NSEvent) { input.noted(event); super.rightMouseUp(with: event) }
-    package override func otherMouseDown(with event: NSEvent) { input.noted(event); super.otherMouseDown(with: event) }
-    package override func otherMouseUp(with event: NSEvent) { input.noted(event); super.otherMouseUp(with: event) }
+    package override func mouseDown(with event: NSEvent) { if drops(event) { return }; input.noted(event); super.mouseDown(with: event) }
+    package override func mouseUp(with event: NSEvent) { if drops(event) { return }; input.noted(event); super.mouseUp(with: event) }
+    package override func rightMouseDown(with event: NSEvent) { if drops(event) { return }; input.noted(event); super.rightMouseDown(with: event) }
+    package override func rightMouseUp(with event: NSEvent) { if drops(event) { return }; input.noted(event); super.rightMouseUp(with: event) }
+    package override func otherMouseDown(with event: NSEvent) { if drops(event) { return }; input.noted(event); super.otherMouseDown(with: event) }
+    package override func otherMouseUp(with event: NSEvent) { if drops(event) { return }; input.noted(event); super.otherMouseUp(with: event) }
     package override func scrollWheel(with event: NSEvent) { input.noted(event); super.scrollWheel(with: event) }
-    package override func keyDown(with event: NSEvent) { input.noted(event); input.knowingly { super.keyDown(with: event) } }
+    package override func mouseDragged(with event: NSEvent) { if !drops(event) { super.mouseDragged(with: event) } }
+    package override func rightMouseDragged(with event: NSEvent) { if !drops(event) { super.rightMouseDragged(with: event) } }
+    package override func otherMouseDragged(with event: NSEvent) { if !drops(event) { super.otherMouseDragged(with: event) } }
+    package override func pressureChange(with event: NSEvent) { if !drops(event) { super.pressureChange(with: event) } }
+    package override func keyDown(with event: NSEvent) { if drops(event) { return }; input.noted(event); input.knowingly { super.keyDown(with: event) } }
+    package override func keyUp(with event: NSEvent) { if !drops(event) { super.keyUp(with: event) } }
     /// AppKit offers a Command key to every view of the window, so only the one with the keyboard counts it.
     package override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if hasKeyboard { input.noted(event) }
+        if hasKeyboard {
+            if drops(event) { return false }   // the app's menu may still use it
+            input.noted(event)
+        }
         return input.knowingly { super.performKeyEquivalent(with: event) }
     }
 
     // MARK: a drop, Undo and Redo (#2976)
 
     package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if handover.dropsDrag { return false }   // #3262
         input.surelyEdited()
         return super.performDragOperation(sender)
     }
@@ -461,6 +473,7 @@ import WebKit
         console = { lines }
         taking = { [weak opener] in opener?.taking() }   // who has the page has its window
         guardian.block = self
+        view.handover.changes()   // #3262
     }
 
     package static func configuration(rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool) -> WKWebViewConfiguration {
@@ -965,6 +978,7 @@ import WebKit
     }
 
     func started(_ navigation: WKNavigation?) {
+        view.handover.started(navigation)   // #3262
         wasDownload = false
         console()?.moveStarts()
         refusedBefore = port?.refused ?? 0
@@ -1012,6 +1026,7 @@ import WebKit
         if hosts != nil, !endsOutside() { paged(false) }
         let here = isUnnamed ? view.backForwardList.currentItem?.url : view.url
         moves(to: here, isThere: true)   // #3261
+        windowCommits(navigation)   // #3262
         visits?.comes(here, isEarly: isAsking)
     }
 
@@ -1156,6 +1171,10 @@ import WebKit
             pageStays(action)
             if action.targetFrame == nil { opensHere(action, in: webView) }
             return
+        }
+        if action.targetFrame?.isMainFrame == true, block?.lets(action, to: url) == false {   // #3262: before `passes`, which takes it for a move of the page
+            decisionHandler(.cancel)
+            return pageStays(action)
         }
         block?.passes(url, inMainFrame: action.targetFrame?.isMainFrame != false, action.navigationType)
         if action.shouldPerformDownload {
