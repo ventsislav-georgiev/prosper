@@ -53,13 +53,13 @@ public enum PatternRefusal: Error, Equatable, Sendable {
 }
 
 /// A row of bytes to find: fixed ones, halves, gaps, and letters that may be large or small.
-struct ScanPattern: Equatable, Sendable {
+package struct ScanPattern: Equatable, Sendable {
     static let longestText = 256
     static let longestBytes = 256
     /// The longest text, with four bytes for each character in either form.
     static let mostBytes = 1024
 
-    let count: Int
+    package let count: Int
     /// One or more ways to write it, `count` bytes each, one behind the other. Bits outside of `masks` are 0.
     private let ways: [UInt8]
     /// Which bits of each byte count.
@@ -78,7 +78,7 @@ struct ScanPattern: Equatable, Sendable {
         case none
     }
 
-    init(ways: [[UInt8]], masks: [UInt8], cuts: [Int]) {
+    package init(ways: [[UInt8]], masks: [UInt8], cuts: [Int]) {
         count = masks.count
         self.masks = masks
         self.ways = Array(ways.joined())
@@ -225,7 +225,7 @@ struct ScanPattern: Equatable, Sendable {
     }
 
     /// Calls `body` with each place that starts below `starts` and lies whole in `part`, lowest first and once each.
-    func find(in bytes: UnsafeRawBufferPointer, _ part: Range<Int>, starts: Int, _ body: (Int) -> Void) {
+    package func find(in bytes: UnsafeRawBufferPointer, _ part: Range<Int>, starts: Int, _ body: (Int) -> Void) {
         guard let base = bytes.baseAddress else { return }
         // Without the last place itself: up to `end`.
         let end = min(starts, part.upperBound - count + 1)
