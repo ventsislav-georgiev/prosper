@@ -22,6 +22,9 @@
      "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testTheSentenceAboutClosingGoesWithItsReason"},
     {"name": "m7_the_state_names_the_line_of_the_run", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
      "old": "line: text.marked.map { $0 + 1 }, sentence", "new": "line: $0.line, sentence",
-     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testTheStateNamesTheLineOfTheMark"}
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testTheStateNamesTheLineOfTheMark"},
+    {"name": "m8_a_new_name_goes_over_another_file", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptsFolder.swift",
+     "old": "guard move(folder, name + Self.ending, new + Self.ending, UInt32(RENAME_EXCL)) == 0 else {", "new": "guard move(folder, name + Self.ending, new + Self.ending, 0) == 0 else {",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testAnotherCaseOfTheNameNeverGoesOverAFile"}
   ]
 }
