@@ -1136,7 +1136,8 @@ before or after. It may follow a `list` or an `open` that was answered.
   no longer shared (not for a phone), when the browser pane is turned off, and when Remote Terminal serves another folder. A reload
   and another page of the same port cut nothing.
 - **Times.** The port has 5 s to accept (`no_answer`). A piece that is not taken for 60 s closes the connection, on either side.
-  Silence never does: a long poll may wait as long as it likes.
+  Silence never does: a long poll may wait as long as it likes. For Prosper's keep-awake it counts as an attached client only while the
+  device sends on it.
 - **Limits:** 16 carried connections for a block, 32 for a device, 64 in all; the next gets `full`. A connection that ends, however it
   does, frees its place.
 

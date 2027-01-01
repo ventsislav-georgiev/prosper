@@ -100,8 +100,8 @@ struct DchWeb: Sendable {
     var folder: @MainActor @Sendable () -> String = { DchCommand.remoteSocketDir() }
     var blocks: @MainActor @Sendable (AgentSessionKey) -> [Block] = { AgentWebPages.shared.deviceBlocks(of: $0) }
     var carries: @MainActor @Sendable () -> DchWebCarries = { AgentWebPages.shared.carries }
-    /// One literal address; answers once, nil when nothing listens there.
-    var connect: @Sendable (_ address: String, _ port: UInt16, DispatchQueue, @escaping @Sendable ((any DchWebPort)?) -> Void) -> Void = {
+    /// One literal address; answers once, nil when nothing listens there. What it gives back ends the dial before that.
+    var connect: @Sendable (_ address: String, _ port: UInt16, DispatchQueue, @escaping @Sendable ((any DchWebPort)?) -> Void) -> @Sendable () -> Void = {
         DchWebSocket.connect($0, $1, on: $2, $3)
     }
     var time = DchWebTime()
@@ -193,7 +193,7 @@ struct DchWeb: Sendable {
             let to = try target(session, id, port, for: node), carries = carries()
             guard let place = carries.enter(block: id, device: node.nodeID, carry) else { throw DchWebRefused.full }
             carry.whenOver { DispatchQueue.main.async { MainActor.assumeIsolated { carries.leave(place) } } }
-            guard let dialled = await dial(to, on: carry.queue) else { throw DchWebRefused.noAnswer }
+            guard let dialled = await dial(to, for: carry) else { throw DchWebRefused.noAnswer }
             // The page can have gone while the port was dialled.
             do {
                 guard try target(session, id, port, for: node) == to else { throw DchWebRefused.moved }
@@ -208,24 +208,48 @@ struct DchWeb: Sendable {
         }
     }
 
-    /// The first of the page's addresses that answers; nil when none does in time. One that answers later is cut.
-    private func dial(_ to: Target, on queue: DispatchQueue) async -> (any DchWebPort)? {
-        let state = OSAllocatedUnfairLock(initialState: (isOver: false, left: to.addresses.count))
+    /// The dials of one `carry` that are still under way.
+    private struct Dials {
+        var left: Set<String>, cuts: [String: @Sendable () -> Void] = [:], isOver = false
+        /// What is to be cut now; nil: it was over before.
+        mutating func ends() -> [@Sendable () -> Void]? {
+            guard !isOver else { return nil }
+            defer { (isOver, cuts) = (true, [:]) }
+            return Array(cuts.values)
+        }
+    }
+
+    /// The first of the page's addresses that answers; nil when none does in time, or the device has left. Every other dial is cut at once,
+    /// or macOS would try on long after the 5 s, with a file open that no limit counts.
+    private func dial(_ to: Target, for carry: DchWebCarry) async -> (any DchWebPort)? {
+        let state = OSAllocatedUnfairLock(initialState: Dials(left: Set(to.addresses)))
         return await withCheckedContinuation { (k: CheckedContinuation<(any DchWebPort)?, Never>) in
-            time.after(Self.dialTime) {
-                if state.withLock({ let first = !$0.isOver; $0.isOver = true; return first }) { k.resume(returning: nil) }
+            let givesUp: @Sendable () -> Void = {
+                guard let cuts = state.withLock({ $0.ends() }) else { return }
+                cuts.forEach { $0() }
+                k.resume(returning: nil)
             }
+            time.after(Self.dialTime, givesUp)
             for address in to.addresses {
-                connect(address, to.port, queue) { port in
-                    let first = state.withLock { s -> Bool in
-                        s.left -= 1
-                        guard !s.isOver, port != nil || s.left == 0 else { return false }
-                        s.isOver = true
-                        return true
+                let cut = connect(address, to.port, carry.queue) { port in
+                    let others = state.withLock { s -> [@Sendable () -> Void]? in
+                        s.left.remove(address)
+                        s.cuts[address] = nil
+                        return port != nil || s.left.isEmpty ? s.ends() : nil
                     }
-                    if first { k.resume(returning: port) } else { port?.cut() }
+                    guard let others else { port?.cut(); return }   // late, or another one may still answer
+                    others.forEach { $0() }
+                    k.resume(returning: port)
                 }
+                // It can have answered already, and another one before it.
+                let isLate = state.withLock { s -> Bool in
+                    guard s.left.contains(address) else { return false }
+                    if !s.isOver { s.cuts[address] = cut }
+                    return s.isOver
+                }
+                if isLate { cut() }
             }
+            carry.whenOver(givesUp)
         }
     }
 }

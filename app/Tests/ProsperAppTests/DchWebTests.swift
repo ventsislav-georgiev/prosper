@@ -20,6 +20,8 @@ import XCTest
     /// What was dialled; `port` answers each, unless `answers` is false: then the row does.
     private let dialled = DchWebShared<[String]>([]), dials = DchWebShared<[@Sendable ((any DchWebPort)?) -> Void]>([]), answers = DchWebShared(true)
     private let ports = DchWebShared<[DchWebFakePort]>([])
+    /// Addresses only the row answers, whatever `answers` says; and each dial that was cut before its answer.
+    private let quiet = DchWebShared<Set<String>>([]), cuts = DchWebShared<[String]>([])
 
     override func setUp() async throws {
         carries.center = center
@@ -44,12 +46,16 @@ import XCTest
         web.folder = { [unowned self] in folder }
         web.blocks = { [unowned self] in blocks[$0] ?? [] }
         web.carries = { [carries] in carries }
-        web.connect = { [dialled, dials, ports, answers] address, port, _, done in
+        web.connect = { [dialled, dials, ports, answers, quiet, cuts] address, port, _, done in
             dialled.change { $0.append("\(address) \(port)") }
-            guard answers.value else { return dials.change { $0.append(done) } }
-            let fake = DchWebFakePort()
-            ports.change { $0.append(fake) }
-            done(fake)
+            if answers.value, !quiet.value.contains(address) {
+                let fake = DchWebFakePort()
+                ports.change { $0.append(fake) }
+                done(fake)
+            } else {
+                dials.change { $0.append(done) }
+            }
+            return { cuts.change { $0.append("\(address) \(port)") } }
         }
         web.time = clock.time
         web.note = { [notes] line in notes.change { $0.append(line) } }
@@ -341,6 +347,65 @@ import XCTest
         a?(late)
         await until("carried") { line.types == [DchFrame.ok] }
         XCTAssertEqual([first.now.cuts, late.now.cuts], [0, 1])
+    }
+
+    /// #3533: what is still under way is cut once, whatever ended the wait, and nothing that has answered is.
+    func testWhatIsStillDialledIsCutAtOnce() async {
+        let both = ["127.0.0.1 81", "::1 81"]
+        mine = [Self.block("w-1", "http://localhost:81/")]
+        answers.change { $0 = false }
+        func dialling(at: UInt = #line) async -> (line: L, first: (@Sendable ((any DchWebPort)?) -> Void)?, second: (@Sendable ((any DchWebPort)?) -> Void)?) {
+            dials.change { $0 = [] }
+            cuts.change { $0 = [] }
+            let line = line()
+            line.takes(L.carry("w-1", 81))
+            await until("both", at: at) { self.dials.value.count == 2 }
+            return (line, dials.value.first, dials.value.last)
+        }
+
+        let silent = await dialling()
+        clock.pass(4.9)
+        silent.line.settles()
+        XCTAssertEqual(cuts.value, [], "the time is not over")
+        clock.pass(0.2)
+        await until("too late") { silent.line.closes == 1 }
+        await until("both are cut") { self.cuts.value.count == 2 }
+        XCTAssertEqual(silent.line.code, "no_answer")
+
+        let refused = await dialling()
+        refused.first?(nil)
+        XCTAssertEqual(cuts.value, [], "the other one may still answer")
+        clock.pass(5.1)
+        await until("refused") { refused.line.closes == 1 }
+        await until("the other") { !self.cuts.value.isEmpty }
+        XCTAssertEqual(cuts.value, ["127.0.0.1 81"])
+
+        let answered = await dialling(), port = DchWebFakePort()
+        answered.second?(port)
+        await until("carried") { answered.line.types == [DchFrame.ok] }
+        await until("the other") { !self.cuts.value.isEmpty }
+        clock.pass(5.1)
+        answered.line.cut()
+        await until("free") { self.carries.number == 0 }
+        XCTAssertEqual(cuts.value, ["::1 81"], "once, and not the one that answered")
+
+        let left = await dialling()
+        left.line.cut()
+        await until("free") { self.carries.number == 0 }
+        await until("both are cut") { self.cuts.value.count == 2 }
+        clock.pass(5.1)
+        XCTAssertEqual(cuts.value.sorted(), both, "once each, with no wait for the time")
+
+        // The first answers before the second is dialled.
+        cuts.change { $0 = [] }
+        answers.change { $0 = true }
+        quiet.change { $0 = ["127.0.0.1"] }
+        let quick = line()
+        quick.takes(L.carry("w-1", 81))
+        await until("carried") { quick.types == [DchFrame.ok] }
+        await until("the second") { !self.cuts.value.isEmpty }
+        XCTAssertEqual(cuts.value, ["127.0.0.1 81"])
+        XCTAssertEqual(ports.value.last?.now.cuts, 0)
     }
 
     func testNobodyListensOrNobodyAnswersInTime() async {
@@ -635,6 +700,29 @@ import XCTest
         dials.value.first?(port)
         await until("let go of") { port.now.cuts == 1 }
         XCTAssertEqual(port.now.asked, 0)
+    }
+
+    /// #3533: a page's silent connection is no reason to keep the Mac awake, whatever its server pushes; a device that sends is one.
+    func testASilentCarriedConnectionIsNoKeepAwakeClient() async throws {
+        let (carried, port) = try await carried(), plain = line(), now = DchWebShared(Date(timeIntervalSince1970: 1_000))
+        carried.queue.sync { carried.conn.clock = { now.value } }
+        func count() -> Int { carried.queue.sync { DchSessionServer.keepAwakeClients([carried.conn, plain.conn]) } }
+        carried.takes(L.data("GET"))
+        carried.settles()
+        XCTAssertEqual(count(), 2, "the device sends")
+        now.change { $0 += 10 }
+        XCTAssertEqual(count(), 2, "at the next look still")
+        now.change { $0 += 2 }
+        XCTAssertEqual(count(), 1, "silent: only the ordinary one")
+        port.gives(.bytes(Data("ping".utf8)))
+        carried.settles()
+        XCTAssertEqual(carried.types.last, DchFrame.data)
+        XCTAssertEqual(count(), 1, "what the server pushes does not count")
+        carried.takes(L.data("GET"))
+        carried.settles()
+        XCTAssertEqual(count(), 2, "in use again")
+        now.change { $0 -= 3_600 }
+        XCTAssertEqual(count(), 1, "a clock set back does not hold it for an hour")
     }
 
     /// Condition 12, in either order.

@@ -144,12 +144,12 @@ final class DchWebSock: @unchecked Sendable {
         a.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
         return a
     }
-    /// A server on a port the system picks.
-    static func listening() throws -> (sock: DchWebSock, port: UInt16) {
+    /// A server on a port the system picks. `waiting`: so many connections nobody has accepted; the next one hangs.
+    static func listening(waiting: Int32 = 16) throws -> (sock: DchWebSock, port: UInt16) {
         let s = DchWebSock(Darwin.socket(AF_INET, SOCK_STREAM, 0))
         var a = loopback(0), size = socklen_t(MemoryLayout<sockaddr_in>.size)
         let ok = withUnsafeMutablePointer(to: &a) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s.fd, $0, size) == 0 && listen(s.fd, 16) == 0 && getsockname(s.fd, $0, &size) == 0 }
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s.fd, $0, size) == 0 && listen(s.fd, waiting) == 0 && getsockname(s.fd, $0, &size) == 0 }
         }
         guard ok else { throw CocoaError(.featureUnsupported) }
         return (s, UInt16(bigEndian: a.sin_port))

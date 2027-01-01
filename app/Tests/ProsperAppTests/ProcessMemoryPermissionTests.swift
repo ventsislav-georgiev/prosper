@@ -305,6 +305,49 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         XCTAssertEqual(Rig(offer).send(.end(.sessionEnded)), [], "only Stop is one")
     }
 
+    /// #3533: Ask Me Again takes the no back, so a Stop after it is a new one.
+    func testStopAfterAskMeAgainIsANoOfItsOwn() {
+        let close = Self.changed.then(.command(.close, from: Self.session))
+        let lists: [(String, [Event])] = [("ending cleaning", close), ("ending write", Self.changed.then(.writeWanted, .command(.close, from: Self.session))),
+                                          ("offered", close.then(.cleanedUp)), ("putting back", close.then(.cleanedUp, .putBack))]
+        for (state, steps) in lists {
+            let rig = Rig(steps)
+            XCTAssertEqual(rig.send([.end(.stopped), .end(.stopped)]), [.rememberNo(.read)], state)
+            XCTAssertEqual(rig.send([.askMeAgain, .askMeAgain]), [], state)
+            XCTAssertEqual(rig.send([.end(.stopped), .end(.stopped)]), [.rememberNo(.read)], "\(state): the second no, once")
+            XCTAssertEqual(Self.name(rig.permission.state), state, "nothing else changes")
+        }
+        let later = Rig(close.then(.end(.stopped), .askMeAgain, .cleanedUp))
+        XCTAssertEqual(later.send(.end(.stopped)), [.rememberNo(.read)], "taken back before the offer, said in it")
+        let over = Rig(close.then(.cleanedUp, .end(.stopped), .leave, .askMeAgain))
+        XCTAssertEqual(over.send(.end(.stopped)), [], "nothing is left to stop")
+    }
+
+    private static func permits(_ orders: [Order]) -> [PortPermit] {
+        orders.compactMap { if case .askForPort(let permit) = $0 { permit } else { nil } }
+    }
+
+    /// #3533: what the taker can tell a second honest permit from a copy by.
+    func testEachYesGivesAPermitWithAHigherNumber() {
+        let yes = Self.ask.then(.button(.allowReadingAndChanging), .macOSAnswered(true), .sessionFound(Self.session))
+        let rig = Rig(Self.reading + yes.then(.port(nil)))
+        XCTAssertEqual(Self.permits(rig.all).map(\.number), [1, 2])
+        _ = rig.send(yes)
+        let permits = Self.permits(rig.all)
+        XCTAssertEqual(permits.map(\.number), [1, 2, 3])
+        XCTAssertEqual(permits.dropFirst().map(\.access), [.change, .change])
+        XCTAssertNotEqual(permits.dropFirst().first, permits.last, "alike but for the number")
+        XCTAssertEqual(permits.last.map { [$0] }?.first?.number, 3, "a copy has the same")
+
+        // A yes that got no permit through counts too.
+        let refused = Rig(Self.reading + Self.ask.then(.button(.allowReadingAndChanging), .macOSAnswered(false)) + yes)
+        XCTAssertEqual(Self.permits(refused.all).map(\.number), [1, 3])
+        // A second press of the same button is no second yes.
+        XCTAssertEqual(Self.permits(Rig(Self.bar.then(.button(.allowReadingAndChanging)) + Array(Self.port.dropFirst(2))).all).map(\.number), [1])
+
+        XCTAssertEqual([0, 1, .max - 1, .max].map(Permission.number(after:)), [1, 2, .max, .max], "it neither traps nor begins again")
+    }
+
     /// "Stop All Use of Process Lab": the same event to each permission.
     func testStopAllGivesOneNoEachAndLeavesTheOffers() {
         let changing = Rig(Self.changed), asking = Rig(Self.ask)
@@ -749,6 +792,8 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         /// A write of the agent, and the rows of Put Back not yet answered.
         var writing = false, rowsInHand: Set<Int> = [], finishing = false
         var writes = 0, changePorts = 0, rows = 0, rowsFinished = 0
+        /// The number of the last permit it took.
+        var last: UInt64 = 0
 
         mutating func take(_ event: Event, _ orders: [Order]) -> String? {
             if case .button(let button) = event, asked != nil {
@@ -761,8 +806,8 @@ final class ProcessMemoryPermissionTests: XCTestCase {
                 if finishing { (rowsInHand, finishing) = ([], false) }
             }
             if case .rowPutBack(let row, _) = event { rowsInHand.remove(row) }
-            // Changing can be refused again after "Ask Me Again".
-            if event == .askMeAgain { once.remove("no to change") }
+            // Each no can be said again after "Ask Me Again".
+            if event == .askMeAgain { once.subtract(["no to change", "no to read"]) }
             for order in orders { if let problem = carryOut(order) { return "\(problem) at \(order)" } }
             if event == .toolGone { (holding, dead) = (false, true) }
             return nil
@@ -781,7 +826,8 @@ final class ProcessMemoryPermissionTests: XCTestCase {
                 guard let yes = pressed, !over, !dead else { return "a port without a yes" }
                 guard given.access == .read || yes == .change else { return "more than the yes" }
                 guard given.target == target, given.session == session else { return "a port for another" }
-                (permit, pressed) = (given, nil)
+                guard given.number > last else { return "a permit that was there before" }
+                (permit, pressed, last) = (given, nil, given.number)
                 if given.access == .change { changePorts += 1 }
             case .write:
                 guard may == .change, !over, !dead else { return "a write without changing" }
@@ -858,10 +904,12 @@ final class ProcessMemoryPermissionTests: XCTestCase {
             let rig = Rig()
             var tool = Tool(), sent: [String] = []
             func send(_ event: Event, _ wait: Duration) -> Bool {
+                let isStop = event == .end(.stopped) && wait == .zero && !Self.isOver(rig.permission.state)
                 sent.append("\(event) after \(wait)")
                 let orders = rig.send(event, after: wait), isOver = Self.isOver(rig.permission.state)
                 let left = isOver && (!rig.permission.changes.isEmpty || rig.permission.saved != 0)
-                guard let problem = tool.take(event, orders) ?? (left ? "something is kept after the last state" : nil) else { return true }
+                guard let problem = tool.take(event, orders) ?? (left ? "something is kept after the last state" : nil)
+                    ?? (isStop && !tool.once.contains("no to read") ? "a Stop that is no no" : nil) else { return true }
                 XCTFail("list \(list): \(problem)\n\(sent.joined(separator: "\n"))")
                 return false
             }
@@ -900,7 +948,8 @@ final class ProcessMemoryPermissionTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources", isDirectory: true)
         let source = try String(contentsOf: dir.appendingPathComponent("ProcessMemoryCore/AgentPermission.swift"), encoding: .utf8)
         XCTAssertEqual(source.matches(of: /PortPermit\(/).count, 1)
-        XCTAssertEqual(source.matches(of: /func allowed\([^\n]*\n[^\n]*\n[^\n]*PortPermit\(target:/).count, 1, "behind the button")
+        XCTAssertEqual(source.matches(of: /func allowed\([^\n]*\n[^\n]*\n        permits = [^\n]*\n[^\n]*PortPermit\(target:/).count, 1, "behind the button, and counted")
+        XCTAssertEqual(source.matches(of: /\bpermits (?:=|\+=|&\+=)/).count, 1, "counted nowhere else")
         let type = try XCTUnwrap(source.firstMatch(of: /public struct PortPermit: Hashable, Sendable \{(?s:.*?)\n\}/)).output
         XCTAssertEqual(type.matches(of: /init\(/).count, 1)
         XCTAssertTrue(type.contains("    fileprivate init("))
@@ -911,7 +960,7 @@ final class ProcessMemoryPermissionTests: XCTestCase {
             "public struct PortPermit: Hashable, Sendable {",
             "case askForPort(PortPermit)",
             "case question, bar(PortPermit), macOS(PortPermit), session(PortPermit), port(PortPermit)",
-            "let permit = PortPermit(target: target, session: session, access: question.wants == .read ? .read : access)",
+            "let permit = PortPermit(target: target, session: session, number: permits, access: question.wants == .read ? .read : access)",
         ])
         XCTAssertEqual(source.matches(of: /\n        enum Step: Equatable, Sendable \{\n            case question, bar\(/).count, 1)
         XCTAssertEqual(source.matches(of: /\n        var step = Step\.question\n/).count, 1, "not public, for reading either")

@@ -34,13 +34,17 @@ public struct ProgramIdentity: Hashable, Sendable {
 
 /// What the function that asks for the port takes. Only this file can make one, and it does so in one place: where the
 /// person's button comes in. No message and no start argument can say "allowed". Never make it Codable.
+///
+/// Who takes it, one for each tool process, accepts only a `number` above the last it accepted, so a copy opens nothing.
 public struct PortPermit: Hashable, Sendable {
     public let target: TargetToken
     public let session: SessionToken
     public let access: AgentPermission.Access
+    /// From 1 on, one more for each yes. A copy has the same.
+    public let number: UInt64
 
-    fileprivate init(target: TargetToken, session: SessionToken, access: AgentPermission.Access) {
-        (self.target, self.session, self.access) = (target, session, access)
+    fileprivate init(target: TargetToken, session: SessionToken, number: UInt64, access: AgentPermission.Access) {
+        (self.target, self.session, self.number, self.access) = (target, session, number, access)
     }
 }
 
@@ -269,6 +273,8 @@ public struct AgentPermission: Equatable, Sendable {
     private var saving: UInt64?
     private var toldNo = false
     private var count = PutBackCount()
+    /// The number of the last permit.
+    private var permits: UInt64 = 0
 
     /// `refused` is what `AgentRefusals` says about the program.
     public init(target: TargetToken, session: SessionToken, refused: Access?, at time: Duration) {
@@ -450,8 +456,12 @@ public struct AgentPermission: Equatable, Sendable {
         case .toolGone:
             closed(cause, .gone)
             return []
+        case .askMeAgain:
+            // The newest word wins: a Stop after it is a no of its own.
+            toldNo = false
+            return []
         case .button, .barShown, .macOSAnswered, .sessionFound, .port, .saveDone, .putBack, .rowPutBack, .leave,
-             .askMeAgain, .displayAway, .tick: return []
+             .displayAway, .tick: return []
         }
     }
 
@@ -486,8 +496,11 @@ public struct AgentPermission: Equatable, Sendable {
         case .toolGone:
             closed(cause, .gone)
             return []
-        case .button, .barShown, .macOSAnswered, .sessionFound, .port, .saveDone, .writeDone, .cleanedUp, .askMeAgain,
-             .displayAway, .tick: return []
+        case .askMeAgain:
+            toldNo = false
+            return []
+        case .button, .barShown, .macOSAnswered, .sessionFound, .port, .saveDone, .writeDone, .cleanedUp, .displayAway,
+             .tick: return []
         }
     }
 
@@ -514,10 +527,14 @@ public struct AgentPermission: Equatable, Sendable {
 
     // MARK: From the button to the port
 
+    /// At the end of the range it stays, which refuses: back at 0 an old number would be a new one.
+    static func number(after last: UInt64) -> UInt64 { last < .max ? last + 1 : last }
+
     /// The one place that makes a permit. Never more than was asked for: that question has no such button.
     private mutating func allowed(_ question: Question, _ access: Access) -> [Order] {
         guard question.step == .question else { return [] }
-        let permit = PortPermit(target: target, session: session, access: question.wants == .read ? .read : access)
+        permits = Self.number(after: permits)
+        let permit = PortPermit(target: target, session: session, number: permits, access: question.wants == .read ? .read : access)
         switch state {
         case .reading:
             move(question, to: .macOS(permit))

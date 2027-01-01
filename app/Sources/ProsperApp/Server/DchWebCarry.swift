@@ -237,17 +237,31 @@ final class DchWebSocket: DchWebPort, @unchecked Sendable {
 
     private init(_ file: File, _ queue: DispatchQueue) { (self.file, self.queue) = (file, queue) }
 
+    /// A dial that has not been answered. Only on the queue.
+    private final class Dial: @unchecked Sendable { var socket: DchWebSocket? }
+
     /// `address`: 127.0.0.1 or ::1, never a name. Answers once, on `queue`; nil when nothing listens there.
-    static func connect(_ address: String, _ port: UInt16, on queue: DispatchQueue, _ done: @escaping @Sendable ((any DchWebPort)?) -> Void) {
+    /// What it gives back ends the dial, from any thread: its file is closed and nothing is answered. After the answer it does nothing.
+    static func connect(_ address: String, _ port: UInt16, on queue: DispatchQueue,
+                        _ done: @escaping @Sendable ((any DchWebPort)?) -> Void) -> @Sendable () -> Void {
+        let dial = Dial()
         queue.async {
             guard let socket = make(address, port, queue) else { return done(nil) }
+            dial.socket = socket
             socket.waits(.write) {
+                dial.socket = nil
                 var error: Int32 = 0, size = socklen_t(MemoryLayout<Int32>.size)
                 guard getsockopt(socket.file.fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0, error == 0 else {
                     socket.close()
                     return done(nil)
                 }
                 done(socket)
+            }
+        }
+        return {
+            queue.async {
+                dial.socket?.cut()
+                dial.socket = nil   // whoever keeps this closure keeps no file open
             }
         }
     }

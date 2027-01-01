@@ -433,6 +433,13 @@ final class DchConnection: @unchecked Sendable {
     private var idleArmed = false
     /// #765: this connection is a watch stream (not a keep-awake client). On `queue`.
     private(set) var watching = false
+    /// #3533: whether it keeps the Mac awake. A watch and a carried page stay open while the phone app is suspended, so a watch never does,
+    /// and a carried page only while the device itself sends on it: what its server pushes says nothing of the device. On `queue`.
+    var keepsAwake: Bool {
+        guard carry != nil else { return !watching }
+        let quiet = clock().timeIntervalSince(lastActive)
+        return quiet >= 0 && quiet < TimeInterval(KeepAwakePolicy.tickActivityWindowSeconds)
+    }
     /// QA #462 M3: a history/control request of this connection awaits its reply. On `queue`.
     private(set) var inFlight = false
     /// Test seam (#591): frames go here instead of the socket.

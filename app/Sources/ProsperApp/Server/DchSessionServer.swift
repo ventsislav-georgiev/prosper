@@ -908,9 +908,11 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     }
 
     /// #765: a watch stream is no client: it stays open while the phone app is suspended,
-    /// and would hold the Mac awake for as long as it does. On `queue`.
+    /// and would hold the Mac awake for as long as it does. #3533: so does the carried connection
+    /// of a page (a live reload, a long poll), so it is one only while the device sends on it: an
+    /// open page can be all a phone in use has beside its watch. On `queue`.
     static func keepAwakeClients(_ connections: some Collection<DchConnection>) -> Int {
-        connections.count { !$0.watching }
+        connections.count { $0.keepsAwake }
     }
 
     /// Full stop (server stop): release the hold AND the timer.

@@ -181,4 +181,53 @@ final class DchWebCarryTests: XCTestCase {
         XCTAssertEqual(device.frame()?.type, DchFrame.ok)
         XCTAssertEqual(try listener.accepted().reads(3).data, Data("GET".utf8))
     }
+
+    /// This process's own sockets that lead to that port, connected or not.
+    private static func files(to port: UInt16) -> Set<Int32> {
+        let stride = MemoryLayout<proc_fdinfo>.stride, size = Int32(MemoryLayout<socket_fdinfo>.size)
+        var all = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(max(0, proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, nil, 0))) / stride + 64)
+        let got = all.withUnsafeMutableBytes { proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count)) }
+        return Set(all.prefix(max(0, Int(got)) / stride).filter { file in
+            var info = socket_fdinfo()
+            guard file.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET), proc_pidfdinfo(getpid(), file.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                  info.psi.soi_kind == Int32(SOCKINFO_TCP) else { return false }
+            return UInt16(bigEndian: UInt16(truncatingIfNeeded: info.psi.soi_proto.pri_tcp.tcpsi_ini.insi_fport)) == port
+        }.map(\.proc_fd))
+    }
+
+    /// #3533: a server whose queue is full answers nothing for many seconds; the cut closes the file at once.
+    func testADialThatIsCutClosesItsFile() async throws {
+        let (listener, port) = try S.listening(waiting: 1), first = try S.dialled(port), queue = DispatchQueue(label: "test.web.dial")
+        let answers = DchWebShared(0), before = Self.files(to: port)
+        XCTAssertEqual(before, [first.fd], "the one that fills the queue")
+        let cut = DchWebSocket.connect("127.0.0.1", port, on: queue) { _ in answers.change { $0 += 1 } }
+        queue.sync {}
+        XCTAssertEqual(Self.files(to: port).subtracting(before).count, 1, "under way")
+        XCTAssertEqual(answers.value, 0)
+        cut()
+        cut()
+        let end = ContinuousClock.now + .seconds(30)
+        while Self.files(to: port) != before, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(2)) }
+        XCTAssertEqual(Self.files(to: port), before, "its file is closed")
+        queue.sync {}
+        XCTAssertEqual(answers.value, 0, "a dial that is cut answers nothing")
+        withExtendedLifetime(listener) {}
+    }
+
+    /// The way to end a dial is none to end a connection.
+    func testACutAfterTheAnswerDoesNothing() async throws {
+        let (listener, port) = try S.listening(), queue = DispatchQueue(label: "test.web.dial"), got = DchWebShared<(any DchWebPort)?>(nil)
+        let answered = expectation(description: "answered")
+        let cut = DchWebSocket.connect("127.0.0.1", port, on: queue) { port in
+            got.change { $0 = port }
+            answered.fulfill()
+        }
+        await fulfillment(of: [answered], timeout: 30)
+        let server = try listener.accepted(), dialled = try XCTUnwrap(got.value)
+        cut()
+        for _ in 0..<3 { queue.sync {} }
+        queue.async { dialled.write(Data("hi".utf8)) { _ in } }
+        XCTAssertEqual(server.reads(2).data, Data("hi".utf8))
+        dialled.cut()
+    }
 }

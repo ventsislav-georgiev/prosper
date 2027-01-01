@@ -1,0 +1,24 @@
+{
+  "entry": 3533,
+  "filter": "DchWebTests|DchWebCarryTests|ProcessMemoryPermissionTests",
+  "mutants": [
+    {"name": "m1_the_timeout_cuts_nothing", "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+     "old": "                cuts.forEach { $0() }\n                k.resume(returning: nil)\n", "new": "                _ = cuts\n                k.resume(returning: nil)\n",
+     "expect": "killed", "filter": "DchWebTests/testWhatIsStillDialledIsCutAtOnce", "note": "macOS tries on long after the 5 s, with the file open"},
+    {"name": "m2_the_other_dial_goes_on_after_an_answer", "file": "app/Sources/ProsperApp/Server/DchWeb.swift",
+     "old": "                    others.forEach { $0() }\n", "new": "                    _ = others\n",
+     "expect": "killed", "filter": "DchWebTests/testWhatIsStillDialledIsCutAtOnce", "note": "localhost leaves one file open for each connection"},
+    {"name": "m3_ask_me_again_is_not_heard_after_the_end", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "        case .askMeAgain:\n            toldNo = false\n            return []\n", "new": "        case .askMeAgain: return []\n",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testStopAfterAskMeAgainIsANoOfItsOwn", "note": "atEnded: the second Stop is lost"},
+    {"name": "m4_ask_me_again_is_not_heard_while_it_ends", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "            // The newest word wins: a Stop after it is a no of its own.\n            toldNo = false\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testStopAfterAskMeAgainIsANoOfItsOwn", "note": "atEnding: the second Stop is lost"},
+    {"name": "m5_every_permit_has_the_same_number", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "        permits = Self.number(after: permits)\n", "new": "        permits = 1\n",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testEachYesGivesAPermitWithAHigherNumber", "note": "a copy cannot be told from the person's second yes"},
+    {"name": "m6_a_silent_page_keeps_the_mac_awake", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+     "old": "        guard carry != nil else { return !watching }\n", "new": "        guard carry != nil, false else { return !watching }\n",
+     "expect": "killed", "filter": "DchWebTests/testASilentCarriedConnectionIsNoKeepAwakeClient", "note": "a suspended phone with a live reload holds the Mac"}
+  ]
+}
