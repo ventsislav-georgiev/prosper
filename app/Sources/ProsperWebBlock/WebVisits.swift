@@ -206,7 +206,7 @@ import WebKit
             runs = false
         }
         trail = url
-        if let home {   // #3261: in a window the rules below do not count yet (#3694, before `WebWindow.isOn`)
+        if let home {   // #3261: in a window the rules below do not count yet (#3694, before windows are on)
             guard let site = WebSite.of(url), site != home else { return true }
             if let visit { visit.sites.insert(site) } else { visit = Visit(from: site == agents ? nil : home, to: site, isUsed: hasSignedIn, on: page) }
             return true
