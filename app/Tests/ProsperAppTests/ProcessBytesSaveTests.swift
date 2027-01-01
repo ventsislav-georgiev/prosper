@@ -256,8 +256,10 @@ final class ProcessBytesSaveTests: XCTestCase {
             XCTAssertFalse(sheet.takes(try mouse(type)), "\(type.rawValue)")
         }
         XCTAssertFalse(r.windows.saves.isEmpty, "none of them answered")
+        sheet.sendEvent(try mouse(.leftMouseDown))      // nothing throws; macOS hands it to no view of a window that is not on screen
+        XCTAssertTrue(sheet.contentView?.superview?.hitTest(place) === sheet.cancel, "on screen it is for Cancel")
         NSApplication.shared.postEvent(try mouse(.leftMouseUp), atStart: true)   // the button waits for it in this program's own line
-        sheet.sendEvent(try mouse(.leftMouseDown))
+        sheet.cancel.mouseDown(with: try mouse(.leftMouseDown))
         XCTAssertTrue(r.windows.saves.isEmpty, "a click on Cancel")
         XCTAssertEqual(r.asked, [])
     }
