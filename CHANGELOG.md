@@ -219,7 +219,6 @@ tag from the now-released section and put it on the new top draft.
   that it opens now carry the same small shield, so you can see that they belong together. (#3466)
 - Option-Shift-Backspace now opens Process Inspector, only while the extension is on. It stays off when one of your
   own shortcuts already uses that key, and you can change or clear it in Settings. (#3466)
-- Process Lab: the files window shows the texts inside a library and how many places use each one, and "Used By…" on a
 
 ## v2.215.0
 
