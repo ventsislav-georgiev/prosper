@@ -48,6 +48,68 @@ final class ProcessMemoryChangedPagesTests: XCTestCase {
         XCTAssertEqual(found([region(0, 2 * most + 1)], [most - 1, most, 2 * most]), [(most - 1) * p - b..<(most + 1) * p + b, 2 * most * p - b..<(2 * most + 1) * p])
     }
 
+    /// #3580: what a walk with this limit finds, and how many pages it asks for in each question.
+    private func limited(_ limit: Int, _ regions: [MachRegion], _ changed: Set<UInt64>) -> (found: [Range<UInt64>], asked: [Int]) {
+        var asked: [Int] = []
+        var pages = ChangedPages(pageSize: Int(Self.page), limit: limit) { address, count in
+            asked.append(count)
+            return (0..<count).map { changed.contains(address / Self.page + UInt64($0)) ? Self.changed : 0 }
+        }
+        for region in regions { pages.take(region, canTell: true) }
+        return (pages.found.map { $0.memory.start..<$0.memory.start + $0.memory.size }, asked)
+    }
+
+    func testBehindTheLimitAllCountsAsChanged() {
+        let p = Self.page, b = Self.beside
+        // Pages 1 to 4, then 5 to 8, which touch them, then 20 to 23, which do not.
+        let regions = [region(p, 4), region(5 * p, 4), region(20 * p, 4)], changed: Set<UInt64> = [2, 6, 21]
+        let usual = found(regions, changed)
+        XCTAssertEqual(usual, [2 * p - b..<3 * p + b, 6 * p - b..<7 * p + b, 21 * p - b..<22 * p + b])
+        for limit in [13, 12] {
+            let walk = limited(limit, regions, changed)
+            XCTAssertEqual(walk.found, usual, "\(limit): not reached, or exactly at the end")
+            XCTAssertEqual(walk.asked, [4, 4, 4], "\(limit)")
+        }
+        // In the middle of the second region: its rest is one run, and the region after it is whole.
+        var walk = limited(6, regions, changed)
+        XCTAssertEqual(walk.found, [2 * p - b..<3 * p + b, 6 * p - b..<9 * p, 20 * p..<24 * p], "the rest joins the changed page before it")
+        XCTAssertEqual(walk.asked, [4, 2])
+        walk = limited(7, regions, changed)
+        XCTAssertEqual(walk.found, [2 * p - b..<3 * p + b, 6 * p - b..<7 * p + b, 8 * p - b..<9 * p, 20 * p..<24 * p], "an untouched page before the rest stays out")
+        XCTAssertEqual(walk.asked, [4, 3])
+        // In the middle of the first: the one that touches it is whole, with nothing beside it twice.
+        walk = limited(3, regions, changed)
+        XCTAssertEqual(walk.found, [2 * p - b..<3 * p + b, 4 * p - b..<5 * p, 5 * p..<9 * p, 20 * p..<24 * p])
+        XCTAssertEqual(walk.asked, [3])
+        // Exactly between two that touch: a value can lie over that border.
+        walk = limited(4, regions, changed)
+        XCTAssertEqual(walk.found, [2 * p - b..<3 * p + b, 5 * p - b..<5 * p, 5 * p..<9 * p, 20 * p..<24 * p])
+        XCTAssertEqual(walk.asked, [4])
+        for none in [0, -1] {
+            walk = limited(none, regions, changed)
+            XCTAssertEqual(walk.found, [p..<5 * p, 5 * p..<9 * p, 20 * p..<24 * p])
+            XCTAssertEqual(walk.asked, [])
+        }
+        // The highest region of whole pages that the walk can give: no overflow.
+        let top = UInt64.max - 4 * p + 1
+        XCTAssertEqual(limited(1, [region(top - p, 4)], []).found, [top - b..<top + 3 * p])
+    }
+
+    /// Each walk has the whole limit again.
+    func testAMapOfOneTerabyteAsksNoMoreThanTheLimit() throws {
+        let p = Self.page, size = UInt64(1) << 40, limit = UInt64(ChangedPages.limit), asked = Shared<[UInt64]>([]), pages = Shared(UInt64(0))
+        let reader = try reader([MapEntry(start: p, size: size)], Self.only, asked: asked) { _, count in
+            pages.change { $0 += UInt64(count) }
+            return Array(repeating: 0, count: count)
+        }
+        for walk in UInt64(1)...2 {
+            let start = p + limit * p - Self.beside
+            XCTAssertEqual(try reader.regions(), [MemoryRegion(start: start, size: p + size - start)], "walk \(walk)")
+            XCTAssertEqual(pages.value, walk * limit, "walk \(walk)")
+            XCTAssertEqual(UInt64(asked.value.count), walk * limit / UInt64(ChangedPages.most), "walk \(walk)")
+        }
+    }
+
     /// The reader over a made-up kernel: these entries, and this answer for their pages.
     private func reader(_ entries: [MapEntry], _ filter: RegionFilter, asked: Shared<[UInt64]> = Shared([]), isGone: Shared<Bool> = Shared(false), bytes: [UInt64: UInt8] = [:],
                         pages: @escaping @Sendable (UInt64, Int) -> [Int32]?) throws -> MachReader {

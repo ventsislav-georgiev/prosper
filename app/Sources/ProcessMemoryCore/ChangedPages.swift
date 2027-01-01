@@ -5,12 +5,14 @@ import Foundation
 ///
 /// Left out is only what surely is as it came: a page that never was there, and one of a file or library that the program has
 /// no copy of its own of. Everything else counts as changed, a page that only was read too, and all when the kernel gives no
-/// answer. A page that is changed after the walk is not seen.
+/// answer. What lies behind `limit` is not asked for and counts as changed, whole. A page that is changed after the walk is not seen.
 struct ChangedPages {
     private(set) var found: [MachRegion] = []
     private let pageSize: UInt64
     /// What the kernel says of so many pages from the address on; nil: nothing.
     private let ask: (_ address: UInt64, _ count: Int) -> [Int32]?
+    /// #3580: pages that this walk may still ask for, over all its regions.
+    private var left: Int
     /// The last region, and whether its last page counts as changed.
     private var last: (region: MachRegion, isChanged: Bool)?
 
@@ -19,9 +21,11 @@ struct ChangedPages {
     static let beside = UInt64(ScanPattern.mostBytes)
     /// Pages in one question: 64 MB of most programs.
     static let most = 4096
+    /// Pages in one walk, 32 GB of most programs: a used page takes about 0.3 µs, and Cancel does not reach the walk.
+    static let limit = 1 << 21
 
-    init(pageSize: Int, ask: @escaping (_ address: UInt64, _ count: Int) -> [Int32]?) {
-        (self.pageSize, self.ask) = (UInt64(max(1, pageSize)), ask)
+    init(pageSize: Int, limit: Int = ChangedPages.limit, ask: @escaping (_ address: UInt64, _ count: Int) -> [Int32]?) {
+        (self.pageSize, self.ask, left) = (UInt64(max(1, pageSize)), ask, max(0, limit))
     }
 
     static func isChanged(_ says: Int32) -> Bool {
@@ -37,13 +41,21 @@ struct ChangedPages {
             return add(region, [0..<size])
         }
         var runs: [Range<UInt64>] = [], at: UInt64 = 0
+        func join(_ part: Range<UInt64>) {
+            if let last = runs.last, last.upperBound == part.lowerBound { runs[runs.count - 1] = last.lowerBound..<part.upperBound } else { runs.append(part) }
+        }
         while at < size {
-            let count = Int(min(UInt64(Self.most), (size - at) / pageSize)), says = ask(start + at, count)
+            guard left > 0 else {
+                join(at..<size)
+                break
+            }
+            let count = Int(min(UInt64(min(Self.most, left)), (size - at) / pageSize)), says = ask(start + at, count)
+            left -= count
             for index in 0..<count {
                 let page = at + UInt64(index) * pageSize
                 // Fewer or more answers than pages: nobody knows which is whose.
                 if let says, says.count == count, !Self.isChanged(says[index]) { continue }
-                if let end = runs.last?.upperBound, end == page { runs[runs.count - 1] = runs[runs.count - 1].lowerBound..<page + pageSize } else { runs.append(page..<page + pageSize) }
+                join(page..<page + pageSize)
             }
             at += UInt64(count) * pageSize
         }

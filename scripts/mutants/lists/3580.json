@@ -1,0 +1,15 @@
+{
+  "entry": 3580,
+  "filter": "ProcessMemoryChangedPagesTests",
+  "mutants": [
+    {"name": "m1_no_limit", "file": "app/Sources/ProcessMemoryCore/ChangedPages.swift",
+     "old": "            left -= count\n", "new": "            left -= 0\n",
+     "expect": "killed", "filter": "ProcessMemoryChangedPagesTests/testBehindTheLimitAllCountsAsChanged"},
+    {"name": "m2_what_lies_behind_the_limit_is_left_out", "file": "app/Sources/ProcessMemoryCore/ChangedPages.swift",
+     "old": "                join(at..<size)\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryChangedPagesTests/testBehindTheLimitAllCountsAsChanged"},
+    {"name": "m3_each_region_has_the_whole_limit", "file": "app/Sources/ProcessMemoryCore/ChangedPages.swift",
+     "old": "        var runs: [Range<UInt64>] = [], at: UInt64 = 0\n", "new": "        var runs: [Range<UInt64>] = [], at: UInt64 = 0, left = left\n",
+     "expect": "killed", "filter": "ProcessMemoryChangedPagesTests/testBehindTheLimitAllCountsAsChanged"}
+  ]
+}
