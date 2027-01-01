@@ -8,7 +8,7 @@ import XCTest
     var now = ContinuousClock.now
     private let start: ContinuousClock.Instant
     /// What the next look finds.
-    var shade = 1, scroll = CGPoint.zero, document = 0, zoom = 1.0, acts: Int? = 0, failure: WebReadFailure?, makes: (Int) -> CGImage = { WebDeviceFakePage.image($0) }
+    var shade = 1, scroll = CGPoint.zero, document = 0, zoom = 1.0, acts: Int? = 0, scrolls: Int? = 0, failure: WebReadFailure?, makes: (Int) -> CGImage = { WebDeviceFakePage.image($0) }
     private(set) var draws: [Duration] = []
     /// Right before the n-th look (from 1) and before the n-th nap.
     var atDraw: (Int) -> Void = { _ in }, atNap: (Int) -> Void = { _ in }
@@ -34,7 +34,7 @@ import XCTest
         atDraw(draws.count)
         if let failure { return .failure(failure) }
         return .success(WebDeviceDrawn(makes(shade), view: CGSize(width: 20, height: 10), scroll: scroll, of: ObjectIdentifier(view), document: document,
-                                       zoom: zoom, acts: acts))
+                                       zoom: zoom, acts: acts, scrolls: scrolls))
     }
 
     func look(_ device: String = "n-phone", after: UInt32 = 0, block: String = "w-1", fits: @escaping @MainActor () -> Bool = { true }) async -> WebDeviceLooks.Answer {
@@ -102,7 +102,7 @@ import XCTest
         }
         (page.acts, page.scroll) = (3, CGPoint(x: 0, y: 40))
         let first = try picture(await page.look()).number, sharp = try picture(await page.look(after: first)).number
-        XCTAssertEqual(stood(first), WebDeviceStood(view: CGSize(width: 20, height: 10), zoom: 1, scroll: CGPoint(x: 0, y: 40), acts: 3))
+        XCTAssertEqual(stood(first), WebDeviceStood(view: CGSize(width: 20, height: 10), zoom: 1, scroll: CGPoint(x: 0, y: 40), acts: 3, scrolls: 0))
         XCTAssertTrue(stood(first, "n-other") == nil && stood(sharp + 1) == nil)
 
         // An agent did something that nobody can see: there is no new picture, so the one the iPhone has is as good as new.
@@ -110,6 +110,15 @@ import XCTest
         let same = await page.look(after: sharp)
         XCTAssertEqual(word(same), "same")
         XCTAssertEqual([stood(first)?.acts, stood(sharp)?.acts], [3, 5])
+
+        // #3681: nor can anybody see a scroll that moved nothing. The looks while it is on its way know no count.
+        let drawn = page.draws.count
+        page.scrolls = nil
+        page.atDraw = { if $0 == drawn + 3 { self.page.scrolls = 1 } }
+        let still = await page.look(after: sharp)
+        XCTAssertEqual(word(still), "same")
+        XCTAssertEqual([stood(first)?.scrolls, stood(sharp)?.scrolls], [0, 1])
+        page.atDraw = { _ in }
 
         // The same dots at another zoom are another picture.
         page.zoom = 1.25

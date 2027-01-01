@@ -53,6 +53,8 @@ package struct WebDeviceStood: Equatable, Sendable {
     let view: CGSize, zoom: CGFloat, scroll: CGPoint
     /// `WebInput.agentsMark` when the drawing began; nil: an agent acted right then.
     let acts: Int?
+    /// #3681: `WebInput.scrollsMark` when the drawing began; nil: a scroll was on its way right then.
+    let scrolls: Int?
 
     func isPlace(of view: CGSize, zoom: CGFloat, scroll: CGPoint) -> Bool {
         view == self.view && zoom == self.zoom && abs(scroll.x - self.scroll.x) <= Self.slack && abs(scroll.y - self.scroll.y) <= Self.slack
@@ -68,14 +70,15 @@ package struct WebDeviceDrawn: Sendable, PasskeyPrivate {
 
     package var sizes: KeyValuePairs<String, Int> { ["width": raw.image.width, "height": raw.image.height] }
 
-    init(_ image: CGImage, view: CGSize, scroll: CGPoint = .zero, of: ObjectIdentifier, document: Int = 0, zoom: CGFloat = 1, acts: Int? = 0) {
+    init(_ image: CGImage, view: CGSize, scroll: CGPoint = .zero, of: ObjectIdentifier, document: Int = 0, zoom: CGFloat = 1, acts: Int? = 0, scrolls: Int? = 0) {
         (raw, self.view, self.scroll, self.of, self.document) = (WebRawPicture(image: image), view, scroll, of, document)
-        stood = WebDeviceStood(view: view, zoom: zoom, scroll: scroll, acts: acts)
+        stood = WebDeviceStood(view: view, zoom: zoom, scroll: scroll, acts: acts, scrolls: scrolls)
     }
 
     /// Asks the page for nothing but its scroll place, in a world of our own: no snapshot, no refs, and the agent is told nothing.
     @MainActor package static func taken(of view: WebBlockView, until end: ContinuousClock.Instant) async -> Result<WebDeviceDrawn, WebReadFailure> {
         let size = view.bounds.size, document = view.input.documents, place = Place(), zoom = view.pageZoom, acts = view.input.agentsMark
+        let scrolls = view.input.scrollsMark
         view.evaluateJavaScript("[scrollX, scrollY]", in: nil, in: WebPageNews.world) { place.came((try? $0.get()) as? [Double]) }
         let raw = await WebRawPicture.taken(of: view, until: end)
         guard case .success(let picture) = raw else { return .failure(raw.failure ?? .failed) }
@@ -85,7 +88,7 @@ package struct WebDeviceDrawn: Sendable, PasskeyPrivate {
         }
         guard !WebEndedViews.has(view), view.input.documents == document, view.bounds.size == size, view.pageZoom == zoom, let at = place.at, at.count == 2 else { return .failure(.stale) }
         let scroll = CGPoint(x: at[0] * zoom, y: at[1] * zoom)
-        return .success(WebDeviceDrawn(picture.image, view: size, scroll: scroll, of: ObjectIdentifier(view), document: document, zoom: zoom, acts: acts))
+        return .success(WebDeviceDrawn(picture.image, view: size, scroll: scroll, of: ObjectIdentifier(view), document: document, zoom: zoom, acts: acts, scrolls: scrolls))
     }
 
     @MainActor private final class Place {
@@ -313,7 +316,7 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
             let before = sent[Key(block: block, device: one.device)], isSame = before?.state == state
             let since = isSame ? before?.since ?? now : now, isStill = since.duration(to: now) >= Self.still
             let has = isSame && one.after != 0 && before?.number == one.after
-            // #3672: it looks as it did, so that picture is as good as one made now. No new one comes, and what an agent did before would count for good.
+            // #3672: it looks as it did, so that picture is as good as one made now. No new one comes, and what an agent did or a scroll before would count for good.
             if has, let last = before?.stood.indices.last { sent[Key(block: block, device: one.device)]?.stood[last].at = drawn.stood }
             if has, before?.isLast == true || !isStill { continue }
             wants[one.id] = (isStill, has, since)

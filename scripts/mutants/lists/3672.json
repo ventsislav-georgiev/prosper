@@ -25,6 +25,15 @@
      "expect": "killed", "filter": "WebDeviceActTests/testATapIsPressedOnlyWhereThePictureStood"},
     {"name": "m8_a_text_is_a_press", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "(true, true, 0, documents, events, nil)", "new": "(true, true, 0, documents, events, .phones)",
-     "expect": "killed", "filter": "WebDeviceActTests/testAWindowOfATapLoadsInTheBlock"}
+     "expect": "killed", "filter": "WebDeviceActTests/testAWindowOfATapLoadsInTheBlock"},
+    {"name": "m9_a_press_that_leaves_is_given_back", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "                    if type == .leftMouseUp, stop == .stale { return .done(field: WebDeviceField.none, taken: false) }\n", "new": "",
+     "expect": "killed", "filter": "WebDeviceActTests/testAPressThatLeavesThePageStaysThePersons"},
+    {"name": "m10_a_scroll_in_a_box_does_not_count", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "                if !isOlder(), saw.scrolls != scrolls { return .stale }\n", "new": "",
+     "expect": "killed", "filter": "WebDeviceActTests/testAScrollInABoxMakesOlderPicturesStale"},
+    {"name": "m11_a_picture_right_after_the_scroll_is_good", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "{ lastScroll.map { now() - $0 < Self.scrollTime } == true ? nil : scrolls }", "new": "{ scrolls }",
+     "expect": "killed", "filter": "WebDeviceActTests/testAScrollInABoxMakesOlderPicturesStale"}
   ]
 }

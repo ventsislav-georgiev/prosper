@@ -129,6 +129,16 @@ enum WebStroke {
     }
     func agentEnds() { agentsRunning -= 1 }
 
+    /// #3681: how long a scroll may be on its way. WebKit carries a wheel event out later than it gets it and tells nobody when it has: the
+    /// page hears `wheel` before the scroll, and `scroll` only when something moved.
+    static let scrollTime: Duration = .milliseconds(500)
+    /// The wheel events of this view, by the person at the Mac and from their iPhone. A box of the page may have moved with each.
+    private(set) var scrolls = 0
+    private var lastScroll: ContinuousClock.Instant?
+    /// For a picture that is made now; nil: the newest scroll may not be in it yet.
+    var scrollsMark: Int? { lastScroll.map { now() - $0 < Self.scrollTime } == true ? nil : scrolls }
+    private func scrolled() { (scrolls, lastScroll) = (scrolls + 1, now()) }
+
     /// For the `makeFirstResponder` of a window that shows a block: false when WebKit asks for the keyboard on its own.
     /// A web view must not refuse it itself: then the window becomes first responder and the person's keys go nowhere.
     /// Also false for every view of the window while an agent's Tab is out, or a Tab past the page's last field would move
@@ -535,6 +545,8 @@ enum WebStroke {
             switch await WebDeviceScript.opensMenu(at: point, in: view) {
             case .success(let now):
                 if !isOlder(), let scroll = now.scroll, !saw.isPlace(of: view.bounds.size, zoom: view.pageZoom, scroll: scroll) { return .stale }
+                // #3681: a box of the page may have moved while the page itself stands where it stood.
+                if !isOlder(), saw.scrolls != scrolls { return .stale }
                 return now.opensMenu ? .later : nil
             case .failure(.unresponsive): return .noAnswer
             case .failure: return .stale
@@ -546,6 +558,8 @@ enum WebStroke {
                 if type == .leftMouseDown, let no = await asks() { return no }
                 if let stop = self.phoneStops(phone) {
                     if !self.ended, self.documents == phone.document { self.release() }
+                    // #3681: the button went down and the page left with it: that was the press, and the page it led to is the person's.
+                    if type == .leftMouseUp, stop == .stale { return .done(field: WebDeviceField.none, taken: false) }
                     return stop
                 }
                 if type != .leftMouseUp, isOlder() { return .older(taken: true) }
@@ -621,6 +635,7 @@ enum WebStroke {
         made.location = CGPoint(x: place.x - corner.x, y: corner.y - place.y)
         guard let event = NSEvent(cgEvent: made) else { return .noPage }
         (events, phoneUsed) = (events + 1, now())
+        scrolled()
         guards.sending = event
         view.scrollWheel(with: event)
         guards.sending = nil
@@ -636,6 +651,7 @@ enum WebStroke {
         if guards.isMine(event) { return }
         // A scroll opens no picker, and the page may still answer the agent's click.
         let scrolls = event.type == .scrollWheel
+        if scrolls { scrolled() }
         personDid(dropsNet: !scrolls)
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:

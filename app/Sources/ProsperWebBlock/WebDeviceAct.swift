@@ -39,7 +39,7 @@ package enum WebDeviceActed: Equatable, Sendable {
     /// `field`: after a tap or a key. `taken`: the person has the page now, and can give it back.
     case done(field: WebDeviceField?, taken: Bool)
     /// Another page came, another field has the focus, or the page was used at the Mac since. Of a tap also: the page has another size or
-    /// zoom now, or is scrolled elsewhere (#3672).
+    /// zoom now, is scrolled elsewhere (#3672), or was scrolled since, also in a box of it (#3681).
     case stale
     /// #3672: an agent acted on the page since that picture, or while it was made, so the tap was not pressed. The person has the page now.
     case older(taken: Bool)

@@ -536,6 +536,7 @@ import XCTest
         // #3672: that picture is from 120 points further down.
         let moved = await pages.act(WebDeviceAct(number: picture.number, what: .tap(CGPoint(x: 10, y: 10))), on: id, device: "n-phone") { true }
         XCTAssertEqual(moved, .stale)
+        view.input.now = { ContinuousClock.now + .seconds(130) }   // #3681: that scroll is no longer on its way
         let second = await looks(id, after: picture.number), now = try XCTUnwrap(second)
         XCTAssertEqual(now.scroll.y, 0)
         let tapped = await pages.act(WebDeviceAct(number: now.number, what: .tap(CGPoint(x: 10, y: 10))), on: id, device: "n-phone") { true }

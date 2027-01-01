@@ -66,11 +66,11 @@ import XCTest
     }
 
     private func stood() async -> WebDeviceStood {
-        let acts = input.agentsMark
+        let acts = input.agentsMark, scrolls = input.scrollsMark
         let at: [Double] = await withCheckedContinuation { come in
             view.evaluateJavaScript("[scrollX, scrollY]", in: nil, in: WebPageNews.world) { come.resume(returning: (try? $0.get()) as? [Double] ?? []) }
         }
-        return WebDeviceStood(view: view.bounds.size, zoom: view.pageZoom, scroll: CGPoint(x: at.first ?? 0, y: at.last ?? 0), acts: acts)
+        return WebDeviceStood(view: view.bounds.size, zoom: view.pageZoom, scroll: CGPoint(x: at.first ?? 0, y: at.last ?? 0), acts: acts, scrolls: scrolls)
     }
 
     func send(_ command: String, _ args: [String: Any] = [:]) async throws -> ControlReply {
@@ -99,20 +99,28 @@ import XCTest
     window.addEventListener('wheel',()=>WHEELS++,{passive:true});
     </script>
     """
+    /// Three buttons of the same size in a box that shows one of them. No scroll bars: they would come and go in the pictures.
+    private static let box = """
+    <!doctype html><meta charset=utf-8><title>box</title>
+    <style>body{margin:0}::-webkit-scrollbar{display:none}#o{width:300px;height:200px;overflow:auto}button{display:block;box-sizing:border-box;margin:0;width:300px;height:200px}</style>
+    <div id=o><button onclick="GOT+='a'">A</button><button onclick="GOT+='b'">B</button><button onclick="GOT+='c'">C</button></div><script>var GOT='';</script>
+    """
     private static let secret = "made-up-secret-7f3a"
 
-    private func rig() async throws -> ActRig {
+    private func rig(_ path: String = "/page") async throws -> ActRig {
         let setting = EngineSettings.Key.agentControlEnabled
         EngineHost.current.defaults.removeObject(forKey: setting)
         let site = WebTestSite(), local = try server(site), proxy = try server(site), b = blocks(proxy.proxy)
         site.page("/page", Self.page)
+        site.page("/box", Self.box)
+        site.page("/leaves", "<!doctype html><title>leaves</title><button id=b style='width:300px;height:100px' onmousedown=\"location.href='/two'\">Go</button>")
         site.page("/two", "<!doctype html><title>two</title><input id=i>")
         site.page("/three", "<!doctype html><title>three</title>")
         addTeardownBlock { @MainActor in
             b.closeAll()
             EngineHost.current.defaults.removeObject(forKey: setting)
         }
-        let r = try await ActRig(blocks: b, site: site, server: local, url: local.url("/page"))
+        let r = try await ActRig(blocks: b, site: site, server: local, url: local.url(path))
         addTeardownBlock { @MainActor in r.during = nil }
         return r
     }
@@ -334,6 +342,125 @@ import XCTest
         await has(r, "CLICKS", "2")
     }
 
+    // MARK: a press that leaves the page, and a box that scrolls (#3681)
+
+    func testAPressThatLeavesThePageStaysThePersons() async throws {
+        let r = try await rig("/leaves")
+        // Another document before the button: nothing was pressed.
+        let first = r.input.documents, place = await at(r, "b")
+        r.leaves()
+        r.during = { r.during = nil; _ = await self.js(r.view, "(location.reload(),1)"); _ = await self.until { r.input.documents != first } }
+        let early = await r.act(.tap(place))
+        XCTAssertTrue(r.during == nil, "there was no wait")
+        XCTAssertNotEqual(r.input.documents, first)
+        XCTAssertEqual(early, .stale)
+        XCTAssertEqual(r.taking?.isOn, false)
+        await has(r, "document.readyState+b.localName", "completebutton")
+        XCTAssertEqual(r.server.saw("/two"), 0)
+
+        let second = r.input.documents
+        r.during = {
+            guard r.input.pressed else { return }
+            r.during = nil
+            _ = await self.until { r.input.documents != second }
+        }
+        let pressed = await r.act(.tap(await at(r, "b")))
+        XCTAssertTrue(r.during == nil, "the button never went down")
+        XCTAssertNotEqual(r.input.documents, second)
+        XCTAssertEqual(pressed, .done(field: WebDeviceField.none, taken: true))
+        XCTAssertEqual(r.taking?.isOn, true)
+        let two = await titled(r.blocks, r.id, "two")
+        XCTAssertTrue(two)
+        let busy = try await r.send("web.snapshot")
+        XCTAssertEqual(busy.code, "busy")
+        let given = await r.act(.give)
+        XCTAssertEqual(given, .done(field: nil, taken: false), "the iPhone was told that it has the page")
+        let free = try await r.send("web.snapshot")
+        XCTAssertNil(free.error, "\(free)")
+        _ = await mark(r, "i")   // the button that never came up is in nobody's way
+    }
+
+    /// The person's wheel at the Mac, as AppKit hands it to the view; it is never posted.
+    private func wheel(_ r: ActRig, at point: CGPoint, down: Int32) throws {
+        let made = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -down, wheel2: 0, wheel3: 0))
+        made.location = .zero
+        made.flags = []
+        let corner = try XCTUnwrap(NSEvent(cgEvent: made)).locationInWindow, place = r.view.convert(point, to: nil)
+        made.location = CGPoint(x: place.x - corner.x, y: corner.y - place.y)
+        r.view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: made)))
+    }
+
+    func testAScrollInABoxMakesOlderPicturesStale() async throws {
+        let r = try await rig("/box"), place = CGPoint(x: 100, y: 100), pressed = WebDeviceActed.done(field: WebDeviceField.none, taken: true)
+        let clock = WebBox(ContinuousClock.now + .seconds(60))   // stands still, so a slow Mac changes nothing
+        r.input.now = { clock.value }
+        let first = try await picture(r), swiped = await r.act(.scroll(place, right: 0, down: 5000))
+        XCTAssertEqual(swiped, .done(field: nil, taken: false))
+        await has(r, "o.scrollTop+' '+scrollY", "400 0")
+        let old = await r.act(.tap(place), saw: first)
+        XCTAssertEqual(old, .stale)
+        clock.value += WebInput.scrollTime - .milliseconds(1)
+        let early = try await picture(r), tooEarly = await r.act(.tap(place), saw: early)
+        XCTAssertEqual(tooEarly, .stale, "a picture begun right after the scroll can be from before it")
+        XCTAssertEqual(r.taking?.count, 0, "nothing was pressed, and no agent acted")
+        clock.value += .milliseconds(1)
+        let next = try await picture(r), still = await r.act(.tap(place), saw: early)
+        XCTAssertEqual(still, .stale)
+        await has(r, "GOT", "")
+        let good = await r.act(.tap(place), saw: next)
+        XCTAssertEqual(good, pressed)
+        await has(r, "GOT", "c")
+
+        // The wheel at the Mac, once its quiet time is over.
+        r.commands.giveBack(r.id)
+        let before = try await picture(r)
+        try wheel(r, at: place, down: -5000)
+        await has(r, "o.scrollTop+' '+scrollY", "0 0")
+        let used = await r.act(.tap(place), saw: before)
+        XCTAssertEqual(used, .inUse)
+        clock.value += WebInput.quiet
+        let after = await r.act(.tap(place), saw: before)
+        XCTAssertEqual(after, .stale)
+        XCTAssertEqual(r.taking?.isOn, false)
+        await has(r, "GOT", "c")
+        let fresh = try await picture(r), again = await r.act(.tap(place), saw: fresh)
+        XCTAssertEqual(again, pressed)
+        await has(r, "GOT", "ca")
+
+        // What an agent did goes before it.
+        r.commands.giveBack(r.id)
+        r.input.agentActed()
+        let both = await r.act(.tap(place), saw: before)
+        XCTAssertEqual(both, .older(taken: true))
+        await has(r, "GOT", "ca")
+    }
+
+    /// No new picture comes, so the one on the iPhone must do.
+    func testAfterAScrollThatMovedNothingThePictureCanBeTapped() async throws {
+        let r = try await rig("/box"), place = CGPoint(x: 100, y: 100), looks = WebDeviceLooks()
+        func look(after: UInt32) async -> WebDeviceLooks.Answer {
+            await looks.look("w", device: "n-phone", after: after, draw: { await WebDeviceDrawn.taken(of: r.view, until: $0) }, fits: { true })
+        }
+        func stood(_ number: UInt32) -> WebDeviceStood? { looks.stood(in: number, "w", device: "n-phone", of: r.view) }
+        var number: UInt32 = 0, isSharp = false
+        while !isSharp {
+            guard case .picture(let p) = await look(after: number) else { return XCTFail("no picture after \(number)") }
+            (number, isSharp) = (p.number, p.form == .png)
+        }
+        let swiped = await r.act(.scroll(place, right: 0, down: -100))
+        XCTAssertEqual(swiped, .done(field: nil, taken: false))
+        let saw = try XCTUnwrap(stood(number)), old = await r.act(.tap(place), saw: saw)
+        XCTAssertEqual(old, .stale)
+        let waits = Task { await look(after: number) }
+        let upToDate = await until { stood(number)?.scrolls == 1 }
+        waits.cancel()
+        XCTAssertTrue(upToDate)
+        guard case .ended = await waits.value else { return XCTFail("another picture came") }
+        let now = try XCTUnwrap(stood(number)), tapped = await r.act(.tap(place), saw: now)
+        XCTAssertEqual(tapped, .done(field: WebDeviceField.none, taken: true))
+        await has(r, "GOT", "a")
+    }
+
     // MARK: text and keys
 
     func testTextAndKeysGoIntoTheFieldOfTheTap() async throws {
@@ -467,11 +594,23 @@ import XCTest
         await has(r, "CLICKS+i.value+scrollY", "00")
         r.later += .seconds(60)
         // And while a press of the iPhone is on its way.
+        r.commands.giveBack(r.id)
         r.during = { if r.input.pressed { r.input.personDid() } }
         let cut = await r.act(.tap(place))
         r.during = nil
         XCTAssertEqual(cut, .inUse)
         XCTAssertFalse(r.input.pressed, "the button is up again, beside the page")
+        XCTAssertEqual(r.taking?.isOn, true, "#3681: the button was down")
+        await has(r, "CLICKS", "0")
+        r.later += .seconds(60)
+        r.commands.giveBack(r.id)
+        r.during = { if r.input.pressed { r.fits = { false } } }
+        let ended = await r.act(.tap(place))
+        r.during = nil
+        r.fits = { true }
+        XCTAssertEqual(ended, .ended)
+        XCTAssertFalse(r.input.pressed)
+        XCTAssertEqual(r.taking?.isOn, true)
         await has(r, "CLICKS", "0")
         r.later += .seconds(60)
         let after = await r.act(.tap(place))

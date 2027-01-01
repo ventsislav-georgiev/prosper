@@ -1245,6 +1245,8 @@ tap or a key can still reach the page.
   picture follows at once. One `act` at a time: a second gets 0x13 with the code `busy`, and the connection goes on.
 - **Taking over.** A tap, a text or a key takes the page from the agent like a click at the Mac; a scroll does not. Only `give` or the person at the Mac gives it back, closing the
   connection does not. `give` needs no present picture.
+  A tap that moves the page, already when the button goes down or only when it is up, is a tap all the same:
+  `done` with the field `none`, and the page it led to is the person's until `give` (Prosper #3681).
 - **It opens nothing on the Mac:** no file panel, no window, and the keyboard of the Mac stays where it is. Where a page wants a new window after a tap or a key
   (`window.open`), its address loads in the same block, by GET and one for each press; the next picture has another page number.
 - **The text** is in no log, no list and no answer. Keep it out of them on the device too.
@@ -1256,10 +1258,11 @@ Prosper #3672. Right before the button goes down the Mac compares the page with 
 | What is other | Reply | The page |
 |---------------|-------|----------|
 | its size or zoom, or it is scrolled more than 8 points away; or `n` is not among the last 16 pictures this device was sent of this document | `{"v": 1, "act": "stale"}` | not taken for this tap |
+| it was scrolled since, from the iPhone or with the wheel at the Mac, also where only a box inside it moved; or `n` was begun less than 500 ms after such a scroll (Prosper #3681) | `{"v": 1, "act": "stale"}` | not taken for this tap |
 | an agent acted on it since (a click, a text, a key, a choice, a scroll, an address), or while the picture was made | `{"v": 1, "act": "stale", "taken": true}` | the person's, until `give` |
 
-The second goes before the first. The agent is out then, so a tap on the next picture goes through. A page that changes by itself, an agent that only reads and a newer picture
-as such make no tap stale. When the page looks the same after the agent's act, picture `n` counts as made now at the Mac's next look (within 250 ms while a `look` waits), and no
+The last goes before the others. The agent is out then, so a tap on the next picture goes through. A page that changes by itself, an agent that only reads and a newer picture
+as such make no tap stale. When the page looks the same after the agent's act or the scroll, picture `n` counts as made now at the Mac's next look (within 250 ms while a `look` waits; after a scroll once its 500 ms are over), and no
 new one comes. A device that does not know `taken` beside `stale` reads `stale`, which is right too.
 
 A clipboardUpload, a chat and a watch each need a connection of their own; such a connection
