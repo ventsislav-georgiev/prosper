@@ -145,6 +145,8 @@ struct EndNote: Equatable, Identifiable {
     /// #3231: its row is hidden by the search or a rule of the View menu: "Show It".
     var isHidden = false
     var more: More?
+    /// #3639: what failed; nil: the line is not about that, or a second try is no use.
+    var again: ProcessAction?
 
     static func refused(_ target: EndTarget, _ why: String) -> EndNote {
         EndNote(id: target.id, text: "\(target.label) was left alone: \(why)")
@@ -253,7 +255,13 @@ final class ProcessActions: ObservableObject {
     static let moment = Duration.seconds(1)
 
     @Published private(set) var question: EndQuestion?
-    @Published var notes: [EndNote] = []
+    @Published var notes: [EndNote] = [] { didSet { recount() } }
+    /// #3639, in ProcessTryAgain.swift: the lines that "Try Again" is about.
+    @Published var failed: [EndNote] = []
+    /// What it has still to do after the open question, each action once.
+    var trying: [(action: ProcessAction, ids: [ProcessIdentity])] = []
+    /// Counts the questions: the next one starts with a new card, its mark on Cancel.
+    private(set) var posed = 0
     @Published private(set) var selection = EndSelection()
     @Published private(set) var isCardOpen = false
     @Published private(set) var card: ProcessCardContent?
@@ -308,7 +316,7 @@ final class ProcessActions: ObservableObject {
     /// #3543: "Ask before Ending a Program". Without a window that says otherwise, it is on.
     var asks: () -> Bool = { true }
     /// A reading is on its way that says whether this has to be asked about.
-    private var deciding: EndQuestion?
+    private(set) var deciding: EndQuestion?
     /// #3093: programs a line names that the last reading may not have yet.
     private var started: [ProcessIdentity: ProcessRow] = [:]
     var round = 0
@@ -329,6 +337,7 @@ final class ProcessActions: ObservableObject {
         (giveKeys, pick, goTo, showHidden) = (nil, nil, nil, nil)
         pickAll = nil
         (question, deciding) = (nil, nil)
+        trying = []
         notes = []
         card = nil
         selection = EndSelection()
@@ -341,6 +350,7 @@ final class ProcessActions: ObservableObject {
 
     func take(_ reading: [ProcessRow], _ rows: [FlatRow]) {
         (self.reading, self.rows) = (reading, rows)
+        recount()
         guard notes.contains(where: \.isRunning) else { return }
         let there = Set(reading.map(\.id))
         let left = notes.filter { !$0.isRunning || there.contains($0.id) }
@@ -377,7 +387,7 @@ final class ProcessActions: ObservableObject {
         }
     }
 
-    private func concerns(_ action: ProcessAction, _ row: ProcessRow, inTree tree: Bool) -> Bool {
+    func concerns(_ action: ProcessAction, _ row: ProcessRow, inTree tree: Bool) -> Bool {
         if case .lower(let nice) = action, nice <= self.nice(row) { return false }
         return action.concerns(row, inTree: tree)
     }
@@ -466,6 +476,7 @@ final class ProcessActions: ObservableObject {
     }
 
     private func pose(_ new: EndQuestion, _ wanted: Set<ProcessIdentity>) {
+        posed += 1
         question = new
         announce(new.spoken)
         if readsBelow, new.root == nil, new.action != .restart { readBelow(new, wanted) }
@@ -493,6 +504,7 @@ final class ProcessActions: ObservableObject {
             deciding = nil
             guard !isStopped, question == nil else { return }
             if let all, whyAsked(new.action, ids, in: all) == nil { atOnce(new) } else { pose(new, Set(ids)) }
+            goOn()
         }
     }
 
@@ -524,8 +536,9 @@ final class ProcessActions: ObservableObject {
         guard let asked = question else { return }
         question = nil
         giveKeys?()
-        guard yes, !isStopped else { return }
+        guard yes, !isStopped else { return trying = [] }       // #3639: Cancel is for all that was still to come
         begin(asked)
+        goOn()
     }
 
     private func begin(_ asked: EndQuestion, _ refused: [EndNote] = []) {
@@ -685,10 +698,15 @@ final class ProcessActions: ObservableObject {
         if !mine.isEmpty { onWaited?() }        // a newer action's wait reads for the others
     }
 
-    /// `first`: what VoiceOver hears before the lines, or alone.
-    func say(_ new: [EndNote], _ action: ProcessAction = .end, first: String? = nil) {
+    /// `first`: what VoiceOver hears before the lines, or alone. `action`: what failed; `isFinal`: for good (#3639).
+    func say(_ lines: [EndNote], _ action: ProcessAction? = nil, first: String? = nil, isFinal: Bool = false) {
+        let new = lines.map { line in
+            var line = line
+            if line.more == nil, !isFinal { line.again = action }
+            return line
+        }
         let plain = new.filter { $0.more == nil }.map(\.text)
-        let words = [first].compactMap { $0 } + (plain.count <= 3 ? plain : ["\(plain.count) programs were not \(action.done)"])
+        let words = [first].compactMap { $0 } + (plain.count <= 3 ? plain : ["\(plain.count) programs were not \((action ?? .end).done)"])
             + new.filter { $0.more != nil }.map(\.text)
         if !new.isEmpty {
             let ids = Set(new.map(\.id))
@@ -697,7 +715,7 @@ final class ProcessActions: ObservableObject {
         if !words.isEmpty { announce(words.joined(separator: ". ")) }
     }
 
-    func clearNotes() { (notes, started) = ([], [:]) }
+    func clearNotes() { (notes, started, trying) = ([], [:], []) }
 
     /// #3095: "Highlight" and "Collapse by Default" of the row menu. nil: there is nowhere to keep them.
     var noteItems: (([ProcessIdentity]) -> [NSMenuItem])?

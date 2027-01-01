@@ -13,6 +13,8 @@ final class FakeSignals {
     private(set) var sent: [String] = []
     /// #3093: stopped now; `deaf` ones take the signal and nothing changes.
     var suspended: Set<pid_t> = [], deaf: Set<pid_t> = [], parents: [pid_t: pid_t] = [:]
+    /// #3639: macOS says no to a signal or a priority for these, though every rule lets it through.
+    var denied: Set<pid_t> = []
     /// The list read at the answer; nil: it cannot be read. Held, it does not come.
     var listed: [ProcessRow]?, isHeld = false
     private(set) var lists = 0
@@ -50,7 +52,7 @@ final class FakeSignals {
             kill: { pid, force, start in
                 KillProcessSupport.kill(pid: pid, force: force, expectedStart: start, name: { self.names[$0] }, owner: owner, own: 4242,
                                         start: { self.starts[$0] },
-                                        send: { pid, signal in self.sent.append("\(pid) \(signal == SIGKILL ? "KILL" : "TERM")"); return 0 })
+                                        send: { pid, signal in self.sent.append("\(pid) \(signal == SIGKILL ? "KILL" : "TERM")"); return self.denied.contains(pid) ? -1 : 0 })
             },
             start: { self.starts[$0] },
             suspendRefusal: {
@@ -79,7 +81,12 @@ final class FakeSignals {
             setNice: { nice, pid, start in
                 KillProcessSupport.setNice(nice, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { self.parents[$0] },
                                            name: { self.names[$0] }, owner: owner, own: 4242, start: { self.starts[$0] }, now: { self.nices[$0] },
-                                           set: { _, pid, value in self.sent.append("\(pid) NICE \(value)"); self.nices[pid] = value; return 0 })
+                                           set: { _, pid, value in
+                                               self.sent.append("\(pid) NICE \(value)")
+                                               if self.denied.contains(pid) { return -1 }
+                                               self.nices[pid] = value
+                                               return 0
+                                           })
             },
             isInBackground: { self.names[$0] == nil ? nil : self.background.contains($0) },
             setBackground: { on, pid, start in

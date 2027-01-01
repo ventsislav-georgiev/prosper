@@ -88,7 +88,7 @@ extension ProcessInspectorModel {
         let refused = !isOn ? [] : off.compactMap { one in
             whyNotAlways(one).map { EndNote.refused(EndTarget(id: one.row.id, name: one.row.shownName), $0) }
         }
-        actions.say(refused, .background(true), first: keys.isEmpty ? nil : ProcessAlwaysWords.done(isOn))
+        actions.say(refused, .background(true), first: keys.isEmpty ? nil : ProcessAlwaysWords.done(isOn), isFinal: true)
     }
 }
 

@@ -27,7 +27,13 @@ struct ProcessEndResults: View {
     @ObservedObject var actions: ProcessActions
 
     var body: some View {
-        if !actions.notes.isEmpty { ProcessResultBar(count: actions.notes.count, clear: { actions.clearNotes() }) { lines } }
+        if !actions.notes.isEmpty { ProcessResultBar(count: actions.notes.count, again: again, clear: { actions.clearNotes() }) { lines } }
+    }
+
+    private var again: ProcessBarAgain? {
+        let failed = actions.failed
+        guard !failed.isEmpty else { return nil }
+        return ProcessBarAgain(title: ProcessActions.againTitle(failed.count), spoken: ProcessActions.againSpoken(failed)) { actions.tryAgain() }
     }
 
     private var lines: some View {
@@ -45,9 +51,16 @@ struct ProcessEndResults: View {
     }
 }
 
+/// #3639: the button "Try Again" of a bar; `spoken`: its name for VoiceOver.
+struct ProcessBarAgain {
+    let title: String, spoken: String
+    let press: () -> Void
+}
+
 /// #3149: what holds the lines, here and in the tab Services.
 struct ProcessResultBar<Lines: View>: View {
     let count: Int
+    var again: ProcessBarAgain?
     /// nil: there is nothing to clear.
     let clear: (() -> Void)?
     @ViewBuilder let lines: Lines
@@ -55,6 +68,10 @@ struct ProcessResultBar<Lines: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: sz(8)) {
             if count <= 3 { lines } else { ScrollView { lines }.frame(height: sz(96)) }
+            if let again {
+                ProcessButton(title: again.title, action: again.press).help("The same once more, only for the programs where it failed")
+                    .accessibilityLabel(again.spoken)
+            }
             if let clear { ProcessButton(title: "Clear", action: clear).help("Take these lines away") }
         }
         .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
@@ -83,7 +100,7 @@ struct ProcessQuestionLayer: View {
     @ObservedObject var actions: ProcessActions
 
     var body: some View {
-        if let question = actions.question { ProcessQuestionCard(question: question) { actions.answer($0) } }
+        if let question = actions.question { ProcessQuestionCard(question: question) { actions.answer($0) }.id(actions.posed) }
     }
 }
 

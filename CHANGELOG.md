@@ -288,6 +288,7 @@ tag from the now-released section and put it on the new top draft.
 - Browser pane: a page no longer appears after you pressed Stop, when it starts late. (#3624)
 - The network list in the menu bar popup shows your own programs at once, and costs about a third of the processor
   time. (#3634)
+- Process Inspector: “Try Again” repeats an action only for the programs where it failed. (#3639)
 
 ## v2.215.0
 

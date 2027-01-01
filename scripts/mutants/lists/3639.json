@@ -1,0 +1,24 @@
+{
+  "entry": 3639,
+  "filter": "ProcessEndAgainTests",
+  "mutants": [
+    {"name": "m1_another_program_with_the_number_is_taken", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTryAgain.swift",
+     "old": "guard isThere(EndTarget(id: row.id, name: row.shownName)), concerns(", "new": "guard concerns(",
+     "expect": "killed", "filter": "ProcessEndAgainTests/testOneThatEndedAndOneWhoseNumberIsAnotherProgramsAreNotTaken", "note": "every signal is a fake of the row"},
+    {"name": "m2_refused_for_good_is_counted", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTryAgain.swift",
+     "old": "inTree: true), refusal(action, row) == nil else", "new": "inTree: true) else",
+     "expect": "killed", "filter": "ProcessEndAgainTests/testWhatIsRefusedForGoodIsNotCounted", "note": "every signal is a fake of the row; the rules themselves stay"},
+    {"name": "m3_background_is_taken_back", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTryAgain.swift",
+     "old": "        if case .background(let on) = action { return signals.isInBackground(row.id.pid) == !on }\n", "new": "",
+     "expect": "killed", "filter": "ProcessEndAgainTests/testWhatAsksNothingAsksNothingNow", "note": "every setting is a fake of the row"},
+    {"name": "m4_cancel_goes_on_to_the_next_question", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+     "old": "else { return trying = [] }", "new": "else { return goOn() }",
+     "expect": "killed", "filter": "ProcessEndAgainTests/testEachActionHasItsOwnQuestionAndCancelIsForTheRest", "note": "every signal is a fake of the row"},
+    {"name": "m5_the_next_question_keeps_the_mark", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEndViews.swift",
+     "old": "{ actions.answer($0) }.id(actions.posed) }", "new": "{ actions.answer($0) } }",
+     "expect": "killed", "filter": "ProcessEndAgainTests/testTheNextQuestionStartsOnCancel", "note": "a window that is never shown; every signal is a fake of the row"},
+    {"name": "m6_clear_does_not_end_the_rest", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+     "old": "(notes, started, trying) = ([], [:], [])", "new": "(notes, started) = ([], [:])",
+     "expect": "killed", "filter": "ProcessEndAgainTests/testWhatComesNextWaitsForTheReading", "note": "every signal is a fake of the row"}
+  ]
+}
