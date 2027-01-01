@@ -357,7 +357,10 @@ extension ProcessLabScriptCall {
     private enum Key: Sendable { case number(Int64), name(String) }
     private static func key(_ given: Given) throws -> Key {
         if let number = given.lua.integerArgument(1) { return .number(number) }
-        return .name(try given.text(1, "the number or the name of a row"))
+        let name = try given.text(1, "the number or the name of a row")
+        // Here, on the script's thread: the main one would walk the whole of it.
+        guard name.utf8.count <= 4_000 else { throw ProcessLabScriptFail(sentence: "\(given.name) takes a name of 1,000 letters at most.") }
+        return .name(name)
     }
     /// The row with its value of now. Of several with one name the first.
     @MainActor private static func find(_ key: Key, _ turn: ProcessLabScriptTurn) async throws -> ProcessLabScriptFound<(id: KeptID, number: Int, list: KeptList)> {

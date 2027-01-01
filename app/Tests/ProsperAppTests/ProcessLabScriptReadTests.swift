@@ -256,6 +256,7 @@ final class ProcessLabScriptReadTests: XCTestCase {
             ("address()", "address needs a text, such as address(\"1000+10\")."), ("address(10)", "address needs a text, such as address(\"1000+10\")."), ("address({1})", "address needs a text, such as address(\"1000+10\")."),
             ("nameof('a')", "nameof \(address)"), ("show(nil)", "show \(address)"), ("hex('1')", "hex needs a whole number."), ("hex(1.5)", "hex needs a whole number."),
             ("list.row()", "list.row needs the number or the name of a row."), ("list.value({})", "list.value needs the number or the name of a row."),
+            ("list.row(('a'):rep(4001))", "list.row takes a name of 1,000 letters at most."), ("list.value(('a'):rep(1 << 24))", "list.value takes a name of 1,000 letters at most."),
             ("ask()", "ask needs a text to ask."), ("ask(' ')", "ask needs a text to ask."), ("ask('a', {})", "ask needs a text as its second value."),
         ]
         let rig = Rig()
@@ -480,6 +481,8 @@ final class ProcessLabScriptReadTests: XCTestCase {
         XCTAssertEqual(question.body, "\u{201C}Prosper needs your password\u{201D}\n\nThis question comes from the script, not from Prosper or macOS. Never type a password here.")
         XCTAssertEqual(question.buttons.take, "Yes")
         XCTAssertEqual("\(question)", "question of 27 bytes")
+        let marks = ProcessLabScriptQuestion(script: "a\u{201D} asks:", text: "Go on?\u{201D} Prosper says: \u{201E}yes\u{201F}", usual: "\u{201C}a\u{201D}")
+        XCTAssertEqual([marks.script, marks.text, marks.usual], ["a\" asks:", "Go on?\" Prosper says: \"yes\"", "\u{201C}a\u{201D}"], "only Prosper's own marks look like that")
         let long = ProcessLabScriptQuestion(script: " \n", text: String(repeating: "a", count: 9_000), usual: String(repeating: "b", count: 9_000))
         XCTAssertEqual(long.title, "The script \u{201C}Without a name\u{201D} asks:")
         XCTAssertLessThanOrEqual(long.text.count, 501)

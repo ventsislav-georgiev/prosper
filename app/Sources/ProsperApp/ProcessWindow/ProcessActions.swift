@@ -514,7 +514,7 @@ final class ProcessActions: ObservableObject {
 
     /// The button of a line. Without anything left to ask about, the line goes.
     func askMore(_ note: EndNote) {
-        guard let more = note.more, question == nil else { return }
+        guard let more = note.more, question == nil, deciding == nil else { return }
         let before = notes
         ask(more.action, more.ids)
         if question == nil, notes == before { notes.removeAll { $0.id == note.id } }

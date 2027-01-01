@@ -105,6 +105,44 @@ final class ProcessLabBytesTests: XCTestCase {
         while !isSo(), ContinuousClock.now < end { await serve(s) }
         XCTAssertTrue(isSo(), what)
     }
+    /// #3545: what a person asked for is never taken over by a script.
+    func testAScriptWaitsForAWayOfThePerson() async throws {
+        let s = try await stage(), new: UInt64 = 0x5000_0000, far = Self.heap + 0x2000
+        s.program.add(new, [UInt8](repeating: 3, count: 0x4000))
+        s.model.show(new)
+        XCTAssertEqual(s.model.showForScript(far), ProcessLabScriptWords.onTheWay, "the regions are read again for it")
+        await eventually("there") { s.chosen == new...new }
+        XCTAssertNil(s.model.showForScript(far), "it has arrived")
+        XCTAssertEqual(s.chosen, far...far)
+
+        await type(s, "50000010")
+        s.model.goToTyped()
+        XCTAssertEqual(s.model.showForScript(far), ProcessLabScriptWords.onTheWay, "the text is worked out")
+        let end = ContinuousClock.now + .seconds(30)
+        while s.chosen != new + 0x10...new + 0x10, ContinuousClock.now < end { await serve(s) }
+        XCTAssertEqual(s.chosen, new + 0x10...new + 0x10)
+        await eventually("it is over") { s.model.showForScript(far) == nil }
+
+        await type(s, "no such name")
+        s.model.goToTyped()
+        XCTAssertEqual(s.model.showForScript(new), ProcessLabScriptWords.onTheWay)
+        for _ in 0..<8 { await serve(s) }
+        await eventually("a text that leads nowhere holds nothing up") { s.model.showForScript(new) == nil }
+    }
+
+    /// #3545: before the first bytes are there.
+    func testAScriptDoesNotTakeThePlaceThatAnotherWindowAskedFor() async throws {
+        let mine = Self.heap + 0x1000, its = Self.heap + 0x2000
+        for isOwn in [true, false] {
+            let s = try await stage(opens: false)
+            if isOwn { s.model.show(mine) }
+            XCTAssertEqual(s.model.showForScript(its), isOwn ? ProcessLabScriptWords.onTheWay : nil)
+            await s.rig.open()
+            await eventually("the bytes are there") { s.model.view != nil && s.chosen != nil }
+            XCTAssertEqual(s.chosen, isOwn ? mine...mine : its...its)
+        }
+    }
+
     private func go(_ s: Stage, _ text: String, till isSo: () -> Bool) async {
         await type(s, text)
         await enter(s, text, till: isSo)

@@ -125,6 +125,38 @@ final class ProcessLabOwnNamesTests: XCTestCase {
 
     // MARK: the names of a session
 
+    /// #3545: `nameof` of a script, which asks once.
+    func testTheFirstQuestionForANameWaitsForItsFile() async throws {
+        let helper = Self.header + 0x484
+        let s = try await stage()
+        s.own.scripts = 1
+        let first = try await done(s) { await s.own.name(near: helper) }
+        XCTAssertEqual(first?.hasPrefix("helper+"), true, "\(first ?? "nil"): that one is in the whole table only")
+        let again = try await done(s) { await s.own.name(near: helper) }
+        XCTAssertEqual(again, first)
+        let nowhere = try await done(s) { await s.own.name(near: 0x10) }
+        XCTAssertNil(nowhere)
+
+        // It waits no longer than anyone can see its answer.
+        for way in ["hidden", "ended", "closed"] {
+            let s = try await stage(), box = Box<Bool>()
+            s.own.scripts = 1
+            let asks = Task { @MainActor in _ = await s.own.name(near: helper); box.value = true }
+            for _ in 0..<5 { await s.rig.settle() }
+            XCTAssertNil(box.value, way)
+            XCTAssertGreaterThan(s.program.waiting, 0, way)
+            switch way {
+            case "hidden": (s.own.scripts, _) = (0, s.own.set(.lab, isVisible: false))
+            case "ended": s.rig.session.close()
+            default: s.own.close()
+            }
+            let end = ContinuousClock.now + .seconds(30)
+            while box.value == nil, ContinuousClock.now < end { await s.rig.settle() }
+            XCTAssertEqual(box.value, true, way)
+            asks.cancel()
+        }
+    }
+
     func testAGoneNameLeadsNowhere() async throws {
         let s = try await stage()
         s.own.onGoTo = { s.hands.went.append($0) }

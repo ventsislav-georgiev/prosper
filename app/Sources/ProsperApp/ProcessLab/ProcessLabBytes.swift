@@ -68,7 +68,9 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
     private var source: (any ProcessLabBytesMemory)?, regions: ByteRegions?, watch: AnyCancellable?
     /// Goes up with each program, and with each way to another place: what an older one still finds does not count.
     private var turn = 0, jumpTurn = 0
-    private var pending: UInt64?, lastPath: String?
+    private var pending: (address: UInt64, ofScript: Bool)?, lastPath: String?
+    /// #3545: a way of the person that has not arrived: a Go To that is worked out, or regions that are read again for it.
+    private var ownWay: Int?
     private var jumping: Task<Void, Never>?
 
     init(session: ProcessLabSession, libraries: @escaping () -> PlaceLibraries?, locale: Locale? = nil, clock: ProcessLabClock = .live,
@@ -137,7 +139,9 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
             lookAtChanging()
             find.begin(new)
             look()
-            if let pending { show(pending) }
+            if let (address, ofScript) = pending {
+                if ofScript { if let why = showForScript(address) { say(why) } } else { show(address) }
+            }
             pending = nil
         }
     }
@@ -213,14 +217,20 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
 
     /// From the other windows. Before the first bytes are there it waits for them.
     func show(_ address: UInt64) {
-        guard view != nil else { return pending = address }
+        guard view != nil else { return pending = (address, false) }
         jump(to: address...address)
     }
 
     /// #3545: from a script. nil: it goes there, else why not. What a person types here never goes to an address that a script chose.
     func showForScript(_ address: UInt64) -> String? {
         guard !isBeingTyped else { return ProcessLabScriptWords.typing }
-        if view == nil { pending = address } else { jump(to: address...address, ofScript: true) }
+        guard view != nil else {
+            if pending?.ofScript == false { return ProcessLabScriptWords.onTheWay }
+            pending = (address, true)
+            return nil
+        }
+        guard ownWay != jumpTurn else { return ProcessLabScriptWords.onTheWay }
+        jump(to: address...address, ofScript: true)
         return nil
     }
     private var isBeingTyped: Bool { filling != nil || view?.isBeingTyped == true || pair?.second.isBeingTyped == true }
@@ -233,8 +243,12 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
         jumpTurn += 1
         jumping?.cancel()
         let mine = jumpTurn
+        ownWay = mine
         goTo.onGo = { [weak self] address in if let self, jumpTurn == mine { jump(to: address...address) } }
-        Task { [goTo] in await goTo.enter() }
+        Task { [weak self, goTo] in
+            await goTo.enter()
+            if let self, ownWay == mine { ownWay = nil }
+        }
     }
 
     /// The one way to another place: it remembers the old one, and does not go where nothing lies. The list of regions is read
@@ -245,9 +259,11 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
         jumping?.cancel()
         if regions?.region(at: range.lowerBound) != nil { return arrive(range, words, ofScript) }
         let mine = jumpTurn, before = turn
+        ownWay = ofScript ? nil : mine
         jumping = Task { [weak self, weak view] in
             let found = await source.regions()
             guard let self, turn == before else { return }
+            if ownWay == mine { ownWay = nil }
             guard let found else { return jumpTurn == mine ? gone() : () }
             regions = found
             guard jumpTurn == mine, let view, view === active else { return }

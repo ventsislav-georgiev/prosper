@@ -13,11 +13,13 @@ struct ProcessLabScriptQuestion: Equatable, Sendable {
     let usual: String?
 
     init(script: String, text: String, usual: String?) {
+        // With a quotation mark of its own it could seem to end, and to go on as Prosper.
+        func quoted(_ text: String) -> String { text.replacing(/[\u{201C}-\u{201F}]/, with: "\"") }
         func clean(_ text: String, _ most: Int) -> String {
             OutsideText.shown(String(text.prefix(4 * most)).replacing(/\s/, with: " "), max: most).trimmingCharacters(in: .whitespaces)
         }
-        let name = clean(script, Self.mostName)
-        (self.script, self.text, self.usual) = (name.isEmpty ? Self.noName : name, clean(text, Self.mostText), usual.map { clean($0, Self.mostText) })
+        let name = quoted(clean(script, Self.mostName))
+        (self.script, self.text, self.usual) = (name.isEmpty ? Self.noName : name, quoted(clean(text, Self.mostText)), usual.map { clean($0, Self.mostText) })
     }
 
     var title: String { "The script \u{201C}\(script)\u{201D} asks:" }

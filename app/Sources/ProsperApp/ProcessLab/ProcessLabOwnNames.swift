@@ -80,6 +80,7 @@ final class ProcessLabOwnNames: ObservableObject {
         guard program != nil || loaded != nil else { return }
         era += 1
         (program, loaded, modules, files, isUnreadable, pointers) = (nil, nil, nil, nil, false, [:])
+        lookAgain()
         settle()
         goTo.askAgain()
         goToOfBytes?.askAgain()
@@ -93,6 +94,7 @@ final class ProcessLabOwnNames: ObservableObject {
         seen = []
         era += 1
         (program, loaded, modules, files, pointers) = (nil, nil, nil, nil, [:])
+        lookAgain()
         goTo.leave()
     }
 
@@ -109,7 +111,10 @@ final class ProcessLabOwnNames: ObservableObject {
         if isVisible { seen.insert(window) } else { seen.remove(window) }
         look()
         guard before != self.isVisible else { return }
-        if self.isVisible { settle() } else if !isReadElsewhere() { loaded?.leave() }
+        if self.isVisible { settle() } else {
+            if !isReadElsewhere() { loaded?.leave() }
+            lookAgain()
+        }
     }
 
     /// Who has no names and asks for none pays nothing: the tool has one queue.
@@ -140,6 +145,7 @@ final class ProcessLabOwnNames: ObservableObject {
         guard let loaded else { return }
         if let new = loaded.modules, new.number != modules?.number { (modules, files) = (new, nil) }
         isUnreadable = modules == nil && (loaded.listState == .unreadable || loaded.listState == .gone)
+        lookAgain()
         settle()
         // What a name meant can be another place now, also after an answer that seemed to be the last one.
         goTo.askAgain()
@@ -298,11 +304,25 @@ final class ProcessLabOwnNames: ObservableObject {
         await filesAreKnown()
         if let id = names.names(at: address).first, let own = names[id]?.name, !own.isEmpty { return own }
         guard let loaded else { return nil }
-        let mine = era, found = await beside { loaded.view.names(of: [address]).value.first }
-        guard era == mine, let found, let module = found.module else { return nil }
-        want([module])
-        guard let near = found.near else { return PlaceText.whole(found.place) }
-        return ImageReadable.text(near.name.name) + (near.offset == 0 ? "" : "+" + PlaceText.hex(near.offset))
+        let mine = era
+        while true {
+            let found = await beside { loaded.view.names(of: [address]).value.first }
+            guard era == mine, let found, let module = found.module else { return nil }
+            want([module])
+            // A script asks once: the names of this file are on their way, and then its answer is another one.
+            if isVisible, case .loading = loaded.state(of: module) {
+                await withCheckedContinuation { expecting.append($0) }
+                continue
+            }
+            guard let near = found.near else { return PlaceText.whole(found.place) }
+            return ImageReadable.text(near.name.name) + (near.offset == 0 ? "" : "+" + PlaceText.hex(near.offset))
+        }
+    }
+    private var expecting: [CheckedContinuation<Void, Never>] = []
+    private func lookAgain() {
+        let all = expecting
+        expecting = []
+        for one in all { one.resume() }
     }
     /// #3545: what the program was built for, as it runs.
     func processor() async -> ImageProcessor? {

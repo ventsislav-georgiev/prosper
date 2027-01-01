@@ -173,6 +173,7 @@ enum ProcessLabScriptWords {
     static let noAnswer = "No answer was given."
     static let noBytes = "The window Bytes is not open."
     static let typing = "Something is being typed in the window Bytes, so it stays where it is."
+    static let onTheWay = "The window Bytes is on its way to a place that you asked for."
     static let librariesComing = "The libraries are still being read."
     static let chipComing = "The files of the program are still being read."
 
