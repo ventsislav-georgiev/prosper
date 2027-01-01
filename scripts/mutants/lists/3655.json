@@ -6,7 +6,7 @@
      "old": "guard jobs.count <= 1, files.count <= 1 else", "new": "guard jobs.count <= 2, files.count <= 2 else",
      "filter": "HelperJobsTests/testAJobIsFoundInTheOwnListOnly", "expect": "killed"},
     {"name": "m2_a_job_of_macos_by_its_signature_is_asked_about", "file": "app/Sources/ProcessHelperCore/HelperJobs.swift",
-     "old": "        case .may: if facts.isPlatform { throw .system }", "new": "        case .may: break",
+     "old": "        case .may: if facts.isPlatform { throw .programOfMacOS }", "new": "        case .may: break",
      "filter": "HelperJobsTests/testMacOSAndProsperAreLeftAlone", "expect": "killed"},
     {"name": "m3_the_label_is_not_checked", "file": "app/Sources/ProcessHelperCore/HelperJobs.swift",
      "old": "        guard isPlain(label) else { throw .label }\n", "new": "",

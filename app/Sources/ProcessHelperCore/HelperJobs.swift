@@ -135,7 +135,7 @@ package enum HelperJobRefusal: Error, Sendable, Equatable {
     case twoJobs
     /// The label has signs that are not passed on.
     case label
-    /// Apple's own.
+    /// Apple's own, by its label or the place of its file.
     case system
     case prosper
     case program(ActionVerdict.Reason)
@@ -146,6 +146,8 @@ package enum HelperJobRefusal: Error, Sendable, Equatable {
     case fileUnreadable
     case changeable(Part, HelperPathFault)
     case noFile, isLoaded, notLoaded, runs, runsNot, isOff
+    /// #3688: another maker's job can run a shell of macOS: whose it is, the program does not tell.
+    case programOfMacOS
 
     package var sentence: String {
         switch self {
@@ -168,6 +170,7 @@ package enum HelperJobRefusal: Error, Sendable, Equatable {
         case .runs: "This job runs already."
         case .runsNot: "This job does not run."
         case .isOff: "This job is switched off. Switch it on first."
+        case .programOfMacOS: "This job runs a program of macOS, so Prosper cannot tell whose job it is and leaves it alone."
         }
     }
 }
@@ -175,7 +178,7 @@ package enum HelperJobRefusal: Error, Sendable, Equatable {
 extension HelperJobRefusal {
     /// #3679: for the wire: the place in this list, from 1 on. What can grow stands at the end. Another list needs a higher ProcessHelper.version.
     package static let all: [HelperJobRefusal] = [.notTold, .noSuchJob, .twoJobs, .label, .system, .prosper, .programNotTold, .processNotTold, .fileUnreadable,
-                                                  .noFile, .isLoaded, .notLoaded, .runs, .runsNot, .isOff]
+                                                  .noFile, .isLoaded, .notLoaded, .runs, .runsNot, .isOff, .programOfMacOS]
         + Part.allCases.flatMap { part in HelperPathFault.all.map { .changeable(part, $0) } } + ActionVerdict.Reason.allCases.map { .program($0) }
 
     /// 0: it is not in the list.
@@ -345,8 +348,8 @@ package struct HelperJobAsk: Sendable, Equatable {
     private static func judge(_ facts: ProgramFacts, pid: Int32, _ act: HelperJobAct, _ eyes: HelperJobEyes, _ teams: Set<String>?) throws(HelperJobRefusal) {
         switch ActionVerdict.of(facts, pid: pid, ours: eyes.programs.ours, action: act.asked, extensionTeams: teams) {
         // Some of macOS' programs may be ended; its jobs are left alone all the same.
-        case .may: if facts.isPlatform { throw .system }
-        case .never(.system), .never(.systemEndOnly): throw .system
+        case .may: if facts.isPlatform { throw .programOfMacOS }
+        case .never(.system), .never(.systemEndOnly): throw .programOfMacOS
         case .never(.prosper): throw .prosper
         case .never(let why): throw .program(why)
         }

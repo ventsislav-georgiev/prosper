@@ -141,11 +141,12 @@ final class SwitchRig {
     final class Settings { var kept: ProcessHelperSwitch.Kept? }
     let settings: Settings
 
-    init(_ far: MadeUpHelper = MadeUpHelper(), kept: ProcessHelperSwitch.Kept? = nil) {
+    init(_ far: MadeUpHelper = MadeUpHelper(), kept: ProcessHelperSwitch.Kept? = nil,
+         system: OperatingSystemVersion = .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)) {
         let settings = Settings()
         settings.kept = kept
         (self.far, self.settings) = (far, settings)
-        let client = ProcessHelperClient(flag, limit: 60, pause: 0, idle: 600, personLimit: 60,
+        let client = ProcessHelperClient(flag, limit: 60, pause: 0, idle: 600, personLimit: 60, system: system,
                                          permit: { HelperPermit(form: HelperForm(1, 2, 3, 4), free: {}) }, connect: far.connect)
         model = ProcessHelperSwitch(.init(registrar: MadeUpHelper.Registrar(far: far), isOurs: far.isOurs, version: "7", strip: { far.note("strip") },
                                           load: { settings.kept }, save: { settings.kept = $0 }, pause: {}, unregisterLimit: 5, wait: far.wait), flag: flag, client: client)

@@ -345,6 +345,10 @@ tag from the now-released section and put it on the new top draft.
 - Messages you send to sessions, here and on your other Macs, no longer show up in the Mac's process list, and can now
   be up to 256 KB for another Mac too. Resuming a session of another Mac through Prosper's control commands can also
   set its model and effort. Both need dch 1.320.0 on each Mac; with an older one, messages go as before. (#3669)
+- Process Inspector: before macOS 15.4, ending another user's program, raising a priority, closing a connection and
+  changing jobs of the whole Mac are greyed out from the start and say why, instead of being refused after you
+  confirm. The reason is also right now for a job that runs a program of macOS, and for a connection that another
+  program used last. (#3688)
 
 ## v2.215.0
 

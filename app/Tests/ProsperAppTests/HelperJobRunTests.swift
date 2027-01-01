@@ -144,7 +144,7 @@ final class HelperJobRunTests: XCTestCase {
         var number = begin(.job(.stop), server, id)
         let (result, data) = send(.addJob(number, key), server, id)
         XCTAssertEqual(result, .jobRefused)
-        XCTAssertEqual(data.flatMap(HelperActAnswer.refusal), .system)
+        XCTAssertEqual(data.flatMap(HelperActAnswer.refusal), .programOfMacOS)
         XCTAssertEqual(send(.approve(number, form()), server, id).0, .needsApproval, "the request has ended")
         mac.change { $0.isPlatform = false }
 

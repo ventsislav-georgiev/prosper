@@ -86,8 +86,8 @@
   {
    "name": "m10_any_reason_will_do",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
-   "old": "{ client.isOn && Self.knows(action) && KillProcessSupport.othersReasons.contains(why) }",
-   "new": "{ client.isOn && Self.knows(action) }",
+   "old": "{ canAsk && Self.knows(action) && KillProcessSupport.othersReasons.contains(why) }",
+   "new": "{ canAsk && Self.knows(action) }",
    "expect": "killed",
    "filter": "ProcessOthersEndTests/testWhatLeavesOthersAlone",
    "note": "made-up helper and programs: nothing is signalled"

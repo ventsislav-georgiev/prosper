@@ -174,6 +174,25 @@ final class ProcessOthersPriorityTests: XCTestCase {
         XCTAssertEqual(item("Background", r, [16])?.toolTip, "Background is not possible: belongs to root")
     }
 
+    /// #3688: the switch is on, and the helper would refuse it.
+    func testAMacOSThatIsTooOld() {
+        let wire = HelperActingTests.Wire(), r = Rig(rows, roots: [16], wire: wire, client: wire.client(system: .init(majorVersion: 15, minorVersion: 0, patchVersion: 0)))
+        r.fake.nices[13] = 10
+        XCTAssertEqual(levels(r, [13]), ["(Normal)", "(Below Normal)*", "Low"])
+        XCTAssertEqual(item("Priority", r, [13])?.submenu?.items.first?.toolTip,
+                       "Normal is not possible: macOS allows only an administrator to raise it again; this needs macOS 15.4 or later")
+        for title in ["Priority", "Background"] {
+            XCTAssertEqual(item(title, r, [16])?.isEnabled, false)
+            XCTAssertEqual(item(title, r, [16])?.toolTip, "\(title) is not possible: belongs to root; this needs macOS 15.4 or later")
+        }
+        r.ask(.lower(0), [13, 16])
+        XCTAssertTrue(r.actions.question == nil)
+        r.ask(.lower(20), [13])
+        XCTAssertEqual(r.actions.question?.warning.hasSuffix("so it stays until the program is started again."), true, "nobody can raise it here")
+        XCTAssertEqual(wire.sent, [])
+        r.actions.stop()
+    }
+
     func testCancelAndTooMany() async {
         let r = rig([13: 20, 15: 0])
         r.ask(.lower(10), [13, 15])

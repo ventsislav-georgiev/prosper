@@ -55,6 +55,7 @@ final class ProcessOthersEndTests: XCTestCase {
     }
     private static func named(_ name: String, _ pid: Int32) -> String { "\u{2068}\(name)\u{2069} (\(pid))" }
     private let rows = [fakeProcess(13, name: "app"), fakeProcess(15, name: "other"), fakeProcess(16, name: "rootd"), fakeProcess(17, name: "guestd")]
+    private static let old = OperatingSystemVersion(majorVersion: 15, minorVersion: 3, patchVersion: 2)
     private static let steps = ["info", "begin", "add", "approve", "perform"]
 
     // MARK: the question
@@ -152,6 +153,31 @@ final class ProcessOthersEndTests: XCTestCase {
         XCTAssertEqual(r.wire.sent, [])
     }
 
+    /// #3688: on macOS 15.0 to 15.3 the helper refuses every act, so nobody is asked first. The switch is on.
+    func testAMacOSThatIsTooOldIsToldBefore() async {
+        let wire = HelperActingTests.Wire(), r = Rig(rows, roots: [16], wire: wire, client: wire.client(system: Self.old)), why = "belongs to root; this needs macOS 15.4 or later"
+        r.actions.select([r.id(16)])
+        XCTAssertEqual(r.actions.selection, EndSelection(count: 1, refusal: why))
+        for title in ["End", "Force End"] {
+            let item = ProcessTableController.rowMenu([r.id(16)], r.actions).items.first { $0.title.hasPrefix(title) }
+            XCTAssertEqual(item?.isEnabled, false, title)
+            XCTAssertEqual(item?.toolTip, "\(title) is not possible: \(why)")
+        }
+        r.ask([16])
+        XCTAssertTrue(r.actions.question == nil)
+        XCTAssertEqual(r.notes, ["rootd (16) was left alone: \(why)"])
+        r.ask([15, 16])
+        XCTAssertEqual(r.actions.question?.leftOut, ["rootd (16) is left alone: \(why)"], "said in the question, before the own one is ended")
+        XCTAssertEqual(r.actions.question?.others, OthersAsked())
+        r.actions.answer(true)
+        XCTAssertEqual(r.fake.sent, ["15 TERM"])
+        XCTAssertTrue(r.actions.othersCard == nil)
+        wire.flag.set(false)
+        XCTAssertEqual(r.actions.others?.words("belongs to root"), why, "the switch would not help")
+        XCTAssertEqual([r.reads, wire.sent.count], [0, 0])
+        r.actions.stop()
+    }
+
     /// The words of the real windows, by the state of their switch.
     func testWhereTheSwitchIs() async {
         let rig = SwitchRig(), details = ProcessDetailWindows(allFacts: rig.model), actions = ProcessActions(signals: FakeSignals([]).signals, pause: { _ in })
@@ -166,6 +192,20 @@ final class ProcessOthersEndTests: XCTestCase {
         XCTAssertEqual(actions.others?.takes("belongs to another user"), true)
         XCTAssertEqual(actions.others?.takes("owner unknown"), false)
         XCTAssertEqual(actions.others?.words("belongs to root"), "belongs to root")
+    }
+
+    /// #3688: a build without the helper names no macOS that would help.
+    func testWhereTheSwitchIsOnAnOldMacOS() async {
+        let rig = SwitchRig(system: Self.old), details = ProcessDetailWindows(allFacts: rig.model), actions = ProcessActions(signals: FakeSignals([]).signals, pause: { _ in })
+        details.lendOthers(actions)
+        XCTAssertEqual(actions.others?.words("belongs to root"), "belongs to root")
+        await rig.live()
+        XCTAssertEqual(actions.others?.words("belongs to root"), "belongs to root; this needs macOS 15.4 or later")
+        XCTAssertEqual(actions.others?.words("owner unknown"), "owner unknown", "no macOS helps")
+        rig.model.turnOn()
+        await rig.reaches(.on(nil))
+        XCTAssertEqual(actions.others?.takes("belongs to root"), false)
+        XCTAssertEqual(actions.others?.words("belongs to root"), "belongs to root; this needs macOS 15.4 or later")
     }
 
     func testEightAndMore() async {

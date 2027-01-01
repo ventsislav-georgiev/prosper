@@ -228,7 +228,7 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
 
     private static func why(_ told: HelperActTold, _ program: HelperActProgram? = nil) -> HelperActRefusal {
         guard case .said(let result, _) = told, result != .done else { return .noHelper }
-        if let program, [.gone, .unreadable, .notAllowed, .protectedProgram, .protectedByMacOS].contains(result) { return .program(program, result) }
+        if let program, [.gone, .unreadable, .notAllowed, .protectedProgram, .protectedByMacOS, .usedByAnother].contains(result) { return .program(program, result) }
         return .helper(result)
     }
 
@@ -241,7 +241,7 @@ package final class HelperActRun: @unchecked Sendable {     // `state` only unde
         case .unreadable: .unreadable
         case .switchedOff, .notConnected, .wrongUser, .needsApproval: .leftOut
         case .stillThere: .stillThere
-        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS, .notThisWay, .failed, .jobRefused: .notKnown
+        case .unknownCall, .tooManyConnections, .busy, .mapRunning, .tooEarly, .declined, .timeout, .notStored, .tooMany, .needsNewerMacOS, .notThisWay, .failed, .jobRefused, .usedByAnother: .notKnown
         }
     }
 }
@@ -298,6 +298,7 @@ extension HelperActRefusal {
         case .gone: "\(program.label) has ended or is another program now."
         case .protectedByMacOS: "macOS does not allow it for \(program.label)."
         case .notAllowed, .protectedProgram: "\(program.label): \(program.leftAlone)"
+        case .usedByAnother: "\(program.label) was not the last program to use this connection."
         default: "\(program.label) could not be checked."
         }
         return why + " Nothing was done." + withoutIt
@@ -314,7 +315,7 @@ extension HelperActRefusal {
         case .tooMany: "These are too many programs at once, so nothing was done. Choose \(HelperActRun.mostPrograms) at most."
         case .unreadable: "macOS could not ask for a password, so nothing was done. Try again."
         case .tooEarly: "This was done a moment ago, so nothing was done now. Try again in half a minute."
-        case .done, .failed, .unknownCall, .mapRunning, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS, .stillThere, .jobRefused:
+        case .done, .failed, .unknownCall, .mapRunning, .gone, .notAllowed, .protectedProgram, .notStored, .protectedByMacOS, .stillThere, .jobRefused, .usedByAnother:
             "The helper refused this, so nothing was done. Try again."
         }
     }

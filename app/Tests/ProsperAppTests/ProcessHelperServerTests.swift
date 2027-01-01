@@ -325,7 +325,7 @@ final class ProcessHelperServerTests: XCTestCase {
 
         let info = expectation(description: "info"), off = expectation(description: "off"), many = expectation(description: "too many values")
         proxy.helperInfo { version, groups in
-            XCTAssertEqual(version, 5)
+            XCTAssertEqual(version, 6)
             XCTAssertEqual(groups, 3)
             info.fulfill()
         }

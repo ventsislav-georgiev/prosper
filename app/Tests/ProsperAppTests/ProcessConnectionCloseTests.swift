@@ -81,6 +81,16 @@ final class ProcessConnectionCloseTests: XCTestCase {
         XCTAssertEqual(try why("50001"), "it needs Show Facts of All Programs in the menu Tools")
         s.live.helperState = { .absent }
         XCTAssertEqual(try why("50001"), "this build of Prosper has no helper for it")
+        // #3688: the helper of the window would refuse it, so nobody is asked first.
+        s.model.frame.helper = SwitchRig(system: .init(majorVersion: 15, minorVersion: 3, patchVersion: 0)).model
+        XCTAssertEqual(try why("50001"), "this build of Prosper has no helper for it")
+        for state in [ProcessHelperSwitch.State.on(nil), .off(nil)] {
+            s.live.helperState = { state }
+            XCTAssertEqual(try why("50001"), "this needs macOS 15.4 or later", "the switch would not help")
+        }
+        s.model.frame.helper = SwitchRig(system: .init(majorVersion: 15, minorVersion: 4, patchVersion: 0)).model
+        s.live.helperState = { .on(nil) }
+        XCTAssertTrue(try item(s, "50001").isEnabled)
         s.live.closing = nil
         XCTAssertEqual(try why("50001"), "this build of Prosper has no helper for it")
         XCTAssertEqual(s.live.closeEntry(s.list.visible).hint, "Close Connection is not possible: select one connection")
@@ -137,6 +147,7 @@ final class ProcessConnectionCloseTests: XCTestCase {
         func refused(_ why: HelperResult) -> String? { ConnectionClosing.words(.nothing(.program(Self.syncer, why)), isFirst: true) }
         XCTAssertEqual(refused(.gone), "This connection of \u{2068}syncer\u{2069} (1) is not there any more. Nothing was done.")
         XCTAssertTrue(refused(.notAllowed)?.hasPrefix("Prosper leaves the connections of \u{2068}syncer\u{2069} (1) alone: ") == true)
+        XCTAssertEqual(refused(.usedByAnother), "\u{2068}syncer\u{2069} (1) was not the last program to use this connection, so Prosper leaves it alone. Nothing was done.")
         XCTAssertEqual(refused(.unreadable), "This connection of \u{2068}syncer\u{2069} (1) could not be checked. Nothing was done.")
         XCTAssertEqual(ConnectionClosing.words(.nothing(.helper(.notThisWay)), isFirst: true), "macOS lets Prosper close IPv4 connections only. Nothing was done.")
         XCTAssertTrue(ConnectionClosing.words(.nothing(.helper(.declined)), isFirst: true) == nil)

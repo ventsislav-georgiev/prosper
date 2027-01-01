@@ -143,16 +143,18 @@ final class ProcessOthersEnd {
         }
     }
 
+    /// The switch is on, and this macOS lets the helper act.
+    private var canAsk: Bool { client.isOn && client.whyNoActs == nil }
     /// Refused only because of the user, and the helper may be asked.
-    func takes(_ why: String, _ action: ProcessAction = .end) -> Bool { client.isOn && Self.knows(action) && KillProcessSupport.othersReasons.contains(why) }
+    func takes(_ why: String, _ action: ProcessAction = .end) -> Bool { canAsk && Self.knows(action) && KillProcessSupport.othersReasons.contains(why) }
     /// #3671: a program may get this priority also when it is higher than the one it has.
-    func raises(to nice: Int32) -> Bool { client.isOn && Self.knows(.lower(nice)) }
+    func raises(to nice: Int32) -> Bool { canAsk && Self.knows(.lower(nice)) }
 
-    /// The reason, and where the switch is when that is all there is in the way.
+    /// The reason, and what it takes when that is all there is in the way: another macOS, or the switch.
     func words(_ why: String, _ action: ProcessAction = .end) -> String {
-        guard !client.isOn, Self.knows(action), KillProcessSupport.othersReasons.contains(why) || why == KillProcessSupport.cannotRaise,
+        guard !canAsk, Self.knows(action), KillProcessSupport.othersReasons.contains(why) || why == KillProcessSupport.cannotRaise,
               let off = whereOff() else { return why }
-        return "\(why); \(off)"
+        return "\(why); \(client.whyNoActs ?? off)"
     }
 
     /// The switch, since the buttons were looked at last.

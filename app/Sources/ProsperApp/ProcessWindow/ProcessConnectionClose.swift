@@ -47,6 +47,7 @@ struct ConnectionClosing: Sendable {
             let said = switch why {
             case .gone: "This connection of \(program.label) is not there any more."
             case .notAllowed, .protectedProgram: "Prosper leaves the connections of \(program.label) alone: it, or the program it works for, belongs to macOS or protects this Mac, or a running agent session needs it."
+            case .usedByAnother: "\(program.label) was not the last program to use this connection, so Prosper leaves it alone."
             case .protectedByMacOS: "macOS does not allow it for \(program.label)."
             default: "This connection of \(program.label) could not be checked."
             }

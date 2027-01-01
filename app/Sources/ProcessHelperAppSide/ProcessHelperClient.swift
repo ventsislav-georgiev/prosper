@@ -117,6 +117,7 @@ package final class ProcessHelperClient: @unchecked Sendable {
     private let connect: HelperLine.Connect
     private let limit: Double, pause: Double, idle: Double, personLimit: Double, performLimit: Double
     private let permit: @Sendable () -> HelperPermit?
+    private let system: OperatingSystemVersion
 
     private var line: HelperLine?
     /// Of the connection and of the call: what belongs to an older one is not listened to.
@@ -148,16 +149,22 @@ package final class ProcessHelperClient: @unchecked Sendable {
     package convenience init(_ flag: ProcessHelperFlag) { self.init(flag, connect: HelperLine.toHelper) }
 
     init(_ flag: ProcessHelperFlag, limit: Double = usualLimit, pause: Double = usualPause, idle: Double = usualIdle,
-         personLimit: Double = usualPersonLimit, performLimit: Double = usualPerformLimit, permit: @escaping @Sendable () -> HelperPermit? = HelperPermit.make,
+         personLimit: Double = usualPersonLimit, performLimit: Double = usualPerformLimit,
+         system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion, permit: @escaping @Sendable () -> HelperPermit? = HelperPermit.make,
          connect: @escaping HelperLine.Connect) {
         (self.flag, self.limit, self.pause, self.idle, self.connect) = (flag, limit, pause, idle, connect)
-        (self.personLimit, self.performLimit, self.permit) = (personLimit, performLimit, permit)
+        (self.personLimit, self.performLimit, self.system, self.permit) = (personLimit, performLimit, system, permit)
         flag.whenOff { [weak self] in self?.end() }
     }
 
     deinit { stop() }
 
     package var isOn: Bool { flag.isOn }
+
+    /// #3688: for the end of a sentence: why this macOS lets the helper do nothing to a program, a connection or a job. nil: it does. THE one
+    /// place in the app that knows it; whoever offers such an act asks here before the question. Clearing the caches works on every macOS. The
+    /// helper has its own check all the same (ProcessHelperActing.knowsParents).
+    package var whyNoActs: String? { (system.majorVersion, system.minorVersion) < (15, 4) ? "this needs macOS 15.4 or later" : nil }
 
     /// nil: no helper, or no answer from it that can be used.
     package func ask(_ call: HelperCall) async -> HelperReply? {

@@ -77,6 +77,7 @@ refusals in a row there is a pause of a minute.
 | 21 | `stillThere` | a reset was sent, and the connection is in the kernel's list all the same |
 | 22 | `notThisWay` | the connection is not IPv4 |
 | 23 | `jobRefused` | nobody is asked about this job; the answer carries the reason |
+| 24 | `usedByAnother` | the program of the request is not the last one that used the connection |
 
 With kind 5, `tooEarly` means: less than 30 seconds since the last run.
 
@@ -91,7 +92,7 @@ One established TCP connection over IPv4 of one program. `HelperConnection.swift
 
 - **What the app names:** the program and the kernel's id of the connection (`inp_gencnt`). Never an address, a port or a sequence number.
 - **At add** the helper finds the id in the kernel's list `net.inet.tcp.pcblist_n` and holds both ends, the owner and the program it is
-  used for. The owner must be the program of the request. Both are judged as for "end". The dialog names the other end from this.
+  used for. The owner, which is the program that used it last, must be the program of the request, or the answer is `usedByAnother`. Both are judged as for "end". The dialog names the other end from this.
 - **Right before the packet** all of it is read again. If anything is not the same, the connection is not established or the address is not
   of this Mac: `gone`, and nothing is sent.
 - **The packet** is a reset of 40 bytes to this Mac's own end, as if the other end had sent it. The socket is bound to `lo0`, the time to
@@ -112,6 +113,9 @@ One line for a yes or a no and one for each program of a perform: kind, value, p
 The disk trace has two lines of its own, below, and the caches have one with the status their tool ended with.
 
 ## The app's side of an action
+
+Before the question every menu and button asks `ProcessHelperClient.whyNoActs`: before macOS 15.4 the helper would refuse each kind but 5, so
+they are grey and name that version. The helper checks it again by itself.
 
 `HelperActing.swift` in `ProcessHelperAppSide` is the one place that asks for an action. One `HelperActRun` is one press: one action, one to
 eight programs, one password.
@@ -182,6 +186,8 @@ program beside it, and a password for each.
   change the property list, the program, or a file whose full path is one of the job's arguments, nor a folder above them. Of links only `/etc`
   and `/var` are followed, for arguments alone. Not judged: a folder, a relative path, a path inside an argument (`--config=/x`), a file that is not
   there yet, the working folder, variables in the property list. Whoever can write there gets root at the job's next start without Prosper too.
+- **A job that runs a program of macOS** (a shell, for one) is left alone too, whoever made the job: the program does not tell whose it is. Its reason is `programOfMacOS`;
+  `system` is for a label or a property list of Apple.
 - **The reason** comes back with `jobRefused` as one number: the place in `HelperJobRefusal.all`. New reasons go to the end of their part.
 - **The dialog** names the act, the whole label and the name of the program, all from the helper's own list.
 - **After the yes** everything is looked up once more. If the label, a file, the program, the process or an argument is another one: `gone`, and nothing is done.

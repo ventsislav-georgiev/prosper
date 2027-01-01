@@ -217,16 +217,42 @@ final class ProcessServiceActionsTests: XCTestCase {
         XCTAssertEqual(off.whyNot(), ServiceRoot.wholeMac, "a build without the helper says what it said before")
     }
 
+    /// #3688: what the window says by the macOS and the switch, before the question.
+    func testWhatThisMacOSCanDoIsToldBefore() async {
+        let need = ServiceRoot.wholeMac + "; this needs macOS 15.4 or later"
+        for (minor, off, on) in [(3, need, need), (4, ServiceRoot.wholeMac + ". Turn on \u{201C}Show Facts of All Programs\u{201D} in the menu Tools first", nil)] as [(Int, String, String?)] {
+            let rig = SwitchRig(system: .init(majorVersion: 15, minorVersion: minor, patchVersion: 0)), root = ServiceRoot.live(rig.model)
+            XCTAssertEqual(root.whyNot(), ServiceRoot.wholeMac, "a build without the helper")
+            await rig.live()
+            XCTAssertEqual(root.whyNot(), off, "15.\(minor), off")
+            rig.model.turnOn()
+            await rig.reaches(.on(nil))
+            XCTAssertEqual(root.whyNot(), on, "15.\(minor), on")
+        }
+    }
+
+    /// In the dark and the light theme: a window's appearance alone leaves both in one.
     func testLookOfTheWholeMac() async throws {
         guard let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] else { throw XCTSkip("no folder") }
+        _ = ThemeStore.shared
+        let saved = (ThemeRuntime.palette, NSApp?.appearance)
+        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1 }
+        for (theme, file, name) in [("dark", "default", NSAppearance.Name.darkAqua), ("light", "daylight", .aqua)] {
+            ThemeRuntime.palette = try ProcessThreadsPageTests.theme(file)
+            NSApplication.shared.appearance = NSAppearance(named: name)
+            try await saveTheLook(URL(fileURLWithPath: dir), theme)
+        }
+        let both = try ["dark", "light"].map { try Data(contentsOf: URL(fileURLWithPath: dir).appendingPathComponent("3679-\($0)-question.png")) }
+        XCTAssertNotEqual(both.first, both.last, "both in one theme")
+    }
+    private func saveTheLook(_ dir: URL, _ theme: String) async throws {
         let (r, root) = try await whole(), page = try XCTUnwrap(r.s.window.contentView), daemon = try r.jobs("com.example.daemon")
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         page.appearance = NSApp?.appearance
         func save(_ name: String) async throws {
             await r.s.settle()
             let picture = try XCTUnwrap(page.bitmapImageRepForCachingDisplay(in: page.bounds))
             page.cacheDisplay(in: page.bounds, to: picture)
-            try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("3679-\(name).png"))
+            try picture.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("3679-\(theme)-\(name).png"))
         }
         r.acts.ask(.stop, daemon)
         try await save("question")

@@ -55,7 +55,7 @@ extension HelperEyes {
         case .unreadable: return (.unreadable, nil)
         case .found(let one):
             guard one.id == id, one.isEstablished else { return (.gone, nil) }
-            guard one.owner == ref.pid else { return (.notAllowed, nil) }
+            guard one.owner == ref.pid else { return (.usedByAnother, nil) }
             guard one.delegate != 0, one.delegate != ref.pid else { return (.done, HelperHeldConnection(connection: one, delegate: nil)) }
             guard case .found(let other) = look(one.delegate) else { return (.unreadable, nil) }
             let (result, _, verdict) = judge(other, action, teams)

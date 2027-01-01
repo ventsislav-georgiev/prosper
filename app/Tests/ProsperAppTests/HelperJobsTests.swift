@@ -125,8 +125,15 @@ final class HelperJobsTests: XCTestCase {
             program.put(program: path)
             program.programs[path]?.isPlatform = true
             program.put(file: Self.label, program: path)
-            XCTAssertEqual(refusal(program, .load), .system, path)
+            XCTAssertEqual(refusal(program, .load), .programOfMacOS, path)
         }
+        // #3688: another maker's script, which a shell of macOS runs: whose the job is, nobody knows.
+        let script = mac(pid: 0)
+        script.start(100, unique: 70, program: "/bin/sh")
+        script.running[100]?.isPlatform = true
+        script.loaded = [HelperJobLoaded(label: Self.label, pid: 100, program: Self.tool)]
+        XCTAssertEqual(refusal(script), .programOfMacOS, "the process")
+        XCTAssertEqual(HelperJobRefusal.programOfMacOS.sentence, "This job runs a program of macOS, so Prosper cannot tell whose job it is and leaves it alone.")
         let ours = mac(pid: nil)
         ours.programs[Self.tool]?.team = "OURTEAM001"
         XCTAssertEqual(refusal(ours, .load), .prosper)
@@ -307,7 +314,7 @@ final class HelperJobsTests: XCTestCase {
 
     func testEachRefusalHasASentence() {
         let all: [HelperJobRefusal] = [.notTold, .noSuchJob, .twoJobs, .label, .system, .prosper, .program(.security), .programNotTold, .processNotTold, .fileUnreadable,
-                                       .changeable(.file, .owner(inFolder: true)), .changeable(.program, .mode(inFolder: false)), .changeable(.argument, .mode(inFolder: false)), .noFile, .isLoaded, .notLoaded, .runs, .runsNot, .isOff]
+                                       .changeable(.file, .owner(inFolder: true)), .changeable(.program, .mode(inFolder: false)), .changeable(.argument, .mode(inFolder: false)), .noFile, .isLoaded, .notLoaded, .runs, .runsNot, .isOff, .programOfMacOS]
         XCTAssertEqual(Set(all.map(\.sentence)).count, all.count)
         XCTAssertTrue(all.allSatisfy { $0.sentence.hasSuffix(".") })
         XCTAssertEqual(HelperJobRefusal.changeable(.program, .link(inFolder: true)).sentence,
@@ -439,12 +446,12 @@ final class HelperJobsTests: XCTestCase {
         stop.running[100]?.signature = .valid
         stop.running[100]?.entitlements = [.endpointSecurity]
         XCTAssertEqual(refusal(stop), .program(.security))
-        // Apple's stays Apple's.
+        // What was in a place of macOS stays refused.
         let apple = mac(pid: nil, file: false), path = "/usr/libexec/exampled"
         apple.put(file: Self.label, program: path)
         apple.loaded = [HelperJobLoaded(label: Self.label, program: path)]
         remove(apple, path)
-        XCTAssertEqual(refusal(apple, .unload), .system)
+        XCTAssertEqual(refusal(apple, .unload), .programOfMacOS)
     }
 
     // MARK: what came of it

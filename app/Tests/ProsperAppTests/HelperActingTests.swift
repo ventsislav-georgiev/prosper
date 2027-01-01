@@ -64,8 +64,9 @@ final class HelperActingTests: XCTestCase {
             }
         }
 
-        func client(limit: Double = 60, idle: Double = 60, personLimit: Double = 60, performLimit: Double = 60) -> ProcessHelperClient {
-            ProcessHelperClient(flag, limit: limit, pause: 0, idle: idle, personLimit: personLimit, performLimit: performLimit, permit: {
+        func client(limit: Double = 60, idle: Double = 60, personLimit: Double = 60, performLimit: Double = 60,
+                    system: OperatingSystemVersion = .init(majorVersion: 26, minorVersion: 0, patchVersion: 0)) -> ProcessHelperClient {
+            ProcessHelperClient(flag, limit: limit, pause: 0, idle: idle, personLimit: personLimit, performLimit: performLimit, system: system, permit: {
                 self.lock.withLock { () -> HelperPermit? in
                     guard self._hasPermit else { return nil }
                     self._permits += 1
@@ -189,7 +190,7 @@ final class HelperActingTests: XCTestCase {
     // MARK: every answer at every step
 
     func testEveryRefusalAtEveryStep() async {
-        let ofAProgram: Set<HelperResult> = [.gone, .unreadable, .notAllowed, .protectedProgram, .protectedByMacOS]
+        let ofAProgram: Set<HelperResult> = [.gone, .unreadable, .notAllowed, .protectedProgram, .protectedByMacOS, .usedByAnother]
         for step in [Step.begin, .add, .approve, .perform] {
             for result in HelperResult.allCases where result != .done && !(step == .approve && result == .busy) {
                 let wire = Wire(), client = wire.client(), what = "\(step) \(result)"
@@ -227,6 +228,7 @@ final class HelperActingTests: XCTestCase {
         func said(_ program: HelperActProgram, _ result: HelperResult) -> String? { HelperActOutcome.nothing(.program(program, result)).sentence }
         XCTAssertEqual(said(one, .gone), "\u{2068}api 0\u{2069} (100) has ended or is another program now. Nothing was done. Try again without it.")
         XCTAssertEqual(said(one, .unreadable), "\u{2068}api 0\u{2069} (100) could not be checked. Nothing was done. Try again without it.")
+        XCTAssertEqual(said(one, .usedByAnother), "\u{2068}api 0\u{2069} (100) was not the last program to use this connection. Nothing was done. Try again without it.")
         XCTAssertEqual(said(one, .protectedByMacOS), "macOS does not allow it for \u{2068}api 0\u{2069} (100). Nothing was done. Try again without it.")
         XCTAssertEqual(said(one, .notAllowed)?.hasPrefix("\u{2068}api 0\u{2069} (100): Prosper leaves it alone: "), true)
         XCTAssertEqual(said(known, .notAllowed), "\u{2068}db\u{2069} (5): It keeps passwords. Nothing was done. Try again without it.")

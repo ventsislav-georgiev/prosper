@@ -114,7 +114,7 @@ final class HelperGrantsTests: XCTestCase {
     func testTheNewAnswersHaveTheirNumbers() {
         XCTAssertEqual([HelperResult.tooMany, .needsApproval, .protectedByMacOS, .needsNewerMacOS, .failed].map(\.rawValue), [16, 17, 18, 19, 20])
         XCTAssertEqual([HelperResult.stillThere, .notThisWay, .jobRefused].map(\.rawValue), [21, 22, 23])
-        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...23))
+        XCTAssertEqual(HelperResult.allCases.map(\.rawValue), Array(0...24))
     }
 
     // MARK: the whole way
@@ -488,7 +488,7 @@ final class HelperGrantsTests: XCTestCase {
         XCTAssertEqual(try asked(.unreadable(5)), .unreadable)
         XCTAssertEqual(try asked(.found(Mac.connection(5, of: 100, isEstablished: false))), .gone)
         XCTAssertEqual(try asked(.found(Mac.connection(6, of: 100))), .gone, "another one than was asked for")
-        XCTAssertEqual(try asked(.found(Mac.connection(5, of: 101))), .notAllowed, "it is another program's")
+        XCTAssertEqual(try asked(.found(Mac.connection(5, of: 101))), .usedByAnother, "another program used it last")
         mac.put(100) { $0.session = .agent }
         XCTAssertEqual(try asked(.found(Mac.connection(5, of: 100))), .notAllowed)
         mac.put(100)

@@ -1,0 +1,30 @@
+{
+  "entry": 3688,
+  "filter": "ProcessHelperActCallsTests|ProcessOthersEndTests|ProcessServiceActionsTests|ProcessConnectionCloseTests|HelperGrantsTests|HelperJobsTests|HelperActingTests",
+  "mutants": [
+    {"name": "m1_an_older_macos_is_taken_for_enough", "file": "app/Sources/ProcessHelperAppSide/ProcessHelperClient.swift",
+     "old": "(system.majorVersion, system.minorVersion) < (15, 4)", "new": "(system.majorVersion, system.minorVersion) < (15, 3)",
+     "expect": "killed", "filter": "ProcessHelperActCallsTests/testTheAppKnowsTheSameVersions", "note": "only a made-up version is compared"},
+    {"name": "m2_the_others_are_asked_about_all_the_same", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+     "old": "{ client.isOn && client.whyNoActs == nil }", "new": "{ client.isOn }",
+     "expect": "killed", "filter": "ProcessOthersEndTests/testAMacOSThatIsTooOldIsToldBefore", "note": "made-up helper and programs: nothing is signalled"},
+    {"name": "m3_the_switch_is_named_where_it_does_not_help", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+     "old": "\\(client.whyNoActs ?? off)", "new": "\\(off)",
+     "expect": "killed", "filter": "ProcessOthersEndTests/testWhereTheSwitchIsOnAnOldMacOS", "note": "only words"},
+    {"name": "m4_a_job_of_the_whole_mac_is_offered", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesRoot.swift",
+     "old": "if client.isOn, old == nil { return nil }", "new": "if client.isOn { return nil }",
+     "expect": "killed", "filter": "ProcessServiceActionsTests/testWhatThisMacOSCanDoIsToldBefore", "note": "only the reason is read; the helper is made up"},
+    {"name": "m5_closing_a_connection_is_offered", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNetworkTab.swift",
+     "old": "Self.closeNeeds(state, model?.frame.helper.client.whyNoActs)", "new": "Self.closeNeeds(state, nil)",
+     "expect": "killed", "filter": "ProcessConnectionCloseTests/testWhyItIsGrey", "note": "the row looks at the menu and presses nothing"},
+    {"name": "m6_used_by_another_is_called_protected", "file": "app/Sources/ProcessHelperCore/HelperConnection.swift",
+     "old": "return (.usedByAnother, nil)", "new": "return (.notAllowed, nil)",
+     "expect": "killed", "filter": "HelperGrantsTests/testOneProgramThatHasTheConnection", "note": "refused either way, only the reason is another; made-up programs"},
+    {"name": "m7_a_job_with_a_shell_is_called_a_part_of_macos", "file": "app/Sources/ProcessHelperCore/HelperJobs.swift",
+     "old": "case .never(.system), .never(.systemEndOnly): throw .programOfMacOS", "new": "case .never(.system), .never(.systemEndOnly): throw .system",
+     "expect": "killed", "filter": "HelperJobsTests/testMacOSAndProsperAreLeftAlone", "note": "refused either way, only the reason is another; made-up jobs"},
+    {"name": "m8_the_program_is_not_named_with_it", "file": "app/Sources/ProcessHelperAppSide/HelperActing.swift",
+     "old": ".protectedByMacOS, .usedByAnother].contains(result)", "new": ".protectedByMacOS].contains(result)",
+     "expect": "killed", "filter": "HelperActingTests/testEveryRefusalAtEveryStep", "note": "the made-up wire answers"}
+  ]
+}

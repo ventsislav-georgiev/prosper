@@ -488,14 +488,15 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         guard let program = programs[row.id], let socket = sockets[row.id] else { return .failure(.init("it is closed already")) }
         if let why = ConnectionClosing.refusal(socket) { return .failure(.init(why)) }
         guard let closing, let state = helperState?() ?? model?.frame.helper.state else { return .failure(.init("this build of Prosper has no helper for it")) }
-        if let why = closing.refusal(program) ?? Self.closeNeeds(state) { return .failure(.init(why)) }
+        if let why = closing.refusal(program) ?? Self.closeNeeds(state, model?.frame.helper.client.whyNoActs) { return .failure(.init(why)) }
         return closes == nil ? .success(.init(row: row.id, program: program, socket: socket)) : .failure(.init("another one is being closed"))
     }
-    /// nil: the helper is there.
-    static func closeNeeds(_ state: ProcessHelperSwitch.State) -> String? {
+    /// nil: the helper is there, and can do it. `old`: why this macOS lets it do nothing.
+    static func closeNeeds(_ state: ProcessHelperSwitch.State, _ old: String?) -> String? {
         switch state {
-        case .on(nil): nil
         case .absent: "this build of Prosper has no helper for it"
+        case _ where old != nil: old
+        case .on(nil): nil
         default: "it needs \(ProcessHelperSwitch.title) in the menu Tools"
         }
     }

@@ -41,6 +41,8 @@ package enum HelperResult: Int32, Sendable, CaseIterable {
     case notThisWay = 22
     /// #3679: nobody is asked about this job. The answer carries why, as a HelperJobRefusal.
     case jobRefused = 23
+    /// #3688: the program of the request is not the last one that used the connection.
+    case usedByAnother = 24
 }
 
 /// How much one call may answer, and how soon it may be asked again.

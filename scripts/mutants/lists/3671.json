@@ -32,7 +32,7 @@
   {
    "name": "m4_up_with_the_switch_off",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
-   "old": "client.isOn && Self.knows(.lower(nice))",
+   "old": "canAsk && Self.knows(.lower(nice))",
    "new": "Self.knows(.lower(nice))",
    "expect": "killed",
    "filter": "ProcessOthersPriorityTests/testTheSwitchIsOff",

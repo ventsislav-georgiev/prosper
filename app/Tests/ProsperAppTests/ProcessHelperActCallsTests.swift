@@ -280,6 +280,16 @@ final class ProcessHelperActCallsTests: XCTestCase {
         }
     }
 
+    /// #3688: the app says it before the question, and both mean the same versions.
+    @MainActor func testTheAppKnowsTheSameVersions() {
+        for (major, minor) in [(14, 9), (15, 0), (15, 3), (15, 4), (15, 5), (16, 0), (26, 0), (27, 3)] {
+            var acting = ProcessHelperActing.untouched
+            acting.system = .init(majorVersion: major, minorVersion: minor, patchVersion: 0)
+            let why = HelperActingTests.Wire().client(system: acting.system).whyNoActs
+            XCTAssertEqual(why, acting.knowsParents ? nil : "this needs macOS 15.4 or later", "\(major).\(minor)")
+        }
+    }
+
     // MARK: before, during and after the question
 
     func testEachCallBeforeDuringAndAfterTheQuestion() {
@@ -583,7 +593,7 @@ final class ProcessHelperActCallsTests: XCTestCase {
         defer { connection.invalidate() }
         let info = Answers(), read = Answers(), off = Answers()
         helper.helperInfo { version, groups in
-            XCTAssertEqual(version, 5)
+            XCTAssertEqual(version, 6)
             info.take(Int32(groups & HelperCall.reads == 0 ? 1 : 0), nil)
         }
         helper.ask(groups: 1, number: 1, count: 0, first: 0, second: 0, third: 0, fourth: 0) { read.take($0, $1) }

@@ -24,8 +24,10 @@ struct ServiceRoot {
     static func live(_ helper: ProcessHelperSwitch) -> ServiceRoot {
         let client = helper.client
         return ServiceRoot(whyNot: { [weak helper] in
-            if client.isOn { return nil }
-            return helper.map { $0.state == .absent } ?? true ? wholeMac : "\(wholeMac). Turn on \u{201C}\(ProcessHelperSwitch.title)\u{201D} in the menu Tools first"
+            let old = client.whyNoActs
+            if client.isOn, old == nil { return nil }
+            if helper.map({ $0.state == .absent }) ?? true { return wholeMac }
+            return old.map { "\(wholeMac); \($0)" } ?? "\(wholeMac). Turn on \u{201C}\(ProcessHelperSwitch.title)\u{201D} in the menu Tools first"
         }, run: { await ask(client, $0, $1) })
     }
 
