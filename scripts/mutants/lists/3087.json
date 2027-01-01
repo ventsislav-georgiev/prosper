@@ -13,8 +13,8 @@
   {
    "name": "a-hidden-column-is-read",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "ProcessColumn.reads(columns, sort: tree.sort)",
-   "new": "ProcessColumn.reads(ProcessColumn.allCases, sort: tree.sort)",
+   "old": "needed(for: columns, sort: tree.sort)",
+   "new": "needed(for: ProcessColumn.allCases, sort: tree.sort)",
    "filter": "ProcessTableColumnChoiceTests/testAColumnIsReadOnlyWhileItIsShown",
    "expect": "killed"
   },

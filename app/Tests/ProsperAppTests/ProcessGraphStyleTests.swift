@@ -10,7 +10,7 @@ final class ProcessGraphStyleTests: XCTestCase {
         let palette = ThemeRuntime.palette
         addTeardownBlock { @MainActor in
             ThemeRuntime.palette = palette
-            ProcessGraphStyle.set(isClassic: false)
+            ProcessGraphStyle.take(.init())
         }
     }
 
@@ -39,7 +39,7 @@ final class ProcessGraphStyleTests: XCTestCase {
 
     func testEveryClassicColourReadsOnEveryTheme() throws {
         usualAfter()
-        ProcessGraphStyle.set(isClassic: true)
+        ProcessGraphStyle.take(.init(hasClassicGraphs: true))
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/Resources/extensions")
         let themes = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix("theme-") }

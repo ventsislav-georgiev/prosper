@@ -138,6 +138,11 @@ enum SystemText {
         return String(format: "%.0f bps", perSecond)
     }
     static func bits(bytes: Double?) -> String { bits(bytes.map { $0 * 8 }) }
+    /// #3569: "1.2 GB / 2 GB"; only what is used while macOS has made no room for swap, or does not say how much.
+    static func swap(_ reading: SystemReading) -> String {
+        let used = text(reading.newest?.swapUsed, .bytes)
+        return reading.latest.swapTotal.map { $0 > 0 ? "\(used) / \(size($0))" : used } ?? used
+    }
     static func share(_ reading: SystemReading) -> String {
         reading.machine.memory > 0 ? text(reading.newest?.memoryUsed.map { min(1, $0 / reading.machine.memory) }, .percent) : ProcessCellContent.dash
     }
@@ -197,7 +202,9 @@ struct SystemSection {
 
     /// #3429: only a small graph of the toolbar, no section: the page Memory has it.
     static let swap = SystemSection(name: "Swap", series: {
-        $0.graph("Swap", .init(name: "Swap used", color: .swap), \.swapUsed, unit: .bytes, scale: .peak(floor: 1_073_741_824))
+        var data = $0.graph("Swap", .init(name: "Swap used", color: .swap), \.swapUsed, unit: .bytes, scale: .peak(floor: 1_073_741_824))
+        data.most = $0.latest.swapTotal.flatMap { $0 > 0 ? $0 : nil }        // #3569
+        return data
     }, values: { ["\(SystemText.text($0.newest?.swapUsed, .bytes)) used"] }, page: memory.page)
 
     /// #3137: bytes, as in the menu bar; the page gives the same rates in bits below its graphs.
@@ -301,6 +308,9 @@ struct SystemFigures: Equatable, Identifiable {
             ]),
             SystemFigures(title: "Paging", rows: [
                 Row(name: "Swap used", value: SystemText.text(now?.swapUsed, .bytes), tip: "Memory moved to the disk"),
+                // #3569: the pages that go in and out stand in the table below.
+                Row(name: "Swap size", value: reading.latest.swapTotal.map { $0 > 0 ? SystemText.size($0) : "None" } ?? ProcessCellContent.dash,
+                    tip: "Room on the disk that macOS has made for swap. It grows when more is needed. None: nothing was moved to the disk yet"),
                 // 0: the kernel did not say, and the reader's own guess is not shown as its answer.
                 Row(name: "Pressure", value: parts.flatMap { $0.pressureLevel > 0 ? $0.pressureState : nil } ?? ProcessCellContent.dash,
                     tip: "How hard it is for macOS to find free memory"),

@@ -143,9 +143,10 @@ enum SystemMoveMenu {
         ]
     }
 
-    static func menu(_ name: String, _ model: SystemInfoModel) -> NSMenu {
+    static func menu(_ name: String, _ model: SystemInfoModel, _ data: ProcessGraphData?) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        defer { if let data { ProcessGraphSwitch.add(to: menu, data) } }      // #3569
         for (place, line) in lines(name, model).enumerated() {
             if place == 2 { menu.addItem(.separator()) }
             menu.addItem(Item(line))

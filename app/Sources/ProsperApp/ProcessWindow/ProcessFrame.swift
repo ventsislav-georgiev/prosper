@@ -47,6 +47,10 @@ final class ProcessFrame: ObservableObject {
         var tabOrder: [String] = []
         /// #3543: see `ProcessEndRule`, `ProcessMarkTime` and `ProcessInspectorModel.isBold`.
         var asksToEnd = true, markSeconds = ProcessMarkTime.usual, boldKinds: Set<ProcessRowKind> = []
+        /// #3569: see `ProcessGraphSwitch`.
+        var graphsHaveText = true, graphsHavePeak = true, graphsAreFixed = false
+        /// #3569: the numbers of the whole Mac under the titles of the columns.
+        var hasHeaderTotals = true
 
         static let opaque = 100, opacities = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
         /// To the nearest one of the menu. What is not from 10 to 100 is opaque.
@@ -142,7 +146,7 @@ final class ProcessFrame: ObservableObject {
     /// The app's window: the kept settings, the Settings pane, menus on screen.
     func goLive() {
         settings = Preferences.processInspectorFrame
-        ProcessGraphStyle.set(isClassic: settings.hasClassicGraphs)
+        ProcessGraphStyle.take(settings)
         ProcessMarkTime.set(settings.markSeconds)
         keep = { Preferences.processInspectorFrame = $0 }
         openSettings = {
@@ -185,7 +189,7 @@ final class ProcessFrame: ObservableObject {
         let wasOnTop = settings.isOnTop, wasOpaque = settings.opacity, old = tab.name
         settings = new
         keep(new)
-        ProcessGraphStyle.set(isClassic: new.hasClassicGraphs)
+        ProcessGraphStyle.take(new)
         ProcessMarkTime.set(new.markSeconds)
         if tab.name != old {
             services.look()

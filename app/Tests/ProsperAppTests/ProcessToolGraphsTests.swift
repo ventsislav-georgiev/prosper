@@ -560,6 +560,53 @@ final class ProcessToolGraphsTests: XCTestCase {
         XCTAssertEqual(strip.current, "refresh", "the graph with the ring gave way")
     }
 
+    /// #3569: from the right click in System Information and from the View menu: the same setting, at once in both windows.
+    func testTheSwitchesAreOneSettingForTheToolbarAndSystemInformation() async throws {
+        let r = await rig(1_400)
+        ProcessGraphStyle.turn = { [unowned main = r.main] in main.turn($0) }
+        addTeardownBlock { @MainActor in
+            ProcessGraphStyle.turn = ProcessGraphStyle.usualTurn
+            ProcessGraphStyle.take(.init())
+        }
+        let model = try XCTUnwrap(r.model), gigabyte = 1_073_741_824.0
+        r.mac.swap = 1 << 29
+        model.frame.change { $0.graphsOn = ["Swap"] }
+        r.system.open("Memory")
+        await r.tick()
+        await r.tick()
+        let small = try r.graph("Swap"), page = try XCTUnwrap(r.page.last)
+        XCTAssertEqual(page.data.title, "Swap used")
+        func item(_ title: String) throws -> ProcessMenuItem {
+            let menu = page.menu(for: try mouse(.rightMouseDown, page, x: 9))
+            return try XCTUnwrap(menu?.items.first { $0.title == title } as? ProcessMenuItem)
+        }
+        let said = [small.accessibilityValue() as? String, page.accessibilityValue() as? String]
+        XCTAssertEqual(said.first, "512 MB used")
+        for one in ProcessGraphSwitch.allCases {
+            let isOn = try item(one.title).state == .on, command = ProcessCommand.graphs(one)
+            XCTAssertEqual(command.look(in: model).isOn, isOn)
+            try item(one.title).press()
+            await r.settle()
+            XCTAssertEqual(r.kept.last?[keyPath: one.path], !isOn, one.title)
+            XCTAssertEqual(command.look(in: model).isOn, !isOn)
+            XCTAssertEqual([small.look.generation, page.look.generation], Array(repeating: ThemeStore.shared.generation, count: 2), "both are drawn anew")
+            XCTAssertEqual([small.plot.top, page.plot.top], Array(repeating: one == .fixed ? 2 * gigabyte : gigabyte, count: 2), one.title)
+            XCTAssertEqual([small.accessibilityValue() as? String, page.accessibilityValue() as? String], said, "VoiceOver says the value")
+            command.run(in: model)
+            await r.settle()
+            XCTAssertEqual(try item(one.title).state == .on, isOn)
+            XCTAssertEqual([small.plot.top, page.plot.top], [gigabyte, gigabyte])
+        }
+        let under = ProcessMenu.menu(ProcessMenu.ofToolbar, in: model).items.first { $0.title == "Graphs" }?.submenu?.items
+        XCTAssertEqual(under?.map(\.title), ProcessGraphSwitch.allCases.map(\.title), "a right click on the toolbar has them too")
+        model.frame.change { $0.graphsOn = [] }
+        r.system.open("from-the-future")        // the summary
+        await r.settle()
+        let summary = try XCTUnwrap(r.page.first)
+        XCTAssertEqual(summary.menu(for: try mouse(.rightMouseDown, summary, x: 9))?.items.map(\.title),
+                       ["Move Up", "Move Down", "", "Usual Order", "", "Text in Graphs", "Highest Value", "Fixed Scale"])
+    }
+
     // MARK: covered, and a new look
 
     func testCoveredNothingIsHeldOrDrawn() async throws {

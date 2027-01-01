@@ -270,6 +270,10 @@ enum Preferences {
         static let processInspectorAsksToEnd = "processInspectorAsksToEnd"
         static let processInspectorMarkSeconds = "processInspectorMarkSeconds"
         static let processInspectorBoldKinds = "processInspectorBoldKinds"
+        static let processInspectorGraphText = "processInspectorGraphText"
+        static let processInspectorGraphPeak = "processInspectorGraphPeak"
+        static let processInspectorGraphFixed = "processInspectorGraphFixed"
+        static let processInspectorHeaderTotals = "processInspectorHeaderTotals"
         static let processInspectorListSets = "processInspectorListSets"
         static let processInspectorTools = "processInspectorTools"
         static let processInspectorToolLabels = "processInspectorToolLabels"
@@ -2191,7 +2195,11 @@ enum Preferences {
                                   tabOrder: ProcessTabOrder.names(stored: defaults.object(forKey: Keys.processInspectorTabOrder)),
                                   asksToEnd: defaults.object(forKey: Keys.processInspectorAsksToEnd) as? Bool ?? true,
                                   markSeconds: ProcessMarkTime.known(defaults.object(forKey: Keys.processInspectorMarkSeconds)),
-                                  boldKinds: ProcessRowKind.bold(stored: defaults.object(forKey: Keys.processInspectorBoldKinds)))
+                                  boldKinds: ProcessRowKind.bold(stored: defaults.object(forKey: Keys.processInspectorBoldKinds)),
+                                  graphsHaveText: defaults.object(forKey: Keys.processInspectorGraphText) as? Bool ?? true,
+                                  graphsHavePeak: defaults.object(forKey: Keys.processInspectorGraphPeak) as? Bool ?? true,
+                                  graphsAreFixed: defaults.object(forKey: Keys.processInspectorGraphFixed) as? Bool ?? false,
+                                  hasHeaderTotals: defaults.object(forKey: Keys.processInspectorHeaderTotals) as? Bool ?? true)
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
@@ -2222,6 +2230,10 @@ enum Preferences {
             defaults.set(newValue.asksToEnd, forKey: Keys.processInspectorAsksToEnd)
             defaults.set(newValue.markSeconds, forKey: Keys.processInspectorMarkSeconds)
             defaults.set(newValue.boldKinds.map(\.rawValue).sorted(), forKey: Keys.processInspectorBoldKinds)
+            defaults.set(newValue.graphsHaveText, forKey: Keys.processInspectorGraphText)
+            defaults.set(newValue.graphsHavePeak, forKey: Keys.processInspectorGraphPeak)
+            defaults.set(newValue.graphsAreFixed, forKey: Keys.processInspectorGraphFixed)
+            defaults.set(newValue.hasHeaderTotals, forKey: Keys.processInspectorHeaderTotals)
         }
     }
 

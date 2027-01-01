@@ -64,6 +64,15 @@ final class ProcessInspectorWindow {
     let details: ProcessDetailWindows
     /// #3100: the window System Information. It stays when this one closes.
     let system = SystemInfoWindow()
+
+    /// #3569: a switch of the graphs, from any window. The main window has the settings while it is open.
+    func turn(_ one: ProcessGraphSwitch) {
+        if let model { return model.frame.change { $0[keyPath: one.path].toggle() } }
+        var kept = Preferences.processInspectorFrame
+        kept[keyPath: one.path].toggle()
+        Preferences.processInspectorFrame = kept
+        ProcessGraphStyle.take(kept)
+    }
     /// #3169: the window Comments and Highlights. It stays when this one closes.
     let notes = ProcessNoteWindow()
     /// #3234: the window Windows, with every window of the Mac. It stays when this one closes.

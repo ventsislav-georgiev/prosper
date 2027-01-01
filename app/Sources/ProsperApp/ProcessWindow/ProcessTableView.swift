@@ -335,13 +335,18 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         drawHeader()
     }
 
+    /// #3569: nil: it has none, or they are switched off.
+    private func total(of column: ProcessColumn) -> (@Sendable (ProcessTotals) -> String?)? {
+        model.frame.settings.hasHeaderTotals ? column.spec.total : nil
+    }
+
     /// The header is one line higher while a column with a total is shown; the rows under it stay where they were.
     private func sizeColumns() {
         let was = isArranging
         isArranging = true
         defer { isArranging = was }
         let clip = scroll.contentView, top = clip.bounds.minY + clip.contentInsets.top
-        let height = look.headerHeight + (columns.contains { $0.spec.total != nil } ? look.totalHeight : 0)
+        let height = look.headerHeight + (columns.contains { total(of: $0) != nil } ? look.totalHeight : 0)
         let isOther = table.headerView.map { $0.frame.height != height } ?? false
         if isOther { table.headerView?.frame.size.height = height }
         for (c, column) in zip(table.tableColumns, columns) {
@@ -369,7 +374,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             let spec = column.spec, cell = c.headerCell
             let sort = model.tree.sort.flatMap { $0.column == column ? $0 : nil }
             let title = spec.title + (sort.map { $0.ascending ? " \u{2191}" : " \u{2193}" } ?? "")
-            let total = spec.total.map { $0(model.totals).map(model.numbers.dress) ?? ProcessCellContent.dash }
+            let number = self.total(of: column), total = number.map { $0(model.totals).map(model.numbers.dress) ?? ProcessCellContent.dash }
             if cell.stringValue != title || cell.representedObject as? String != total {
                 cell.state = sort == nil ? .off : .on
                 cell.stringValue = title
@@ -377,7 +382,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
                 isChanged = true
             }
             let state = sort.map { $0.ascending ? "sorted ascending" : "sorted descending" } ?? "not sorted"
-            let all = spec.total.map { ", all programs together \($0(model.totals).map(model.numbers.dress) ?? "not known")" } ?? "", said = "\(spec.name)\(all), \(state)"
+            let all = number.map { ", all programs together \($0(model.totals).map(model.numbers.dress) ?? "not known")" } ?? "", said = "\(spec.name)\(all), \(state)"
             if cell.accessibilityLabel() != said { cell.setAccessibilityLabel(said) }
             let named = all.isEmpty && spec.name == spec.title ? nil : spec.name + all
             let about = model.about(column), tip = about.map { [named, $0].compactMap { $0 }.joined(separator: "\n") } ?? named

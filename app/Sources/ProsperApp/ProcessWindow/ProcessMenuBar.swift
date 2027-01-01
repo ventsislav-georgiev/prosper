@@ -77,7 +77,7 @@ final class ProcessMenuBar: NSObject, NSViewToolTipOwner {
 
     private func start() {
         let kept = Preferences.processInspectorFrame
-        ProcessGraphStyle.set(isClassic: kept.hasClassicGraphs)
+        ProcessGraphStyle.take(kept)
         ProcessMarkTime.set(kept.markSeconds)       // #3543: its windows of single programs have marks too
         let item = ProsperStatusItems.bar.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = Self.autosaveName

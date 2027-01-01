@@ -1,0 +1,30 @@
+{
+  "entry": 3569,
+  "filter": "ProcessGraphSwitchTests",
+  "mutants": [
+    {"name": "m1_the_text_stays", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+     "old": "        let hasText = ProcessGraphStyle.shown.hasText || plot.highest == nil\n", "new": "        let hasText = true\n",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testTheTextGoesAndComesBackAndVoiceOverSaysTheSame", "note": "drawn into a picture of the row"},
+    {"name": "m2_a_graph_without_a_value_says_nothing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+     "old": "ProcessGraphStyle.shown.hasText || plot.highest == nil\n", "new": "ProcessGraphStyle.shown.hasText\n",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testAGraphWithoutAValueStillSaysWhy", "note": "drawn into a picture of the row"},
+    {"name": "m3_the_highest_value_stays", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+     "old": "        if ProcessGraphStyle.shown.hasPeak { drawPeak(plot, under: corner) }\n", "new": "        drawPeak(plot, under: corner)\n",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testTheHighestValueGoesAndComesBack", "note": "drawn into a picture of the row"},
+    {"name": "m4_rubbish_is_a_whole", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+     "old": "        guard isFixed, let most, most.isFinite, most > 0 else { return scale }\n", "new": "        guard isFixed, let most else { return scale }\n",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testAFixedScaleGoesToTheWholeAndAValueAboveItStaysInside", "note": "numbers of the row"},
+    {"name": "m5_the_choice_is_not_kept_without_the_main_window", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+     "old": "        Preferences.processInspectorFrame = kept\n        ProcessGraphStyle.take(kept)\n", "new": "        ProcessGraphStyle.take(kept)\n",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testWithoutTheMainWindowTheChoiceIsKeptForTheNextOne", "note": "the store of the test run"},
+    {"name": "m6_the_totals_are_read_all_the_same", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "        return frame.settings.hasHeaderTotals ? all : all.subtracting(.totals)", "new": "        return true ? all : all.subtracting(.totals)",
+     "expect": "killed", "filter": "ProcessTotalsHeaderTests/testWithoutTheTotalsTheHeaderIsLowAndNothingIsReadForThem", "note": "fake readers"},
+    {"name": "m7_the_header_keeps_its_height", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "        frame.change { $0.hasHeaderTotals.toggle() }\n        onWidths?()\n", "new": "        frame.change { $0.hasHeaderTotals.toggle() }\n",
+     "expect": "killed", "filter": "ProcessTotalsHeaderTests/testWithoutTheTotalsTheHeaderIsLowAndNothingIsReadForThem", "note": "a window that is never shown"},
+    {"name": "m8_the_scale_is_never_grey", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphSwitch.swift",
+     "old": "        guard self == .fixed, data.most == nil else { return nil }\n", "new": "        guard self == .fixed, data.most == nil, false else { return nil }\n",
+     "expect": "killed", "filter": "ProcessGraphSwitchTests/testWhereTheScaleHasNothingToChangeTheEntryIsGreyAndSaysWhy", "note": "a menu that is never opened"}
+  ]
+}

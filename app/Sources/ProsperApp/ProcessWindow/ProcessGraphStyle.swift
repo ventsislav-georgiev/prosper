@@ -7,13 +7,22 @@ import StatsCore
 enum ProcessGraphStyle {
     /// Set by `ProcessFrame`, which keeps the choice.
     private(set) static var isClassic = false
+    /// #3569: likewise: what stands in all graphs, and whether they go to the whole.
+    private(set) static var shown = Shown()
+    struct Shown: Equatable { var hasText = true, hasPeak = true, isFixed = false }
 
-    /// The generation of the theme is what every graph, cell and small graph goes by when it draws anew.
-    static func set(isClassic new: Bool) {
-        guard new != isClassic else { return }
-        isClassic = new
+    /// Everything the person chose for the graphs. The generation of the theme is what every graph, cell and small graph goes
+    /// by when it draws anew: once, and only for another choice.
+    static func take(_ settings: ProcessFrame.Settings) {
+        let new = Shown(hasText: settings.graphsHaveText, hasPeak: settings.graphsHavePeak, isFixed: settings.graphsAreFixed)
+        guard new != shown || settings.hasClassicGraphs != isClassic else { return }
+        (shown, isClassic) = (new, settings.hasClassicGraphs)
         ThemeStore.shared.redraw()
     }
+
+    /// #3569: turns one switch for every window; a row has its own.
+    static var turn: (ProcessGraphSwitch) -> Void = usualTurn
+    static let usualTurn: (ProcessGraphSwitch) -> Void = { ProcessInspectorWindow.shared.turn($0) }
 
     // MARK: the classic colours, 0xRRGGBB, all in one place
 

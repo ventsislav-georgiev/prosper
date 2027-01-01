@@ -237,6 +237,10 @@ tag from the now-released section and put it on the new top draft.
   (Row Colours). (#3543)
 - An extension can no longer hang itself with a small table that contains the same table over and over: turning it
   into JSON now stops with a clear error. (#3552)
+- Process Inspector: View > Graphs switches the text in all graphs, the label of the highest value and a scale fixed
+  to the whole; also with a right click on a graph in System Information. (#3569)
+- System Information: the memory page shows how much of the swap is used. (#3569)
+- Process Inspector: View > Totals in the Header hides the totals above the list. (#3569)
 
 ## v2.215.0
 

@@ -262,7 +262,7 @@ class SystemCoreView: ProcessGraphView {
         super.draw(dirtyRect)
         look.line.setFill()
         bounds.frame(withWidth: 1, using: .sourceOver)
-        let lines = lines
+        let lines = ProcessGraphStyle.shown.hasText ? lines : []        // #3569
         guard !lines.isEmpty else { return }
         let font = SystemCoreText.font, plate = CGRect(origin: CGPoint(x: SystemCoreText.margin, y: SystemCoreText.margin), size: SystemCoreText.size(lines, font))
         look.background.withAlphaComponent(0.88).setFill()

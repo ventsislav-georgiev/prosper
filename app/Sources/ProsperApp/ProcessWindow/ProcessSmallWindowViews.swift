@@ -168,6 +168,7 @@ struct ProcessSmallRow: View {
 // MARK: - The graphs
 
 struct ProcessSmallGraphs: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessSmallModel
 
     /// Without the graph of a part that this Mac does not have.
@@ -187,11 +188,11 @@ struct ProcessSmallGraphs: View {
     var body: some View {
         VStack(spacing: sz(6)) {
             ForEach(Self.all(model.graphs), id: \.section) { one in
-                ProcessSmallGraph(data: one.data, value: one.values.joined(separator: ", "), generation: ThemeStore.shared.generation) { model.turn(to: one.section) }
+                ProcessSmallGraph(data: one.data, value: one.values.joined(separator: ", "), generation: liveTheme.generation) { model.turn(to: one.section) }
                     .overlay(alignment: .topLeading) {
                         HStack(spacing: sz(6)) {
                             Text(one.section.title).font(Neon.font(11.5, weight: .semibold))
-                            Text(one.values.joined(separator: "  ")).font(Neon.font(11.5)).monospacedDigit()
+                            if ProcessGraphStyle.shown.hasText { Text(one.values.joined(separator: "  ")).font(Neon.font(11.5)).monospacedDigit() }     // #3569
                         }
                         .foregroundStyle(Neon.textPrimary).lineLimit(1)
                         .padding(.horizontal, sz(5)).padding(.vertical, sz(1))

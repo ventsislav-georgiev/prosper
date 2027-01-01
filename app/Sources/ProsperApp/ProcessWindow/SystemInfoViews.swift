@@ -112,6 +112,7 @@ final class SystemGraphView: ProcessGraphView, SystemMovable {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         // #3143: in a low graph the text stands in the middle, so that its last line is not left out.
+        let lines = ProcessGraphStyle.shown.hasText ? lines : []        // #3569: the name stays: it says what the graph is of
         let above = max(0, min(sz(6), (bounds.height - SystemLabel.height(lines.count)) / 2))
         SystemLabel.draw(name, lines, in: CGRect(x: sz(8), y: above, width: Self.room, height: bounds.height - above), look)
         if isUnder { SystemLabel.outline(bounds) }
@@ -127,7 +128,7 @@ final class SystemGraphView: ProcessGraphView, SystemMovable {
         super.viewDidMoveToWindow()
         if window == nil { pointer.end(self) }
     }
-    override func menu(for event: NSEvent) -> NSMenu? { model.map { SystemMoveMenu.menu(name, $0) } ?? super.menu(for: event) }
+    override func menu(for event: NSEvent) -> NSMenu? { model.map { SystemMoveMenu.menu(name, $0, data) } ?? super.menu(for: event) }
     override func mouseEntered(with event: NSEvent) {
         isUnder = true
         super.mouseEntered(with: event)
@@ -232,7 +233,7 @@ final class SystemRowView: NSView, SystemMovable {
         super.viewDidMoveToWindow()
         if window == nil { pointer.end(self) }
     }
-    override func menu(for event: NSEvent) -> NSMenu? { model.map { SystemMoveMenu.menu(name, $0) } ?? super.menu(for: event) }
+    override func menu(for event: NSEvent) -> NSMenu? { model.map { SystemMoveMenu.menu(name, $0, graph?.data) } ?? super.menu(for: event) }
     override func mouseEntered(with event: NSEvent) { isUnder = true }
     override func mouseExited(with event: NSEvent) { isUnder = false }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
@@ -426,7 +427,7 @@ struct SystemMemoryPage: View {
         used.corner = "\(SystemText.used(reading))  \(SystemText.share(reading))"
         var swap = SystemSection.swap.series(reading)
         swap.title = "Swap used"
-        swap.corner = SystemText.text(reading.newest?.swapUsed, .bytes)
+        swap.corner = SystemText.swap(reading)
         return (used, swap)
     }
 

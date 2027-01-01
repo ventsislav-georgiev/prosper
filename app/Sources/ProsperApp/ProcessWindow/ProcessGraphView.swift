@@ -91,6 +91,8 @@ struct ProcessGraphData: Equatable {
     var showsSpan = false
     /// #3180: samples with `lost` are marks of this colour over the full height; nil: they are gaps like any other.
     var lost: ProcessGraphColor?
+    /// #3569: the whole that a fixed scale goes to, where `scale` does not go there by itself; nil: there is none.
+    var most: Double?
 
     struct Line: Equatable {
         let text: String
@@ -103,8 +105,13 @@ struct ProcessGraphData: Equatable {
     func value(_ sample: ProcessGraphSample) -> ProcessGraphPlot.Value? {
         ProcessGraphPlot.value(sample, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold)
     }
-    func plot(_ size: CGSize, hasGrid: Bool = true) -> ProcessGraphPlot {
-        ProcessGraphPlot(samples: samples, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold, hasWhole: whole != nil, areLines: areLines, scale: scale,
+    /// #3569: `isFixed`: the choice of the person. What goes over a fixed scale is drawn at the upper edge.
+    func scale(isFixed: Bool) -> ProcessGraphScale {
+        guard isFixed, let most, most.isFinite, most > 0 else { return scale }
+        return .fixed(most)
+    }
+    func plot(_ size: CGSize, hasGrid: Bool = true, isFixed: Bool = false) -> ProcessGraphPlot {
+        ProcessGraphPlot(samples: samples, isStacked: second != nil, hasThird: isTriple, hasFourth: isFourfold, hasWhole: whole != nil, areLines: areLines, scale: scale(isFixed: isFixed),
                          newest: newest, size: size, hasGrid: hasGrid)
     }
 
@@ -233,7 +240,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
 
     var plot: ProcessGraphPlot {
         if let kept { return kept }
-        let plot = data.plot(bounds.size, hasGrid: hasGrid)
+        let plot = data.plot(bounds.size, hasGrid: hasGrid, isFixed: ProcessGraphStyle.shown.isFixed)
         kept = plot
         return plot
     }
@@ -345,6 +352,11 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         plot.index(at: point.x).map { data.lines($0).map(\.text).joined(separator: "\n") } ?? ""
     }
 
+    /// #3569: the switches of all graphs, on a large one and on every one of System Information.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        style == .large || window is SystemInfoNSWindow ? ProcessGraphSwitch.menu(data) : super.menu(for: event)
+    }
+
     // MARK: keyboard
 
     override var acceptsFirstResponder: Bool { style == .large }
@@ -453,9 +465,11 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         drawFade(in: context)
         look.line.setFill()
         bounds.frame(withWidth: 1, using: .sourceOver)
-        drawSpan(plot)
-        let corner = drawCorner()
-        drawPeak(plot, under: corner)
+        // #3569: where nothing is drawn the text stays: it says why.
+        let hasText = ProcessGraphStyle.shown.hasText || plot.highest == nil
+        if hasText { drawSpan(plot) }
+        let corner = hasText ? drawCorner() : .null
+        if ProcessGraphStyle.shown.hasPeak { drawPeak(plot, under: corner) }
     }
 
     /// Each sample is as wide as its two points, so a single one is seen too and the newest reaches the edge.

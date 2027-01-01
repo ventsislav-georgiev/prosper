@@ -45,7 +45,7 @@
   {
    "name": "the-header-is-always-high",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
-   "old": "(columns.contains { $0.spec.total != nil } ? look.totalHeight : 0)",
+   "old": "(columns.contains { total(of: $0) != nil } ? look.totalHeight : 0)",
    "new": "look.totalHeight",
    "filter": "ProcessTotalsHeaderTests/testTheHeaderIsHigherOnlyWithATotalAndTheRowsStay",
    "expect": "killed"

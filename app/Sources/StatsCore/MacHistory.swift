@@ -113,6 +113,8 @@ public struct MacPaging: Sendable, Equatable {
 public struct MacNow: Sendable, Equatable {
     /// #3429: nil: the memory could not be read.
     public var paging: MacPaging?
+    /// #3569: how much room macOS has made for swap; 0: none was needed yet. nil: the memory could not be read.
+    public var swapTotal: Double?
     /// #3429: of each disk; empty: none was found.
     public var disks: [DiskTimes] = []
     /// nil: not read, or it failed.
@@ -431,6 +433,7 @@ public final class MacHistory: @unchecked Sendable {
             if asked.contains(.cores), let cpu { latest.coreKinds = cpu.kinds }
             (latest.power, latest.battery) = (power, battery)
             (latest.paging, latest.disks) = (paging, disks)
+            latest.swapTotal = memory.map { Double($0.swapTotal) }
             if isPowerTold { latest.hasPower = givesPower }
             if asked.contains(.battery) { latest.hasBattery = battery != nil || latest.hasBattery == true }
             latest.heat = heat

@@ -24,6 +24,8 @@ enum ProcessCommand: Hashable {
     case graph(String)
     /// #3361: of all graphs.
     case classicGraphs
+    /// #3569: what stands in all graphs; the totals in the header.
+    case graphs(ProcessGraphSwitch), headerTotals
     /// #3124
     case hide(ProcessHideRule), collapse, expand, tree(ProcessTreeOption), scrollToNew, field(ProcessStatusField)
     /// #3148: an option of the tab Services, by its name.
@@ -52,7 +54,7 @@ enum ProcessCommand: Hashable {
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
         switch self {
-        case .columns, .colours, .mode, .hide, .collapse, .expand, .tree, .scrollToNew, .tipArguments, .end, .forceEnd, .details, .stuck, .stacks: true
+        case .columns, .colours, .headerTotals, .mode, .hide, .collapse, .expand, .tree, .scrollToNew, .tipArguments, .end, .forceEnd, .details, .stuck, .stacks: true
         default: false
         }
     }
@@ -126,6 +128,9 @@ enum ProcessCommand: Hashable {
         case .startInSearch:
             return Look(title: "Start in the Search Box", tip: "This window opens with the keys in the search box, so you can type at once", isOn: frame.startsInSearch)
         case .find: return Look(title: "Find", tip: "Type in the search box (\u{2318}F)", symbol: "magnifyingglass")
+        case .graphs(let one): return Look(title: one.title, tip: one.tip, isOn: frame[keyPath: one.path])
+        case .headerTotals:
+            return Look(title: "Totals in the Header", tip: "The number of all programs together under the title of each column", isOn: frame.hasHeaderTotals)
         case .classicGraphs:
             return Look(title: "Classic Graph Colours", tip: "All graphs in bright colours on a black ground, or on a light one in a light theme", isOn: frame.hasClassicGraphs)
         case .graph(let name):
@@ -210,6 +215,8 @@ enum ProcessCommand: Hashable {
         case .startInSearch: frame.change { $0.startsInSearch.toggle() }
         case .find: model.find()
         case .classicGraphs: frame.change { $0.hasClassicGraphs.toggle() }
+        case .graphs(let one): frame.change { $0[keyPath: one.path].toggle() }
+        case .headerTotals: model.turnHeaderTotals()
         case .graph(let name): frame.change { ProcessToolGraph.turn(name, &$0) }
         case .hide(let rule):
             frame.change { $0.hides.formSymmetricDifference([rule]) }
@@ -307,7 +314,9 @@ struct ProcessMenu {
 
     /// #3133: also in the right-click menu of the toolbar.
     static let graphs = ProcessToolGraph.all.map { Entry.command(.graph($0)) }
-    static let ofToolbar = graphs + [.line, .command(.classicGraphs), .command(.customize)]
+    static let ofToolbar = graphs + [.line, inGraphs, .command(.classicGraphs), .command(.customize)]
+    /// #3569
+    static let inGraphs = Entry.below("Graphs", ProcessGraphSwitch.allCases.map { .command(.graphs($0)) })
 
     /// #3124: of the list; and the right-click menu of the status bar.
     static let list = ProcessHideRule.allCases.map { Entry.command(.hide($0)) } + [.command(.collapse), .command(.expand)]
@@ -321,14 +330,14 @@ struct ProcessMenu {
         ProcessMenu(name: "System", entries: [.command(.save), .line, .command(.settings), .command(.asksToEnd), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
             .command(.systemInfo(nil)), .command(.log), .line,
-            .command(.columns), .command(.colours), markTimes, .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .command(.searchBox), .command(.startInSearch), .line,
+            .command(.columns), .command(.headerTotals), .command(.colours), markTimes, .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .command(.searchBox), .command(.startInSearch), .line,
         ] + list + ofWindow),
         // #3170
         ProcessMenu(name: "Tools", entries: [.command(.stuck), .command(.stacks), .command(.findWindow), .command(.findFiles), .command(.windows), .command(.notes), .line, .command(.ping), .command(.trace), .command(.whois), .line, .command(.activityMonitor)]),
     ]
     private static let ofWindow: [Entry] = [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
-            .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), .command(.classicGraphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop), .command(.fullScreen),
+            .command(.toolbar), .command(.customize), .below("Toolbar Graphs", graphs), inGraphs, .command(.classicGraphs), .command(.statusBar), .below("Status Bar Fields", fields), .command(.onTop), .command(.fullScreen),
             .below("Opacity", ProcessFrame.Settings.opacities.map { .command(.opacity($0)) }),
     ]
 

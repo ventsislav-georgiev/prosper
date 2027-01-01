@@ -545,11 +545,12 @@ final class ProcessSystemInfoTests: XCTestCase {
         XCTAssertEqual([value(cpu, "Load"), value(cpu, "Uptime"), value(cpu, "Processes")], ["2.31 1.98 1.75", "3 d 04:05:06", 1_612.formatted()])
         XCTAssertEqual(SystemText.uptime(59), "00:00:59")
 
-        XCTAssertEqual(SystemFigures.memory(reading).flatMap(\.rows).map(\.value), Array(repeating: dash, count: 8))
+        XCTAssertEqual(SystemFigures.memory(reading).flatMap(\.rows).map(\.value), Array(repeating: dash, count: 9))
         reading.samples = [MacSample(time: Date(timeIntervalSince1970: 0), memoryUsed: 9 * 1_073_741_824, swapUsed: 0)]
         reading.detail.memory = FakeMac.memory(level: 2)
+        reading.latest.swapTotal = 2 * 1_073_741_824
         XCTAssertEqual(SystemFigures.memory(reading).flatMap(\.rows).map(\.value),
-                       ["9.0 GB", "7.0 GB", "3.0 GB", "5.0 GB", "2.0 GB", "2.0 GB", "0 KB", "Warning"], "a swap of 0 is a 0")
+                       ["9.0 GB", "7.0 GB", "3.0 GB", "5.0 GB", "2.0 GB", "2.0 GB", "0 KB", "2 GB", "Warning"], "a swap of 0 is a 0")
         reading.detail.memory = FakeMac.memory(level: 0)
         XCTAssertEqual(value(SystemFigures.memory(reading), "Pressure"), dash, "the kernel did not say")
         reading.machine.memory = 0

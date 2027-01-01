@@ -28,8 +28,8 @@ final class ProcessDetailLive: ObservableObject {
 /// The five graphs of the Performance page.
 struct ProcessPerformance: Equatable {
     var cpu = ProcessGraphData(title: "CPU per Core", first: .init(name: "System", color: .cpuSystem), second: .init(name: "User", color: .cpuUser),
-                               unit: .percent, scale: .peak(floor: 1))
-    var memory = ProcessGraphData(title: "Memory", first: .init(name: "Memory", color: .memory), unit: .bytes, scale: .peak(floor: 1_048_576))
+                               unit: .percent, scale: .peak(floor: 1), most: ProcessFormat.cores)
+    var memory = ProcessGraphData(title: "Memory", first: .init(name: "Memory", color: .memory), unit: .bytes, scale: .peak(floor: 1_048_576), most: Double(SystemFacts.current.physicalMemory))
     var disk = ProcessGraphData(title: "Disk", first: .init(name: "Read", color: .read), second: .init(name: "Write", color: .write),
                                 unit: .bytesPerSecond, scale: .peak(floor: 1_000_000))
 
@@ -84,10 +84,10 @@ struct ProcessPerformance: Equatable {
 
 extension ProcessGraphData {
     /// The value at the upper edge of a graph this wide.
-    func edge(width: CGFloat) -> String {
+    func edge(width: CGFloat, isFixed: Bool = false) -> String {
         let most = min(max((width / ProcessGraphPlot.step).rounded(.up), 0), CGFloat(samples.count))
         let peak = samples.suffix(Int(most)).reduce(0) { max($0, ProcessGraphPlot.value($1, isStacked: second != nil)?.total ?? 0) }
-        let top = ProcessGraphPlot.top(scale, peak: peak)
+        let top = ProcessGraphPlot.top(scale(isFixed: isFixed), peak: peak)
         if case .percent = unit { return StatsFormat.percent(top) }
         if case .milliseconds = unit { return String(format: "%.0f ms", top) }
         return unit.text(top)
@@ -104,7 +104,7 @@ struct ProcessPerformancePage: View {
         GeometryReader { space in
             VStack(spacing: sz(3)) {
                 ForEach(live.performance.all, id: \.title) { data in
-                    ProcessFramedGroup(title: data.title, trailing: data.edge(width: space.size.width - 2 * (outside + inside))) {
+                    ProcessFramedGroup(title: data.title, trailing: data.edge(width: space.size.width - 2 * (outside + inside), isFixed: ProcessGraphStyle.shown.isFixed)) {
                         ProcessGraph(data: data).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }

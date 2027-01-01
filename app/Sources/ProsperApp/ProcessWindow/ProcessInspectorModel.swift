@@ -993,8 +993,21 @@ final class ProcessInspectorModel: ObservableObject {
     /// What the next reading has to take: for the shown columns and for the one the rows are sorted by.
     /// #3231: and for the search and the rules.
     private var reads: ProcessReads {
-        let all = ProcessColumn.reads(columns, sort: tree.sort).union(query.needsSigners ? .signing : [])
+        let all = needed(for: columns, sort: tree.sort).union(query.needsSigners ? .signing : [])
         return showsFlows ? all : all.subtracting(.network)
+    }
+
+    /// #3569: without the totals in the header only the graphs in the rows need the numbers of the whole Mac.
+    private func needed(for columns: [ProcessColumn], sort: ProcessSort?) -> ProcessReads {
+        let all = ProcessColumn.reads(columns, sort: sort)
+        return frame.settings.hasHeaderTotals ? all : all.subtracting(.totals).union(ProcessColumn.reads(columns.filter { $0.spec.total == nil }, sort: nil))
+    }
+
+    /// #3569: the header is as high as it needs at once. What the last reading did not take is read now; paused it is a dash.
+    func turnHeaderTotals() {
+        frame.change { $0.hasHeaderTotals.toggle() }
+        onWidths?()
+        if !isStopped, hasRead, !refresh.isPaused, !lastReads.isSuperset(of: reads) { refreshNow() }
     }
 
     // MARK: the network (#3507)
@@ -1152,7 +1165,7 @@ final class ProcessInspectorModel: ObservableObject {
             sessionsChanged()
         }
         if new.contains(.signer), !old.contains(.signer) { askNames() } else { followNames() }
-        let came = ProcessColumn.reads(new.filter { !old.contains($0) }, sort: nil)
+        let came = needed(for: new.filter { !old.contains($0) }, sort: nil)
         // #3369: the titles go with their column; they come at once when the list of windows has just read them.
         if old.contains(.windowTitle) != new.contains(.windowTitle) {
             windowBook?.follow(self, wantsTitles: wantsTitles) { [weak self] in self?.windowsChanged() }

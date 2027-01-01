@@ -105,12 +105,12 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(s.menus.count, 2)
         let system = s.menus.first, view = s.menus.last
         XCTAssertEqual(system?.items.map(\.title), ["Save\u{2026}", "", "Settings\u{2026}", "Ask before Ending a Program", "", "Close Window"])
-        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Process Log\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Colour New and Ended Rows For", "Search Options", "Search Box", "Start in the Search Box", "",
+        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Process Log\u{2026}", "", "Columns\u{2026}", "Totals in the Header", "Row Colours\u{2026}", "Colour New and Ended Rows For", "Search Options", "Search Box", "Start in the Search Box", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Hide Signed Processes", "Collapse All", "Expand All",
                                                   "Sort Child Processes", "Sort Root Processes", "Collapse All at Start", "Include Hidden Programs in a Closed Branch", "Scroll to New Processes", "Arguments in the Tip", "", "Refresh Now", "Refresh Interval",
-                                                  "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Classic Graph Colours", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Enter Full Screen", "Opacity"])
+                                                  "Refresh Automatically", "", "Show Toolbar", "Customize Toolbar\u{2026}", "Toolbar Graphs", "Graphs", "Classic Graph Colours", "Show Status Bar", "Status Bar Fields", "Keep on Top", "Enter Full Screen", "Opacity"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])
-        XCTAssertEqual(view?.items.filter { $0.state == .on }.map(\.title), ["Search Box", "Include Hidden Programs in a Closed Branch", "Refresh Automatically", "Show Toolbar", "Show Status Bar"])
+        XCTAssertEqual(view?.items.filter { $0.state == .on }.map(\.title), ["Totals in the Header", "Search Box", "Include Hidden Programs in a Closed Branch", "Refresh Automatically", "Show Toolbar", "Show Status Bar"])
 
         press(item("Settings\u{2026}", system))
         XCTAssertEqual(s.settingsOpened, 1)
@@ -543,7 +543,8 @@ final class ProcessFrameTests: XCTestCase {
         let keys = ["processInspectorToolbar", "processInspectorStatusBar", "processInspectorOnTop", "processInspectorTab", "processInspectorGraphsOff",
                     "processInspectorHides", "processInspectorScrollsToNew", "processInspectorStatusFields", "processInspectorToolLabels", "processInspectorOpacity",
                     "processInspectorSortsChildren", "processInspectorSortsRoots", "processInspectorFoldsAtStart", "processInspectorSumsClosed", "processInspectorClassicGraphs", "processInspectorGraphsOn", "processInspectorSearchBox", "processInspectorStartsInSearch",
-                    "processInspectorTipsArguments", "processInspectorAsksToEnd", "processInspectorMarkSeconds", "processInspectorBoldKinds"]
+                    "processInspectorTipsArguments", "processInspectorAsksToEnd", "processInspectorMarkSeconds", "processInspectorBoldKinds",
+                    "processInspectorGraphText", "processInspectorGraphPeak", "processInspectorGraphFixed", "processInspectorHeaderTotals"]
         let before = keys.map { Preferences.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { Preferences.defaults.set(value, forKey: key) } }
         for key in keys { Preferences.defaults.removeObject(forKey: key) }
@@ -553,12 +554,14 @@ final class ProcessFrameTests: XCTestCase {
         let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second", graphsOff: ["Disk"], graphsOn: ["GPU"],
                                           hides: [.others], scrollsToNew: true, fields: [], toolLabels: .all, opacity: 40,
                                           sortsChildren: true, sortsRoots: true, foldsAtStart: true, sumsClosed: false, hasClassicGraphs: true, hasSearchBox: false, startsInSearch: true, tipsArguments: true,
-                                          asksToEnd: false, markSeconds: 5, boldKinds: [.root, .new])
-        defer { ProcessGraphStyle.set(isClassic: false); ProcessMarkTime.set(1) }
+                                          asksToEnd: false, markSeconds: 5, boldKinds: [.root, .new],
+                                          graphsHaveText: false, graphsHavePeak: false, graphsAreFixed: true, hasHeaderTotals: false)
+        defer { ProcessGraphStyle.take(.init()); ProcessMarkTime.set(1) }
         Preferences.processInspectorFrame = other
         let model = ProcessInspectorWindow().makeModel()            // the app's own; never started
         XCTAssertEqual(model.frame.settings, other)
         XCTAssertTrue(ProcessGraphStyle.isClassic, "from the first graph on")
+        XCTAssertEqual(ProcessGraphStyle.shown, .init(hasText: false, hasPeak: false, isFixed: true), "#3569")
         XCTAssertEqual(ProcessMarkTime.now, .seconds(5))
         model.frame.change { $0.showsToolbar = true }
         XCTAssertTrue(Preferences.processInspectorFrame.showsToolbar)

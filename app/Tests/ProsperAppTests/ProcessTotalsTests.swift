@@ -332,6 +332,41 @@ final class ProcessTotalsHeaderTests: XCTestCase {
         }
     }
 
+    /// #3569
+    func testWithoutTheTotalsTheHeaderIsLowAndNothingIsReadForThem() async throws {
+        let s = await stage()
+        await s.next()
+        let header = try XCTUnwrap(s.header), low = sz(24), high = sz(38)
+        func top() -> CGFloat { s.clip.bounds.minY + s.clip.contentInsets.top }
+        XCTAssertEqual(ProcessCommand.headerTotals.look(in: s.model).isOn, true)
+        for y in [CGFloat(0), 505] {
+            s.scroll(x: 0, y: y - s.clip.contentInsets.top)
+            XCTAssertEqual(header.frame.height, high, accuracy: 0.01)
+            ProcessCommand.headerTotals.run(in: s.model)
+            s.lay()
+            XCTAssertEqual(header.frame.height, low, accuracy: 0.01)
+            XCTAssertEqual(top(), y, accuracy: 0.5, "the row at the top stays there")
+            XCTAssertTrue(s.total(.cpuOfMac) == nil && s.total(.memory) == nil)
+            XCTAssertEqual(s.said(.cpuOfMac), "CPU, not sorted")
+            XCTAssertEqual(ProcessCommand.headerTotals.look(in: s.model).isOn, false)
+            await s.next()
+            XCTAssertEqual(s.feed.askedTotals.last, [])
+            let waits = s.feed.waits.count
+            ProcessCommand.headerTotals.run(in: s.model)
+            await eventually("read at once") { s.feed.waits.count > waits }
+            s.lay()
+            XCTAssertEqual(s.feed.askedTotals.last, .totals)
+            XCTAssertEqual(header.frame.height, high, accuracy: 0.01)
+            XCTAssertEqual(top(), y, accuracy: 0.5)
+            XCTAssertEqual(s.total(.memory), "8.0 GB")
+        }
+        ProcessCommand.headerTotals.run(in: s.model)
+        s.model.setShown(.memoryHistory, true)
+        await s.next()
+        XCTAssertEqual(s.feed.askedTotals.last, .memoryTotal, "the scale of a graph in the rows needs it")
+        XCTAssertEqual(header.frame.height, low, accuracy: 0.01)
+    }
+
     func testHiddenAndShownAgainItStartsWithADash() async {
         let s = await stage()
         await s.next()
