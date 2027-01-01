@@ -40,7 +40,7 @@ struct ProcessEndResults: View {
         LazyVStack(alignment: .leading, spacing: sz(4)) {
             ForEach(actions.notes) { note in
                 HStack(spacing: sz(8)) {
-                    Text(note.text).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(2)
+                    Text(note.text).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(6)
                     if note.offersForce { ProcessButton(title: "Force End\u{2026}") { actions.ask(force: true, [note.id]) } }
                     if note.isHidden { ProcessButton(title: "Show It") { actions.showHidden?(note.id) }.help("Take away what hides it, and choose it") }
                     if let more = note.more { ProcessButton(title: more.title) { actions.askMore(note) } }
@@ -91,6 +91,17 @@ protocol ProcessAsking {
     var spoken: String { get }
     /// The title of a third button, which does more than `verb`.
     var also: String? { get }
+    /// #3670: programs of root and other users stand below the person's own, under a line of their own; more than fit in one run; what can come of it.
+    var othersLine: String? { get }
+    var othersNames: [String] { get }
+    var tooMany: String? { get }
+    var risk: String? { get }
+}
+extension ProcessAsking {
+    var othersLine: String? { nil }
+    var othersNames: [String] { [] }
+    var tooMany: String? { nil }
+    var risk: String? { nil }
 }
 extension EndQuestion: ProcessAsking { var also: String? { nil } }
 
@@ -100,7 +111,9 @@ struct ProcessQuestionLayer: View {
     @ObservedObject var actions: ProcessActions
 
     var body: some View {
-        if let question = actions.question { ProcessQuestionCard(question: question) { actions.answer($0) }.id(actions.posed) }
+        if let question = actions.question { ProcessQuestionCard(question: question) { actions.answer($0) }.id(actions.posed) } else if let card = actions.othersCard {
+            ProcessQuestionCard(question: card) { [weak others = actions.others] in if $0 { others?.askAgain() } else { others?.giveUp() } }.id(card.title)
+        }
     }
 }
 
@@ -114,7 +127,7 @@ struct ProcessQuestionCard: View {
 
     var body: some View {
         ZStack {
-            QuestionKeys(spoken: question.spoken, cancel: { answer(false) }, turn: { mark = (mark + 1) % (question.also == nil ? 2 : 3) }, press: press)
+            QuestionKeys(spoken: question.spoken, cancel: { answer(false) }, turn: { mark = (mark + 1) % (question.verb.isEmpty ? 1 : question.also == nil ? 2 : 3) }, press: press)
             VStack(alignment: .leading, spacing: sz(10)) {
                 Text(question.title).font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                     .lineLimit(2).truncationMode(.middle).accessibilityAddTraits(.isHeader)
@@ -125,7 +138,7 @@ struct ProcessQuestionCard: View {
                 HStack(spacing: sz(8)) {
                     Spacer(minLength: 0)
                     ProcessButton(title: "Cancel", isMarked: mark == 0) { answer(false) }.keyboardShortcut(.defaultAction).help("Do nothing (Esc)")
-                    ProcessButton(title: question.verb, isMarked: mark == 1) { answer(true) }.help(question.title)
+                    if !question.verb.isEmpty { ProcessButton(title: question.verb, isMarked: mark == 1) { answer(true) }.help(question.title) }
                     if let also = question.also { ProcessButton(title: also, isMarked: mark == 2) { answerAlso() }.help("\(question.verb), then end what runs") }
                 }
             }
@@ -142,8 +155,12 @@ struct ProcessQuestionCard: View {
     private var text: some View {
         VStack(alignment: .leading, spacing: sz(8)) {
             if !question.names.isEmpty { list(question.names) }
+            if let line = question.othersLine { Text(line).fixedSize(horizontal: false, vertical: true) }
+            if !question.othersNames.isEmpty { list(question.othersNames) }
             Text(question.warning).fixedSize(horizontal: false, vertical: true)
+            if let risk = question.risk { Text(risk).fixedSize(horizontal: false, vertical: true) }
             if let hidden = question.hidden { Text(hidden).fixedSize(horizontal: false, vertical: true) }
+            if let more = question.tooMany { Text(more).fixedSize(horizontal: false, vertical: true) }
             if !question.leftOut.isEmpty { list(question.leftOut) }
         }
         .font(Neon.font(12)).foregroundStyle(Neon.textPrimary)

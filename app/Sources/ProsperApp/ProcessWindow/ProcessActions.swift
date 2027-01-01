@@ -135,7 +135,9 @@ struct EndNote: Equatable, Identifiable {
     /// #3093: programs that a button in the line asks about.
     struct More: Equatable {
         let action: ProcessAction, ids: [ProcessIdentity]
-        var title: String { "\(action.verb) \(ids.count == 1 ? "It" : "Them") Too\u{2026}" }
+        /// #3670: they are the others of a run that one program stopped.
+        var isWithout = false
+        var title: String { isWithout ? "Go On without It\u{2026}" : "\(action.verb) \(ids.count == 1 ? "It" : "Them") Too\u{2026}" }
     }
     let id: ProcessIdentity
     let text: String
@@ -187,6 +189,8 @@ struct EndQuestion: Equatable {
     var known: Set<ProcessIdentity> = []
     /// #3136: how many of them were apps when the question was made; what each one gets is decided at the answer.
     var apps = 0
+    /// #3670: programs of root and of other users, in ProcessOthersEnd.swift.
+    var others = OthersAsked()
 
     var force: Bool { action == .forceEnd }
     var verb: String { root == nil ? action.verb : "\(action.verb) Tree" }
@@ -198,15 +202,15 @@ struct EndQuestion: Equatable {
             let whose = targets.count == 1 ? targets.first?.label ?? "" : "\(targets.count) programs"
             return "Lower the priority of \(whose) to \(ProcessLevel.name(nice))?"
         }
-        if targets.count == 1, let only = targets.first { return "\(verb) \(only.label)?" }
-        return "\(verb) \(targets.count) programs?"
+        if count == 1, let only = targets.first?.label ?? others.labels.first { return "\(verb) \(only)?" }
+        return "\(verb) \(count) programs?"
     }
     /// Empty for one program: the title has its name.
-    var names: [String] { targets.count == 1 && root == nil ? [] : Self.cut(targets.map(\.label), Self.mostNames) }
+    var names: [String] { count == 1 && root == nil ? [] : Self.cut(targets.map(\.label), Self.mostNames) }
     var warning: String {
-        let one = targets.count == 1
+        let one = count == 1
         switch action {
-        case .end where apps == targets.count:
+        case .end where apps == count:
             return one ? "It is asked to quit, as with Quit in its menu. It may ask you about unsaved work."
                 : "They are asked to quit, as with Quit in their menus. They may ask you about unsaved work."
         case .end where apps > 0:
@@ -225,12 +229,12 @@ struct EndQuestion: Equatable {
     }
     var hidden: String? {
         guard below > 0 else { return nil }
-        let place = targets.count == 1 ? "below it" : "below them", ends = action.ends
+        let place = count == 1 ? "below it" : "below them", ends = action.ends
         return below == 1 ? "1 program \(place) is \(ends ? "not ended" : "left as it is")."
             : "\(below) programs \(place) are \(ends ? "not ended" : "left as they are")."
     }
     var leftOut: [String] { Self.cut(refused, Self.mostRefused) }
-    var spoken: String { ([title] + names + [warning] + [hidden].compactMap { $0 } + leftOut).joined(separator: " ") }
+    var spoken: String { ([title] + names + [othersLine].compactMap { $0 } + othersNames + [warning, risk, hidden, others.tooMany].compactMap { $0 } + leftOut).joined(separator: " ") }
 
     static func cut(_ lines: [String], _ most: Int) -> [String] {
         lines.count <= most ? lines : lines.prefix(most) + ["and \(lines.count - most) more"]
@@ -255,6 +259,10 @@ final class ProcessActions: ObservableObject {
     static let moment = Duration.seconds(1)
 
     @Published private(set) var question: EndQuestion?
+    /// #3670: what stands in its place while macOS asks for the password. `others` sets it. nil there: programs of others are left alone.
+    @Published var othersCard: OthersCard?
+    var others: ProcessOthersEnd? { didSet { others?.actions = self } }
+    var isAsking: Bool { question != nil || deciding != nil || othersCard != nil }
     @Published var notes: [EndNote] = [] { didSet { recount() } }
     /// #3639, in ProcessTryAgain.swift: the lines that "Try Again" is about.
     @Published var failed: [EndNote] = []
@@ -337,6 +345,7 @@ final class ProcessActions: ObservableObject {
         (giveKeys, pick, goTo, showHidden) = (nil, nil, nil, nil)
         pickAll = nil
         (question, deciding) = (nil, nil)
+        others?.stop()
         trying = []
         notes = []
         card = nil
@@ -351,6 +360,7 @@ final class ProcessActions: ObservableObject {
     func take(_ reading: [ProcessRow], _ rows: [FlatRow]) {
         (self.reading, self.rows) = (reading, rows)
         recount()
+        if others?.hasTurned == true { reselect() }
         guard notes.contains(where: \.isRunning) else { return }
         let there = Set(reading.map(\.id))
         let left = notes.filter { !$0.isRunning || there.contains($0.id) }
@@ -360,17 +370,22 @@ final class ProcessActions: ObservableObject {
     func select(_ ids: [ProcessIdentity]) {
         guard ids != selected, !isStopped else { return }
         selected = ids
-        let now = EndSelection(count: ids.count, refusal: refusal(ids))
-        if now != selection { selection = now }
+        reselect()
         fillCard()
+    }
+
+    private func reselect() {
+        others?.looked()
+        let now = EndSelection(count: selected.count, refusal: refusal(selected))
+        if now != selection { selection = now }
     }
 
     /// nil: at least one of them may be ended.
     func refusal(_ ids: [ProcessIdentity]) -> String? {
         var first: String?
         for id in ids {
-            guard let why = signals.refusal(id.pid) else { return nil }
-            first = first ?? why
+            guard let why = signals.refusal(id.pid), others?.takes(why) != true else { return nil }
+            first = first ?? others?.words(why) ?? why
         }
         return first
     }
@@ -431,7 +446,7 @@ final class ProcessActions: ObservableObject {
     /// `ids` are the rows' own: pid and start time as the person saw them, never read again for the question.
     /// `tree`: one program and all below it in the last reading, also what is hidden. Resume does not ask.
     func ask(_ action: ProcessAction, tree: Bool = false, _ ids: [ProcessIdentity]) {
-        guard question == nil, deciding == nil, !isStopped, !(tree || action == .restart) || ids.count == 1 else { return }
+        guard !isAsking, !isStopped, !(tree || action == .restart) || ids.count == 1 else { return }
         let wanted = Set(ids)
         var rows = known(ids), root: EndTarget?
         if tree {
@@ -441,18 +456,25 @@ final class ProcessActions: ObservableObject {
             root = target
             rows = FlatTree.branch(of: wanted, in: reading)
         }
-        var targets: [EndTarget] = [], refused: [EndNote] = [], stay: [String] = []
+        var targets: [EndTarget] = [], refused: [EndNote] = [], stay: [String] = [], foreign: [ProcessRow] = []
+        func leave(_ target: EndTarget, _ why: String) {
+            refused.append(.refused(target, why))
+            stay.append("\(target.label) is left alone: \(why)")
+        }
         for row in rows where concerns(action, row, inTree: tree) {
             let target = EndTarget(id: row.id, name: row.shownName)
             if let why = refusal(action, row) {
                 if tree, KillProcessSupport.goneReasons.contains(why) { continue }      // since the reading
-                refused.append(.refused(target, why))
-                stay.append("\(target.label) is left alone: \(why)")
+                if !tree, action.ends, others?.takes(why) == true { foreign.append(row); continue }
+                leave(target, !tree && action.ends ? others?.words(why) ?? why : why)
             } else {
                 targets.append(target)
             }
         }
-        if targets.isEmpty {                    // by a key; the entry and the buttons are dimmed
+        // #3670: their numbers are read now and never again, so the card, the run and the person speak about the same programs.
+        let (asked, not) = foreign.isEmpty ? (OthersAsked(), []) : others?.asked(foreign) ?? (OthersAsked(), [])
+        for (target, why) in not { leave(target, why) }
+        if targets.isEmpty, asked.ones.isEmpty {                    // by a key; the entry and the buttons are dimmed
             // #3156: it has ended for a Restart, and the person does not want it back.
             if action == .forceEnd { Self.forced.formUnion(rows.filter { KillProcessSupport.goneReasons.contains(refusal(action, $0) ?? "") }.map(\.id)) }
             return say(refused, action)
@@ -465,13 +487,14 @@ final class ProcessActions: ObservableObject {
         var below = 0
         if !tree, action != .restart {
             let closed = Set(self.rows.lazy.filter { $0.hasChildren && !$0.isOpen && !wanted.contains($0.id) }.map(\.id)), rows = self.rows
-            below = FlatTree.hidden(below: Set(targets.map(\.id)), in: reading, without: wanted.union(rows.lazy.map(\.id)),
+            below = FlatTree.hidden(below: Set(targets.map(\.id) + asked.ids), in: reading, without: wanted.union(rows.lazy.map(\.id)),
                                     closed: closed)
         }
         var new = EndQuestion(action: action, targets: targets, refused: stay, below: below)
+        new.others = asked
         if let root { (new.root, new.known) = (root, Set(rows.map(\.id))) }
         if action == .end { new.apps = targets.filter { isAskedAsApp($0, root) }.count }
-        if whyAsked(action, tree: tree, ids, in: reading) == nil { return readsBelow ? decide(new, ids) : atOnce(new) }      // #3543
+        if asked.ones.isEmpty, whyAsked(action, tree: tree, ids, in: reading) == nil { return readsBelow ? decide(new, ids) : atOnce(new) }      // #3543
         pose(new, wanted)
     }
 
@@ -517,7 +540,7 @@ final class ProcessActions: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             waits[round] = nil
             guard let all, question == asked else { return }
-            let below = FlatTree.hidden(below: Set(asked.targets.map(\.id)), in: all, without: wanted)
+            let below = FlatTree.hidden(below: Set(asked.targets.map(\.id) + asked.others.ids), in: all, without: wanted)
             guard below != asked.below else { return }
             question?.below = below
             if let hidden = question?.hidden { announce(hidden) }
@@ -526,7 +549,7 @@ final class ProcessActions: ObservableObject {
 
     /// The button of a line. Without anything left to ask about, the line goes.
     func askMore(_ note: EndNote) {
-        guard let more = note.more, question == nil, deciding == nil else { return }
+        guard let more = note.more, !isAsking else { return }
         let before = notes
         ask(more.action, more.ids)
         if question == nil, notes == before { notes.removeAll { $0.id == note.id } }
@@ -538,13 +561,14 @@ final class ProcessActions: ObservableObject {
         giveKeys?()
         guard yes, !isStopped else { return trying = [] }       // #3639: Cancel is for all that was still to come
         begin(asked)
+        if !asked.others.ones.isEmpty { others?.start(asked) }
         goOn()
     }
 
     private func begin(_ asked: EndQuestion, _ refused: [EndNote] = []) {
         if asked.action == .restart { return asked.targets.forEach { restart($0) } }
         if case .lower(let nice) = asked.action { return lower(asked, to: nice) }
-        let ids = Set(asked.targets.map(\.id))
+        let ids = Set(asked.targets.map(\.id) + asked.others.ids)
         // The line that asked goes too, also when its first program has ended meanwhile.
         notes.removeAll { ids.contains($0.id) || !ids.isDisjoint(with: $0.more?.ids ?? []) }
         round += 1
@@ -580,7 +604,7 @@ final class ProcessActions: ObservableObject {
 
     /// The answer: a line for each that was refused.
     private func deliver(_ asked: EndQuestion, _ targets: [EndTarget], _ round: Int) -> [EndNote] {
-        let action = asked.action, pause = pause
+        let action = asked.action
         var sent: [EndTarget] = [], refused: [EndNote] = [], apps: Set<ProcessIdentity> = []
         for target in targets {
             let asApp = action == .end && isAskedAsApp(target, asked.root)
@@ -595,14 +619,26 @@ final class ProcessActions: ObservableObject {
                 newest[target.id] = round
             }
         }
-        guard !sent.isEmpty else { return refused }
-        let time = action.ends ? Self.patience : Self.moment
+        watch(sent, action, round, apps)
+        return refused
+    }
+
+    /// The look after a moment, at programs that got it in this round.
+    private func watch(_ sent: [EndTarget], _ action: ProcessAction, _ round: Int, _ apps: Set<ProcessIdentity>) {
+        guard !sent.isEmpty else { return }
+        let pause = pause, time = action.ends ? Self.patience : Self.moment
         waits[round] = Task { [weak self, sent, apps] in
             do { try await pause(time) } catch { return }
             if Task.isCancelled { return }
             self?.look(at: sent, action, round, apps)
         }
-        return refused
+    }
+
+    /// #3670: the helper did it to these.
+    func wasSent(_ action: ProcessAction, to targets: [EndTarget]) {
+        round += 1
+        for target in targets { newest[target.id] = round }
+        watch(targets, action, round, [])
     }
 
     /// #3156: which of the asked apps another one belongs to: it stands below it, or its file is in the app's bundle.
@@ -680,7 +716,7 @@ final class ProcessActions: ObservableObject {
         return signals.setSuspended(suspends, target.id.pid, target.id.startedMicroseconds ?? 0)
     }
 
-    func isThere(_ target: EndTarget) -> Bool { signals.start(target.id.pid) == target.id.startedMicroseconds }
+    func isThere(_ target: EndTarget) -> Bool { (signals.start(target.id.pid) ?? others?.start(target.id.pid)) == target.id.startedMicroseconds }
 
     private func look(at sent: [EndTarget], _ action: ProcessAction, _ round: Int, _ apps: Set<ProcessIdentity>) {
         waits[round] = nil

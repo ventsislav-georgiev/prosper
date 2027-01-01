@@ -339,6 +339,7 @@ final class ProcessInspectorWindow {
         }
         let model = makeModel()
         model.frame.helper = details.allFacts
+        details.lendOthers(model.actions)
         model.frame.memory = details.memory
         model.history = details.history
         model.onReading = { [weak self, weak model] in

@@ -105,6 +105,18 @@ eight programs, one password.
 - Limits: 130 s for approve, 30 s for perform, 5 s for the rest. After that the connection is closed, so the helper begins nothing more.
 - The reads go on meanwhile over the same connection. While a run has the place, a read without an answer does not close it.
 
+### Who starts a run
+
+`ProcessOthersEnd.swift` in the app is the only file that starts one. The main window of Process Inspector and the windows of single programs
+have it (`ProcessDetailWindows.lendOthers`); ctl, extensions, notifications, the small windows, the menu bar and agents do not.
+
+1. End or Force End on programs that are refused only because of their user, with the switch on. The three numbers are read when the question
+   is made and never again.
+2. The question of the window lists the person's own programs and, below a line of their own, those of others: what is listed is what is sent.
+   It is asked also with "Ask before Ending a Program" off.
+3. After the yes one run starts. Its card has Cancel, and after `busy` "Ask Again". A run that stays `busy` is given up 120 s after its start.
+4. Each program that was not done gets a line. Nothing is sent again without a new question and a new password.
+
 ## The disk trace (calls 10 and 11, from version 4 on)
 
 macOS tells which program reads and writes which file through the kernel's trace alone. Only root may use it, and only one program at a

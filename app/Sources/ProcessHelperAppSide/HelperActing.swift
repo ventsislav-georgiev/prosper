@@ -219,7 +219,8 @@ extension HelperActProgram {
     /// A program chose its own name: no sign in it may turn or hide the rest of the line, and it has an end.
     package var label: String {
         let shown = HelperPrompt.shown(name)
-        return shown.isEmpty ? "process \(pid)" : "\(shown) (\(pid))"
+        // A name that runs from right to left would move the number and the words behind it.
+        return shown.isEmpty ? "process \(pid)" : "\u{2068}\(shown)\u{2069} (\(pid))"
     }
     fileprivate var leftAlone: String {
         whyNot ?? "Prosper leaves it alone: it belongs to macOS or protects this Mac, or a running agent session needs it."
@@ -239,6 +240,8 @@ extension HelperActOutcome {
 }
 
 extension HelperActRefusal {
+    /// The end of the sentence on one program; of no use where it was the only one.
+    package static let withoutIt = " Try again without it."
     fileprivate static let busy = "Another question is open, or three were declined in a row. Nothing was done. Try again in a minute."
 
     package var sentence: String? {
@@ -261,7 +264,7 @@ extension HelperActRefusal {
         case .notAllowed, .protectedProgram: "\(program.label): \(program.leftAlone)"
         default: "\(program.label) could not be checked."
         }
-        return why + " Nothing was done. Try again without it."
+        return why + " Nothing was done." + withoutIt
     }
 
     private static func sentence(_ result: HelperResult) -> String? {

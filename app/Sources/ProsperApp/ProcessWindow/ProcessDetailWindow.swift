@@ -810,7 +810,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Escape: true when it had something to empty, and the window stays.
     func escape() -> Bool { list?.clearFilter() == true || page == .services && services.actions.cancel() }
     /// A question has the keys.
-    var isAsking: Bool { actions.question != nil || services.actions.question != nil || lists.contains { $0.list.sets.panel != nil } }
+    var isAsking: Bool { actions.othersCard != nil || actions.question != nil || services.actions.question != nil || lists.contains { $0.list.sets.panel != nil } }
     /// #3238: with the names under which their columns are kept.
     var lists: [(page: String, list: PlainList)] {
         [(ProcessPage.threads.rawValue, threads), (ProcessPage.files.rawValue, files), (ProcessPage.connections.rawValue, connections),
@@ -1068,6 +1068,12 @@ final class ProcessDetailWindows {
         (self.allFacts, self.windowBook) = (allFacts, windowBook)
         helper = ProcessHelperPages(.of(allFacts.client))
     }
+    /// #3670: only the main window and the windows of single programs can end programs of root and of other users.
+    func lendOthers(_ actions: ProcessActions) {
+        actions.others = ProcessOthersEnd(allFacts.client) { [weak allFacts] in
+            allFacts.map { $0.state == .absent } ?? true ? nil : "\u{201C}\(ProcessHelperSwitch.title)\u{201D} in the menu Tools is off"
+        }
+    }
     /// #3181: from the row menu of the Connections page.
     var openNet: ProcessNetTool.Open = { _, _ in nil }
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
@@ -1108,6 +1114,7 @@ final class ProcessDetailWindows {
         let id = row.id, model = makeModel(row, reading), window = Self.build(model)
         history.hold(id)
         model.actions.properties = { [weak self] in self?.open($0, $1) }
+        lendOthers(model.actions)
         stuck.serve(model)
         model.threadStarts.join(model) { [weak self] in self?.stuck.model(id) }
         model.services.join(services.book) { [weak self] in self?.services.open($0) }

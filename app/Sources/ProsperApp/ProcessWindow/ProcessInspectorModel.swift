@@ -216,7 +216,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// #3094: what stands around the table.
     let frame = ProcessFrame()
     /// A panel or a question has the keys now.
-    var isAsking: Bool { actions.question != nil || choice.panel != nil || frame.services.actions.question != nil }
+    var isAsking: Bool { actions.othersCard != nil || actions.question != nil || choice.panel != nil || frame.services.actions.question != nil }
 
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {

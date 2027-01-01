@@ -54,7 +54,7 @@ extension ProcessActions {
 
     /// The button. One question for each action, never End and Force End in one; what asks nothing goes first.
     func tryAgain() {
-        guard question == nil, deciding == nil, !isStopped else { return }
+        guard !isAsking, !isStopped else { return }
         recount()
         var all: [(action: ProcessAction, ids: [ProcessIdentity])] = []
         for note in failed {
@@ -68,7 +68,7 @@ extension ProcessActions {
 
     /// Until one of them asks. Looked at anew: a question before it may have been open for long.
     func goOn() {
-        while question == nil, deciding == nil, !isStopped, !trying.isEmpty {
+        while !isAsking, !isStopped, !trying.isEmpty {
             let next = trying.removeFirst(), ids = known(next.ids).filter { canHelp(next.action, $0) }.map(\.id)
             if ids.isEmpty { continue }
             if case .background = next.action { toggleBackground(ids) } else { ask(next.action, ids) }

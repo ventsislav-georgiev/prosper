@@ -1,0 +1,105 @@
+{
+ "entry": 3670,
+ "filter": "ProcessOthersEndTests",
+ "mutants": [
+  {
+   "name": "m1_the_list_is_not_what_is_sent",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "asked.others.ones.map(\\.program)), asked: asked)",
+   "new": "asked.others.ones.reversed().map(\\.program)), asked: asked)",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testOneQuestionForOwnAndOthers",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m2_the_number_of_another_program",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "start(row.id.pid) == started else",
+   "new": "started > 0 else",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testTheNumbersAreThoseOfTheQuestion",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m3_nine_in_one_run",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "if asked.ones.count == HelperActRun.mostPrograms {",
+   "new": "if asked.ones.count == HelperActRun.mostPrograms + 1 {",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testEightAndMore",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m4_no_question_with_the_switch_off",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "        if asked.ones.isEmpty, whyAsked(",
+   "new": "        if whyAsked(",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testWithoutTheQuestionOnlyForOwn",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m5_others_in_a_tree",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "                if !tree, action.ends, others?.takes(why) == true",
+   "new": "                if action.ends, others?.takes(why) == true",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testWhatLeavesOthersAlone",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m6_busy_stays",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "        guard let one = runs[number], one.isBusy else { return }\n        one.run.giveUp()\n        drop(number)\n        actions?.goOn()\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testBusyIsGivenUp",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m7_stop_lets_it_run",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "        let all = runs.values\n        (runs, shown) = ([:], nil)\n        for one in all {\n            one.wait?.cancel()\n            one.run.giveUp()\n        }\n",
+   "new": "        shown = nil\n",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testStoppedOrGoneInEachStep",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m8_cancel_hides_only",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "        one.run.giveUp()\n        if one.isBusy { return drop(number) }\n",
+   "new": "        if one.isBusy { return drop(number) }\n",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testCancelInEachStep",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m9_no_look_after_the_end",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "            actions.wasSent(asked.action, to: all.filter { $1.what == .done }.map(\\.0.target))\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testOneOfRootFromTheQuestionToForceEnd",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m10_any_reason_will_do",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "{ client.isOn && KillProcessSupport.othersReasons.contains(why) }",
+   "new": "{ client.isOn }",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testWhatLeavesOthersAlone",
+   "note": "made-up helper and programs: nothing is signalled"
+  },
+  {
+   "name": "m11_a_busy_on_its_way_brings_the_card_back",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessOthersEnd.swift",
+   "old": "        runs[number]?.isLate = true     // a `busy` that is on its way brings no card back\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProcessOthersEndTests/testCancelJustAsItComesBackBusy",
+   "note": "made-up helper and programs: nothing is signalled"
+  }
+ ]
+}

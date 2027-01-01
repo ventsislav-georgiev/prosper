@@ -101,6 +101,9 @@ package enum KillProcessSupport {
         return uid == 0 ? "belongs to root" : "belongs to another user"
     }
 
+    /// #3670: what `refusal` says only because of the user. It comes last, so nothing else forbids it.
+    package static let othersReasons: Set<String> = ["belongs to root", "belongs to another user"]
+
     /// Signals `pid` (SIGTERM, or SIGKILL when `force`). Returns nil when the
     /// signal was sent, or the refusal reason when the guards said no — the
     /// guards run here, so no caller can skip them.

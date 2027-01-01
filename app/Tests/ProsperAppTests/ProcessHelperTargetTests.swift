@@ -75,8 +75,8 @@ final class ProcessHelperTargetTests: XCTestCase {
     }
 
     /// #3648: the actions are books and words in the core: nothing that could ask macOS for an administrator. #3662: the service uses them (it
-    /// was nobody before). #3667: and the app's end of the wire, in two files: the line and the run. Nobody in the app names the run yet: no
-    /// button, no command of the control channel, no extension, no notification and no agent.
+    /// was nobody before). #3667: and the app's end of the wire, in two files: the line and the run. #3670: one file of the
+    /// app names the run, the questions of the Process Inspector's windows: no command of the control channel, no extension, no notification and no agent.
     func testTheActionsAreConnectedToTheServiceAlone() throws {
         let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
         let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "Foundation", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"],
@@ -109,7 +109,7 @@ final class ProcessHelperTargetTests: XCTestCase {
         }
         XCTAssertGreaterThan(seen, 500)
         XCTAssertEqual(ends, ["ProcessHelperAppSide/ProcessHelperClient.swift", "ProcessHelperAppSide/HelperActing.swift"])
-        XCTAssertEqual(runs, ends, "who may ask for an action")
+        XCTAssertEqual(runs, ends.union(["ProsperApp/ProcessWindow/ProcessOthersEnd.swift"]), "who may ask for an action")
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
         let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
         XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/).map { String($0.1) }, ["helperInfo", "ask", "setReads", "act"])

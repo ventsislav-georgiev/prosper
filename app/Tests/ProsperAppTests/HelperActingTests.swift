@@ -9,8 +9,8 @@ import XCTest
 final class HelperActingTests: XCTestCase {
     private enum Step: String, CaseIterable { case info, begin, add, approve, perform }
 
-    /// Answers `done` at once where nothing else is set. Everything only under the lock.
-    private final class Wire: @unchecked Sendable {
+    /// Answers `done` at once where nothing else is set. Everything only under the lock. ProcessOthersEndTests has it too.
+    final class Wire: @unchecked Sendable {
         enum How { case say(HelperResult), raw(Int32, Data?), hold, lose, twice }
 
         let flag: ProcessHelperFlag
@@ -193,11 +193,11 @@ final class HelperActingTests: XCTestCase {
 
         let one = Self.programs(1)[0], known = HelperActProgram(pid: 5, uniqueID: 1, pidVersion: 1, name: "db", whyNot: "It keeps passwords.")
         func said(_ program: HelperActProgram, _ result: HelperResult) -> String? { HelperActOutcome.nothing(.program(program, result)).sentence }
-        XCTAssertEqual(said(one, .gone), "api 0 (100) has ended or is another program now. Nothing was done. Try again without it.")
-        XCTAssertEqual(said(one, .unreadable), "api 0 (100) could not be checked. Nothing was done. Try again without it.")
-        XCTAssertEqual(said(one, .protectedByMacOS), "macOS does not allow it for api 0 (100). Nothing was done. Try again without it.")
-        XCTAssertEqual(said(one, .notAllowed)?.hasPrefix("api 0 (100): Prosper leaves it alone: "), true)
-        XCTAssertEqual(said(known, .notAllowed), "db (5): It keeps passwords. Nothing was done. Try again without it.")
+        XCTAssertEqual(said(one, .gone), "\u{2068}api 0\u{2069} (100) has ended or is another program now. Nothing was done. Try again without it.")
+        XCTAssertEqual(said(one, .unreadable), "\u{2068}api 0\u{2069} (100) could not be checked. Nothing was done. Try again without it.")
+        XCTAssertEqual(said(one, .protectedByMacOS), "macOS does not allow it for \u{2068}api 0\u{2069} (100). Nothing was done. Try again without it.")
+        XCTAssertEqual(said(one, .notAllowed)?.hasPrefix("\u{2068}api 0\u{2069} (100): Prosper leaves it alone: "), true)
+        XCTAssertEqual(said(known, .notAllowed), "\u{2068}db\u{2069} (5): It keeps passwords. Nothing was done. Try again without it.")
     }
 
     func testEveryResultOfAProgram() async {
@@ -216,22 +216,22 @@ final class HelperActingTests: XCTestCase {
         func said(_ what: HelperActDone.What, _ action: HelperAction = .end, _ name: String = "api") -> String {
             HelperActDone(program: HelperActProgram(pid: 100, uniqueID: 1, pidVersion: 1, name: name), what: what).sentence(action)
         }
-        XCTAssertEqual(said(.done), "api (100) was asked to end.", "not that it has ended")
-        XCTAssertEqual(said(.done, .forceEnd), "api (100) was told to end at once.")
-        XCTAssertEqual(said(.done, .priority(7)), "api (100) was set to priority 7.")
-        XCTAssertEqual(said(.done, .background(true)), "api (100) was set to run slower, in the background.")
-        XCTAssertEqual(said(.done, .background(false)), "api (100) was set to run at normal speed again.")
-        XCTAssertEqual(said(.gone), "api (100) was left alone: it has ended or is another program now.")
-        XCTAssertEqual(said(.protectedByMacOS), "api (100) was left alone: macOS does not allow it.")
-        XCTAssertEqual(said(.unreadable), "api (100) was left alone: it could not be checked. Try again.")
-        XCTAssertEqual(said(.leftOut), "api (100) was left alone: the request ended before its turn. Ask again.")
-        XCTAssertEqual(said(.notKnown), "It is not known what was done to api (100). Look at the list again.")
-        XCTAssertTrue(said(.notAllowed).hasPrefix("api (100) was left alone. Prosper leaves it alone: "))
+        XCTAssertEqual(said(.done), "\u{2068}api\u{2069} (100) was asked to end.", "not that it has ended")
+        XCTAssertEqual(said(.done, .forceEnd), "\u{2068}api\u{2069} (100) was told to end at once.")
+        XCTAssertEqual(said(.done, .priority(7)), "\u{2068}api\u{2069} (100) was set to priority 7.")
+        XCTAssertEqual(said(.done, .background(true)), "\u{2068}api\u{2069} (100) was set to run slower, in the background.")
+        XCTAssertEqual(said(.done, .background(false)), "\u{2068}api\u{2069} (100) was set to run at normal speed again.")
+        XCTAssertEqual(said(.gone), "\u{2068}api\u{2069} (100) was left alone: it has ended or is another program now.")
+        XCTAssertEqual(said(.protectedByMacOS), "\u{2068}api\u{2069} (100) was left alone: macOS does not allow it.")
+        XCTAssertEqual(said(.unreadable), "\u{2068}api\u{2069} (100) was left alone: it could not be checked. Try again.")
+        XCTAssertEqual(said(.leftOut), "\u{2068}api\u{2069} (100) was left alone: the request ended before its turn. Ask again.")
+        XCTAssertEqual(said(.notKnown), "It is not known what was done to \u{2068}api\u{2069} (100). Look at the list again.")
+        XCTAssertTrue(said(.notAllowed).hasPrefix("\u{2068}api\u{2069} (100) was left alone. Prosper leaves it alone: "))
 
-        XCTAssertEqual(said(.done, .end, "a\u{202E}b\n\u{7}c\u{200B}"), "abc (100) was asked to end.", "no sign turns, breaks or hides the line")
+        XCTAssertEqual(said(.done, .end, "a\u{202E}b\n\u{7}c\u{200B}"), "\u{2068}abc\u{2069} (100) was asked to end.", "no sign turns, breaks or hides the line")
         XCTAssertEqual(said(.done, .end, "\u{202E}\n"), "process 100 was asked to end.")
-        XCTAssertEqual(said(.done, .end, String(repeating: "x", count: 500)), String(repeating: "x", count: 39) + "… (100) was asked to end.")
-        XCTAssertEqual(said(.done, .end, "a/b.app"), "a/b.app (100) was asked to end.", "a name, not a path")
+        XCTAssertEqual(said(.done, .end, String(repeating: "x", count: 500)), "\u{2068}" + String(repeating: "x", count: 39) + "…\u{2069} (100) was asked to end.")
+        XCTAssertEqual(said(.done, .end, "a/b.app"), "\u{2068}a/b.app\u{2069} (100) was asked to end.", "a name, not a path")
     }
 
     // MARK: no answer

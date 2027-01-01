@@ -323,6 +323,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the question of macOS for "Show Facts of All Programs" and its panel now also say that these
   facts include the files that are read and written by programs. (#3666)
 - Known issue in the browser pane: a sign-in that goes over your company's own sign-in page, such as ADFS or Ping, can fail and ask again. (#3675)
+- Process Inspector: End and Force End now also work for programs of macOS and of other users while "Show Facts of All
+  Programs" is on, with one administrator's password for all the programs you chose. (#3670)
 
 ## v2.215.0
 

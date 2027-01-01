@@ -8,20 +8,26 @@ import Foundation
 import os
 
 /// One start of one program in the helper's words (ProcessRef, which this module does not know).
-struct ProcessHelperProgram: Sendable, Equatable {
-    let pid: Int32, uniqueID: UInt64, pidVersion: Int32
+package struct ProcessHelperProgram: Sendable, Equatable {
+    package let pid: Int32, uniqueID: UInt64, pidVersion: Int32
 
     /// As HelperCall takes them.
     var values: [UInt64] { [UInt64(max(pid, 0)), uniqueID, UInt64(UInt32(bitPattern: pidVersion))] }
 
     /// PROC_PIDUNIQIDENTIFIERINFO, 17, as ProcessRef.live reads it: both numbers from one call. macOS tells it of all programs.
-    @Sendable static func live(_ pid: Int32) -> ProcessHelperProgram? {
+    @Sendable package static func live(_ pid: Int32) -> ProcessHelperProgram? {
         var info = [UInt8](repeating: 0, count: 128)
         guard proc_pidinfo(pid, 17, 0, &info, Int32(info.count)) == 56 else { return nil }
         let (unique, version) = info.withUnsafeBytes {
             ($0.loadUnaligned(fromByteOffset: 16, as: UInt64.self), $0.loadUnaligned(fromByteOffset: 32, as: Int32.self))
         }
         return unique != 0 && version != 0 ? ProcessHelperProgram(pid: pid, uniqueID: unique, pidVersion: version) : nil
+    }
+
+    /// #3670: when it started, in microseconds, also of a program of root. nil: there is none, or it has ended and waits for its parent.
+    @Sendable package static func started(_ pid: Int32) -> UInt64? {
+        guard case .success(let record) = ProcessDetailSource.record(pid), record.state != .zombie else { return nil }
+        return record.id.startedMicroseconds
     }
 }
 
