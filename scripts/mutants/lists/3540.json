@@ -1,0 +1,33 @@
+{
+  "entry": 3540,
+  "filter": "ProcessMemoryStructureBelowTests",
+  "mutants": [
+    {"name": "m1_a_thing_is_gone_through_twice", "file": "app/Sources/ProcessMemoryCore/StructureBelow.swift",
+     "old": "guard target != 0, met.insert(target).inserted else { continue }", "new": "guard target != 0 else { continue }",
+     "expect": "killed", "filter": "ProcessMemoryStructureBelowTests/testTwoWaysToOneThingAreOne"},
+    {"name": "m2_a_ring_goes_on", "file": "app/Sources/ProcessMemoryCore/StructureBelow.swift",
+     "old": "limits, [address])", "new": "limits, [])",
+     "expect": "killed", "filter": "ProcessMemoryStructureBelowTests/testARingEnds"},
+    {"name": "m3_a_limit_is_not_said", "file": "app/Sources/ProcessMemoryCore/StructureBelow.swift",
+     "old": "guard found.count < limits.found else { return cut = .found }", "new": "guard found.count < limits.found else { return }",
+     "expect": "killed", "filter": "ProcessMemoryStructureBelowTests/testEachLimitEndsItAndIsTold"},
+    {"name": "m4_no_second_reading", "file": "app/Sources/ProcessMemoryCore/StructureBelow.swift",
+     "old": "(met, told, toldTexts, phase) = ([], [], [], .again)", "new": "(met, told, toldTexts, phase) = ([], [], [], .done)",
+     "expect": "killed", "filter": "ProcessMemoryStructureBelowTests/testWhatDoesNotHoldIsLeftOut"},
+    {"name": "m5_an_unreadable_pointer_ends_all", "file": "app/Sources/ProcessMemoryCore/StructureBelow.swift",
+     "old": "if block.isEmpty { unread += lead.pointers.isEmpty ? 0 : 1 } else", "new": "if block.isEmpty { (unread, cut) = (unread + 1, .waiting) } else",
+     "expect": "killed", "filter": "ProcessMemoryStructureBelowTests/testAnUnreadableThingEndsNothing"},
+    {"name": "m6_a_text_is_told_again_from_its_middle", "file": "app/Sources/ProcessMemoryCore/StructureBelow.swift",
+     "old": "if low < toldTexts.count, toldTexts[low].lowerBound < end { return false }", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryStructureBelowTests/testATextIsToldOnce"},
+    {"name": "m7_an_older_answer_is_shown", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresWays.swift",
+     "old": "        waysWork.turn += 1\n        (waysWork.objects, waysWork.wanted)", "new": "        (waysWork.objects, waysWork.wanted)",
+     "expect": "killed", "filter": "ProcessLabStructuresBelowTests/testAnOlderAnswerIsNeverShown"},
+    {"name": "m8_the_list_keeps_another_way", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresWays.swift",
+     "old": "return (found[number].path, found[number].type, found[number].kept)", "new": "return (StructurePath(pointers: [], offset: found[number].path.offset), found[number].type, found[number].kept)",
+     "expect": "killed", "filter": "ProcessLabStructuresBelowTests/testAFindIsShownKeptAndCopied"},
+    {"name": "m9_both_searches_run_at_once", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStructuresWays.swift",
+     "old": "        endWays()\n        let mine = waysWork.turn, locale = locale", "new": "        let mine = waysWork.turn, locale = locale",
+     "expect": "killed", "filter": "ProcessLabStructuresBelowTests/testOneSearchEndsTheOther"}
+  ]
+}

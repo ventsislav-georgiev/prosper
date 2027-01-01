@@ -405,7 +405,8 @@ extension ProcessLabStructures {
         var isDone = true
         switch now.kind {
         case .address:
-            guard let found = address(text) else { return }
+            let (found, why) = readAddress(text)
+            guard let found else { return fail(why ?? "") }
             add([found])
         case .object(let id): if let at = objects.firstIndex(where: { $0.id == id }) { objects[at].name = text; onRows() }
         case .group(let id): if let at = groups.firstIndex(where: { $0.id == id }), !text.isEmpty { groups[at].name = text; onRows() }
@@ -433,13 +434,12 @@ extension ProcessLabStructures {
     private func fail(_ why: String) { form?.fault = why }
 
     /// Typed as everywhere in the lab.
-    private func address(_ text: String) -> UInt64? {
+    func readAddress(_ text: String) -> (address: UInt64?, fault: String?) {
         do throws(PlaceRefusal) {
             let place = try PlaceReader(libraries: libraries(), hasParent: false).read(text).place
-            if case .at(let address) = place.workedOut(in: libraries(), parent: nil) { return address }
-            form?.fault = "This address is not there now."
-        } catch { form?.fault = PlaceWords.refusal(error.reason, locale: locale) }
-        return nil
+            if case .at(let address) = place.workedOut(in: libraries(), parent: nil) { return (address, nil) }
+            return (nil, "This address is not there now.")
+        } catch { return (nil, PlaceWords.refusal(error.reason, locale: locale)) }
     }
 
     // MARK: menus, made when they are opened
@@ -481,6 +481,7 @@ extension ProcessLabStructures {
             let to = groups.map { group in item(groupName(group.id), isOn: group.id == object.group) { $0.move(object.id, to: group.id) } }
             return below(title(object), [item("Name\u{2026}") { $0.ask(.object(object.id)) },
                                          below("Group", to + [.separator(), item("New Group\u{2026}") { $0.ask(.newGroup(object.id)) }]),
+                                         item(Self.belowTitle, isEnabled: whyNoBelow == nil, hint: whyNoBelow) { $0.askBelow(object.id) },
                                          item("Remove", isEnabled: objects.count > 1, hint: objects.count > 1 ? nil : "The last address stays") { $0.remove(object.id) }])
         }
         let named = groups.map { group in item("Rename \(groupName(group.id))\u{2026}") { $0.ask(.group(group.id)) } }
@@ -514,7 +515,8 @@ extension ProcessLabStructures {
         items += [item("Fill Gaps", isEnabled: stand == .open) { _ = $0.fillGaps() }, item("Delete") { $0.delete(ids) }, .separator()]
         let why = one.map(whyNotKeep) ?? "Choose one field."
         items += [item("Keep It", isEnabled: why == nil, hint: why ?? "Puts this field of \(title(column)) into the kept list") { _ = $0.keepIt(number, column.id) },
-                  item("Copy") { _ = $0.copy(rows) }]
+                  item("Copy") { _ = $0.copy(rows) }, .separator(),
+                  item(Self.belowTitle, isEnabled: whyNoBelow == nil, hint: whyNoBelow ?? "Looks for a text, a number or an address in \(title(column)) and behind its pointers") { $0.askBelow(column.id) }]
         return Self.menu(items + steps)
     }
 

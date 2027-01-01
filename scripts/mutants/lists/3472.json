@@ -6,7 +6,7 @@
      "old": "return compared.rows(.betweenGroups)", "new": "return compared.rows(.betweenGroups) + compared.rows(.withinGroup)",
      "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testAValueThatDiffersWithinAGroupIsNone"},
     {"name": "m2_no_second_reading", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
-     "old": "phase = stages.isEmpty ? .done : .again", "new": "phase = .done",
+     "old": "phase = found.isEmpty ? .done : .again", "new": "phase = .done",
      "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testTheSecondReadingTakesAwayWhatChanged"},
     {"name": "m3_a_circle_is_followed", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
      "old": "if !back.isEmpty {", "new": "if back.count > targets.count {",

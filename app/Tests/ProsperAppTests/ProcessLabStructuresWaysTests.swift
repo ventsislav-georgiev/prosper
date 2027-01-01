@@ -242,7 +242,7 @@ final class ProcessLabStructuresWaysTests: XCTestCase {
         XCTAssertTrue(list.table.onOpen?(nil) == true)
         await draw(window, rig)
         XCTAssertEqual(tree.table.selectedRowIndexes, [2])
-        XCTAssertEqual(list.menu(0)?.items.map(\.title), ["Show in Structure", "Keep"])
+        XCTAssertEqual(list.menu(0)?.items.map(\.title), ["Show in Structure", "Keep", "Copy"])
         XCTAssertTrue(list.menu(5) == nil)
         rig.model.endWays()
         await draw(window, rig)
@@ -284,7 +284,7 @@ final class ProcessLabStructuresWaysTests: XCTestCase {
             window.appearance = NSApplication.shared.appearance
             rig.model.showWay(0)
             for pane in Self.views(ProcessLabStructuresPane.self, in: window.contentView) { pane.look(at: isDark ? 900 : 901) }
-            if let list = Self.views(ProcessLabWaysPane.self, in: window.contentView).first, let found = rig.model.foundWays {
+            if let list = Self.views(ProcessLabWaysPane.self, in: window.contentView).first, let found = ProcessLabWaysFound(rig.model) {
                 list.show(found, isDark ? 900 : 901)
                 list.table.selectRowIndexes([0], byExtendingSelection: false)
             }

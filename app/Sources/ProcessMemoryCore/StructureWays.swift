@@ -72,8 +72,6 @@ public struct StructureWaySearch: Sendable {
     private enum Phase { case look, again, done }
 
     static let valueStep = 4, pointerStep = 8
-    /// Memory can be read or not in pieces of this size.
-    private static let line: UInt64 = 4_096
 
     public let settings: StructureWaySettings
     /// Looked at so far.
@@ -92,24 +90,19 @@ public struct StructureWaySearch: Sendable {
 
     private let limits: StructureWayLimits, groups: [Int]
     private var phase = Phase.look
-    private var level: [Lead], next: [Lead] = [], at = 0
-    /// #3495: the bytes of both. Those of a level go when all of it was looked at.
-    private var levelBytes = 0, nextBytes = 0
-    var waiting: Int { levelBytes + nextBytes }
+    private var queue: StructureWayQueue<Lead>
+    var waiting: Int { queue.waiting }
     /// Of the last question: the leads, and the pieces of each.
     private var asked: [[Part]] = []
-
-    // The second reading: first the pointers, the shorter ways before the longer ones, then the values.
-    private var stages: [[StructurePath]] = [], starts: [[Int128]: [UInt64]] = [:]
-    private var got: [[UInt8]?] = [], askedAgain: [Int] = []
+    private let addresses: [UInt64]
+    private var again: StructureWayAgain?
 
     /// Nil: fewer than two groups, more objects than can be compared, or not one group for each address.
     public init?(addresses: [UInt64], groups: [Int], settings: StructureWaySettings = .usual, limits: StructureWayLimits = StructureWayLimits()) {
         guard addresses.count == groups.count, addresses.count <= StructureCells.mostColumns, Set(groups).count > 1,
               groups.allSatisfy({ (0..<StructureCells.mostGroups).contains($0) }) else { return nil }
-        (self.settings, self.limits, self.groups) = (settings, limits, groups)
-        level = [Lead(node: Node(pointers: [], met: [addresses]), bytes: settings.bytes, asNumbers: [])]
-        starts[[]] = addresses
+        (self.settings, self.limits, self.groups, self.addresses) = (settings, limits, groups, addresses)
+        queue = StructureWayQueue(Lead(node: Node(pointers: [], met: [addresses]), bytes: settings.bytes, asNumbers: []))
     }
 
     /// The next page: at most as many places and bytes as the tool answers at once. Empty: the search is done.
@@ -126,9 +119,7 @@ public struct StructureWaySearch: Sendable {
     package mutating func take(_ answers: [[UInt8]?]) {
         switch phase {
         case .look: takeLeads(answers)
-        case .again:
-            for (number, place) in askedAgain.enumerated() { got[place] = answers.count == askedAgain.count ? answers[number] : nil }
-            askedAgain = []
+        case .again: again?.take(answers)
         case .done: break
         }
     }
@@ -138,18 +129,13 @@ public struct StructureWaySearch: Sendable {
     private mutating func lookOn() -> [MemorySpot] {
         asked = []
         if isCut { return [] }
-        if at == level.count { (level, next, at, levelBytes, nextBytes) = (next, [], 0, nextBytes, 0) }
         var spots: [MemorySpot] = [], room = MemorySearch.mostBytes
-        for lead in level[at...] {
+        for lead in queue.rest() {
             var parts: [Part] = [], mine: [MemorySpot] = []
             for (object, start) in (lead.node.met.last ?? []).enumerated() where start != 0 && start <= UInt64.max - UInt64(lead.bytes) {
-                var from = start
-                let end = start + UInt64(lead.bytes)
-                while from < end {
-                    let to = min(end, (from / Self.line + 1) * Self.line), count = Int(to - from)
-                    parts.append(Part(object: object, count: count))
-                    mine.append(MemorySpot(address: from, count: count))
-                    from = to
+                for spot in MemorySpot.pieces(from: start, count: lead.bytes) {
+                    parts.append(Part(object: object, count: spot.count))
+                    mine.append(spot)
                 }
             }
             let bytes = parts.reduce(0) { $0 + $1.count }
@@ -171,8 +157,7 @@ public struct StructureWaySearch: Sendable {
         let isRight = answers.count == asked.reduce(0) { $0 + $1.count }
         var number = 0
         for parts in asked {
-            let lead = level[at]
-            at += 1
+            guard let lead = queue.pop() else { break }
             var blocks = [[UInt8]](repeating: [], count: groups.count), broken = Set<Int>()
             for part in parts {
                 let bytes = isRight ? answers[number] : nil
@@ -203,8 +188,7 @@ public struct StructureWaySearch: Sendable {
     private mutating func wait(_ lead: Lead) {
         let bytes = lead.weight
         guard waiting + bytes <= limits.waiting else { return isCut = true }
-        nextBytes += bytes
-        next.append(lead)
+        queue.add(lead, bytes: bytes)
     }
 
     private mutating func look(_ node: Node, _ blocks: [[UInt8]]) {
@@ -273,7 +257,7 @@ public struct StructureWaySearch: Sendable {
 
     // MARK: what a number looks like
 
-    private static func word<Word: FixedWidthInteger>(_ block: [UInt8], _ at: Int) -> Word {
+    static func word<Word: FixedWidthInteger>(_ block: [UInt8], _ at: Int) -> Word {
         block.withUnsafeBytes { Word(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: Word.self)) }
     }
 
@@ -328,60 +312,30 @@ public struct StructureWaySearch: Sendable {
     // MARK: the second reading
 
     private mutating func readAgain() {
-        (level, next, at, levelBytes, nextBytes) = ([], [], 0, 0, 0)
-        let pointers = Set(found.flatMap { way in way.path.pointers.indices.map { Array(way.path.pointers[...$0]) } })
-        for count in 1...max(settings.steps, 1) {
-            let some = pointers.filter { $0.count == count }.map { StructurePath(pointers: Array($0.dropLast()), offset: $0.last ?? 0) }
-            if !some.isEmpty { stages.append(some) }
-        }
-        if !found.isEmpty { stages.append(found.map(\.path)) }
-        phase = stages.isEmpty ? .done : .again
+        queue.clear()
+        phase = found.isEmpty ? .done : .again
+        again = StructureWayAgain(addresses: addresses, ways: found.map { ($0.path, $0.type.size) })
     }
 
-    /// Of the first stage, object by object in each of its places. `got` is as long as what was asked for or needs no question.
     private mutating func askAgain() -> [MemorySpot] {
-        while let stage = stages.first {
-            // The values are the last stage, and are of different sizes.
-            let isValues = stages.count == 1
-            var spots: [MemorySpot] = []
-            while got.count < stage.count * groups.count, spots.count < MemorySearch.most {
-                let (place, object) = got.count.quotientAndRemainder(dividingBy: groups.count)
-                let size = isValues ? found[place].type.size : Self.pointerStep, start = starts[stage[place].pointers]?[object] ?? 0
-                if start != 0, let address = UInt64(exactly: Int128(start) + stage[place].offset), address <= UInt64.max - UInt64(size) {
-                    askedAgain.append(got.count)
-                    spots.append(MemorySpot(address: address, count: size))
-                }
-                got.append(nil)
-            }
-            if !spots.isEmpty { return spots }
-            close(stage, isValues: isValues)
-        }
-        phase = .done
-        return []
+        let spots = again?.question() ?? []
+        if spots.isEmpty { close() }
+        return spots
     }
 
-    private mutating func close(_ stage: [StructurePath], isValues: Bool) {
+    private mutating func close() {
         var left: [StructureWay] = []
-        for place in stage.indices {
-            let answers = got[place * groups.count..<(place + 1) * groups.count]
-            guard isValues else {
-                starts[stage[place].pointers + [stage[place].offset]] = answers.map { bytes in
-                    bytes.map { $0.count == Self.pointerStep ? Self.target(Self.word($0, 0)) : 0 } ?? 0
-                }
-                continue
-            }
-            var way = found[place]
-            way.values = answers.map { $0.flatMap { $0.count == way.type.size ? $0 : nil } ?? [] }
+        for number in found.indices {
+            var way = found[number]
+            way.values = again?.values(number).map { $0 ?? [] } ?? []
             let slot = Slot(at: 0, type: way.type, reason: way.reason)
-            if way.values.allSatisfy({ !$0.isEmpty }), !judge([slot], way.values).isEmpty { left.append(way) } else { gone += 1 }
+            if way.values.count == groups.count, way.values.allSatisfy({ !$0.isEmpty }), !judge([slot], way.values).isEmpty { left.append(way) } else { gone += 1 }
         }
-        if isValues { found = left.sorted { Self.isBefore($0.path, $1.path) } }
-        stages.removeFirst()
-        got = []
+        (found, again, phase) = (left.sorted { Self.isBefore($0.path, $1.path) }, nil, .done)
     }
 
     /// The shorter way first, then by the offsets.
-    private static func isBefore(_ a: StructurePath, _ b: StructurePath) -> Bool {
+    static func isBefore(_ a: StructurePath, _ b: StructurePath) -> Bool {
         if a.pointers.count != b.pointers.count { return a.pointers.count < b.pointers.count }
         return (a.pointers + [a.offset]).lexicographicallyPrecedes(b.pointers + [b.offset])
     }
@@ -402,8 +356,10 @@ extension StructureWaySearch: SizesOnly { public var sizes: String { "\(groups.c
 
 /// The texts of the search. None carries a name, an offset or a value.
 public enum StructureWayWords {
+    static let again = "Reading what was found a second time\u{2026}"
+
     public static func progress(_ search: StructureWaySearch, locale: Locale) -> String {
-        search.isAgain ? "Reading what was found a second time\u{2026}" : "Looked at \(ways(search.seen, locale))\u{2026}"
+        search.isAgain ? again : "Looked at \(ways(search.seen, locale))\u{2026}"
     }
 
     /// When it is done.

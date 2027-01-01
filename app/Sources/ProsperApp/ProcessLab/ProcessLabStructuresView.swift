@@ -17,6 +17,7 @@ struct ProcessLabStructuresView: View {
             bar
             ProcessLabWaysBar(model: model)
             if let form = model.form { line(form) }
+            if let form = model.belowForm { ProcessLabBelowView(model: model, form: form) }
             border
             ProcessLabStructuresTable(model: model, generation: liveTheme.generation)
                 .overlay {
@@ -24,7 +25,7 @@ struct ProcessLabStructuresView: View {
                         Text(instead).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).multilineTextAlignment(.center).padding(sz(20)).allowsHitTesting(false)
                     }
                 }
-            if let found = model.foundWays {
+            if let found = ProcessLabWaysFound(model) {
                 border
                 ProcessLabWaysList(model: model, search: found)
             }

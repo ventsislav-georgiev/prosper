@@ -40,7 +40,9 @@ final class ProcessLabStructures: ObservableObject {
     @Published private(set) var isGuessing = false
     /// Why the last act did not happen, or what became of it.
     @Published var note: String?
-    @Published var form: ProcessLabStructureForm?
+    @Published var form: ProcessLabStructureForm? { didSet { if form != nil { belowForm = nil } } }
+    /// #3540: what to look for below an object, while it is typed. There is one line to type in at a time.
+    @Published var belowForm: ProcessLabBelowForm? { didSet { if belowForm != nil { form = nil } } }
     /// Of the undo: how many steps of the core one act of the person is.
     var undoSizes: [Int] = [], redoSizes: [Int] = []
     /// What such an act is called when it is more than one step; by the number of acts before it.
@@ -120,6 +122,7 @@ final class ProcessLabStructures: ObservableObject {
     private func forget() {
         (objects, past, cells, leads, nowhere, form, note) = ([], [], [:], [:], [], nil, nil)
         (isWatching, onlyDifferences, filtered) = (false, false, nil)
+        (belowForm, waysWork.below) = (nil, nil)
         watch.forget()
         changed()
     }
