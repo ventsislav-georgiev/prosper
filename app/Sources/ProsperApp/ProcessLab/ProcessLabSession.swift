@@ -967,6 +967,17 @@ final class ProcessLabSession: ObservableObject {
         return all
     }
 
+    /// #3545: one question, `MemorySearch.most` spots and its `mostBytes` at most, with the reason of a no. nil: the program is gone.
+    func read(_ spots: [MemorySpot]) async -> Result<[[UInt8]?], MemoryNo>? {
+        guard state == .open else { return nil }
+        return switch await reply(.values(spots)) {
+        case .success(.values(let values))?: .success(values)
+        case .success?: .failure(.unreadable)
+        case .failure(let no)?: .failure(no)
+        case nil: nil
+        }
+    }
+
     /// Unlike `ask` this always comes back: whoever waits is let go with the tool, which answers every question before it ends.
     private func reply(_ question: MemoryAsk) async -> Result<MemoryAnswer, MemoryNo>? {
         guard let tool else { return nil }

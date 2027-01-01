@@ -95,6 +95,10 @@ final class ProcessLabWindow {
         model.showChanges = { [weak self] in self?.showChanges() }
         model.showSmallPanel = { [weak self] in self?.showSmallPanel() }
         model.showBytes = { [weak self] in self?.showBytes($0) }
+        model.showInOpenBytes = { [weak self] in      // #3545
+            guard let bytes = self?.bytes, bytes.window != nil else { return ProcessLabScriptWords.noBytes }
+            return bytes.model.showForScript($0)
+        }
         model.openFile = { [weak self] in self?.askFile(self?.window) { url in if let url { self?.open(file: url) } } }
         model.kept.onShowBytes = { [weak self] in self?.showBytes($0) }
         model.showCode = { [weak self] in self?.showCode($0) }      // #3481

@@ -1,0 +1,33 @@
+{
+  "entry": 3545,
+  "filter": "ProcessLabScriptReadTests",
+  "mutants": [
+    {"name": "m1_a_read_after_stop", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWorld.swift",
+     "old": "        guard run.mayAct else { return false }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testARunThatWasStoppedAsksNothing"},
+    {"name": "m2_a_late_answer_is_taken", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWait.swift",
+     "old": "return isLeft ? nil : value", "new": "return value",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testAWaitThatWasLeftGivesNothing"},
+    {"name": "m3_the_next_program_is_read", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWorld.swift",
+     "old": "return world.program == run.program", "new": "return true",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testNoCallReadsTheNextProgram"},
+    {"name": "m4_a_whole_number_through_a_double", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptCallsRead.swift",
+     "old": "case .whole(let number): lua.push(number)", "new": "case .whole(let number): lua.push(Double(number))",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testTheSmallestAndTheLargestOfEachKind"},
+    {"name": "m5_a_script_arrives_while_a_person_types", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabBytes.swift",
+     "old": "        if ofScript, isBeingTyped { return say(ProcessLabScriptWords.typing) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabBytesTypingTests/testAScriptThatArrivesWhileAPersonTypesMovesNothing"},
+    {"name": "m6_a_question_without_the_scripts_name", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptAsk.swift",
+     "old": "\"The script \\u{201C}\\(script)\\u{201D} asks:\"", "new": "\"A question:\"",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testAQuestionSaysThatItIsTheScripts"},
+    {"name": "m7_the_round_runs_while_a_person_thinks", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptCallsRead.swift",
+     "old": "                given.lua.beginWait()\n                defer { given.lua.endWait() }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testTheSecondOfARoundStandsStillForAPersonOnly"},
+    {"name": "m8_a_round_trip_for_each_place", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptWorld.swift",
+     "old": "to - from < ProcessLabScriptDesk.mostPlaces", "new": "to - from < 1",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testAThousandPlacesAreOneRoundTrip"},
+    {"name": "m9_a_name_of_ours_can_be_overwritten", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptLines.swift",
+     "old": "and tointeger(one) or", "new": "and G.math.tointeger(one) or",
+     "expect": "killed", "filter": "ProcessLabScriptReadTests/testNothingAScriptSetsReachesTheNewLines"}
+  ]
+}

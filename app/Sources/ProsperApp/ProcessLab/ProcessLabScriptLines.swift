@@ -21,7 +21,9 @@ enum ProcessLabScriptLines {
         local pack, concat, sub, gsub, match = table.pack, table.concat, string.sub, string.gsub, string.match
         local create, resume, yield, status, yieldable = coroutine.create, coroutine.resume, coroutine.yield, coroutine.status, coroutine.isyieldable
         local traceback = debug.traceback
-        local tasks, own, box = {}, {}, {}
+        local rawget, rawlen, tointeger, select, format, char = rawget, rawlen, math.tointeger, select, string.format, string.char
+        local tasks, own, box, digits = {}, {}, {}, {}
+        for i = 0, 255 do digits[format("%02x", i)] = char(i) end
         for _, name in ipairs({\(language.map { "\"\($0)\"" }.joined(separator: ", "))}) do box[name] = G[name] end
         box._G = box
 
@@ -58,16 +60,43 @@ enum ProcessLabScriptLines {
           out((gsub(sub(concat(all, "\\t", 1, all.n), 1, \(ProcessLabScriptOutput.mostBytes)), "\\0", "\u{2400}")))
         end
 
-        local function answer(...)
+        -- #3545: a host function cannot look into a table: one in front goes to it as a text of its whole numbers.
+        local function plain(...)
+          local first = ...
+          if type(first) ~= "table" then return ... end
+          local all, count = {}, rawlen(first)
+          if count > \(ProcessLabScriptCall.mostPlaces) then count = \(ProcessLabScriptCall.mostPlaces + 1) end
+          for i = 1, count do
+            local one = rawget(first, i)
+            all[i] = type(one) == "number" and tointeger(one) or "no"
+          end
+          return "\\1" .. concat(all, ",", 1, count), select(2, ...)
+        end
+
+        -- Nor can it give a text with zero bytes: one of bytes comes as digits.
+        local function bytes(first, ...)
+          if type(first) == "string" then return (gsub(first, "..", digits)) end
+          return first, ...
+        end
+
+        local function answer(isBytes, ...)
           local sentence = fault()
           if sentence then error(sentence, 2) end
+          if isBytes then return bytes(...) end
           return ...
         end
 
+        -- "target.name" stands in a table of its own, which the script may change as it likes: no line of ours looks into it.
         function give(name, kind)
-          if kind == "own" then box[name] = own[name] return end
-          local call = G["call " .. name]
-          box[name] = function(...) return answer(call(...)) end
+          local group, short = match(name, "^(%a+)%.(%a+)$")
+          local place = box
+          if group then
+            place = box[group] or {}
+            box[group] = place
+          end
+          if kind == "own" then place[short or name] = own[name] return end
+          local call, isBytes = G["call " .. name], name == "readbytes"
+          place[short or name] = function(...) return answer(isBytes, call(plain(...))) end
         end
 
         function script(make) tasks[0] = create(make(box)) end

@@ -49,6 +49,10 @@ final class ProcessLabModel: ObservableObject {
     var showBytes: (UInt64?) -> Void = { _ in }
     /// #3502: the picture from this address on; nil: where it was.
     var showPicture: (UInt64?) -> Void = { _ in }
+    /// #3545: the same in the open window only, which stays where it is on screen. nil: it goes there, else why not.
+    var showInOpenBytes: (UInt64) -> String? = { _ in ProcessLabScriptWords.noBytes }
+    /// #3545: what the scripts of this window share.
+    let scripts = ProcessLabScriptDesk()
     /// #3481: opens the window of the code, at this address if there is one.
     var showCode: (UInt64?) -> Void = { _ in }
     /// #3450: those of the rows and of the search, and the sheet for the latter.

@@ -1,5 +1,6 @@
 import Foundation
 import LuaRuntime
+import StatsCore
 
 /// #3537: one run of a script: one runtime, one stop and one thread, none of them used again.
 ///
@@ -16,6 +17,11 @@ final class ProcessLabScriptRun: @unchecked Sendable {
     static let pause = 0.1
     static let threadName = "process-lab-script"
 
+    /// #3545: what the person calls the script, and the program it was started on.
+    let name: String, program: ProcessIdentity?
+    /// Seconds between the end of one question to the person and the next one.
+    static let rest = 1.0
+
     private let stop = LuaStop()
     private let time: any ProcessLabScriptTime
     private let limits: ProcessLabScriptLimits
@@ -26,9 +32,14 @@ final class ProcessLabScriptRun: @unchecked Sendable {
     private var mail = Mail()
     private var isAsked = false, isOver = false
     private var lastTold = -Double.infinity
+    /// Ends the wait for an answer, while there is one.
+    private var letGo: (@Sendable () -> Void)?
+    /// On the script's thread only: when the person was last asked.
+    private var lastAsked = -Double.infinity
 
-    init(calls: [ProcessLabScriptCall], limits: ProcessLabScriptLimits, time: any ProcessLabScriptTime, deliver: @escaping @MainActor @Sendable (Mail) -> Void) {
-        (self.calls, self.limits, self.time, self.deliver) = (calls, limits, time, deliver)
+    init(calls: [ProcessLabScriptCall], limits: ProcessLabScriptLimits, time: any ProcessLabScriptTime, name: String = "", program: ProcessIdentity? = nil,
+         deliver: @escaping @MainActor @Sendable (Mail) -> Void) {
+        (self.calls, self.limits, self.time, self.name, self.program, self.deliver) = (calls, limits, time, name, program, deliver)
     }
 
     /// False from the moment Stop is pressed, the program goes or the script ends, and never true again: nothing is written, held
@@ -49,6 +60,35 @@ final class ProcessLabScriptRun: @unchecked Sendable {
         guard mayAct else { return }
         stop.stop()
         time.wake()
+        lock.withLock { letGo }?()
+    }
+
+    // MARK: - Waiting for the main actor (#3545), on the script's thread
+
+    /// What `body` gives; nil: the script was stopped. A stop ends the wait at once and cancels `body`, whose answer goes nowhere then.
+    /// The main actor never waits for this thread, so it may be busy for as long as it likes.
+    func wait<Value: Sendable>(for body: @escaping @MainActor @Sendable () async -> Value) -> Value? {
+        let answer = ProcessLabScriptWait<Value>()
+        let task = Task { @MainActor in
+            guard self.mayAct else { return }
+            answer.give(await body())
+        }
+        let letGo: @Sendable () -> Void = {
+            answer.leave()
+            task.cancel()
+        }
+        lock.withLock { self.letGo = letGo }
+        defer { lock.withLock { self.letGo = nil } }
+        if !mayAct { letGo() }      // it came before there was anything to let go
+        return answer.take()
+    }
+
+    /// The same for a question to the person, a second after the one before at the least: who answers can still press Stop.
+    func waitForPerson<Value: Sendable>(_ body: @escaping @MainActor @Sendable () async -> Value) -> Value? {
+        let next = lastAsked + Self.rest
+        if next > time.now { time.sleep(until: next) { stop.isStopped } }
+        defer { lastAsked = time.now }
+        return wait(for: body)
     }
 
     // MARK: - The script's thread

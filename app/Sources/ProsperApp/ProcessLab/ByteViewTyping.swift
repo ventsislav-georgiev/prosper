@@ -164,6 +164,9 @@ extension ByteViewModel {
         return true
     }
 
+    /// #3545: the person is at work on bytes here: typed, pasted, asked about or on their way.
+    var isBeingTyped: Bool { typed != nil || putting != nil || question != nil || !going.isEmpty }
+
     /// The view goes to another place, and not by the caret: nothing is written. The words for it; nil: nothing was typed.
     func letTypedGo() -> String? {
         putting?.cancel()

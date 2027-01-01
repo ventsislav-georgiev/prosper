@@ -97,7 +97,9 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// `bytes`, `code`, `picture`: only while something stands in their fields. `sheet`: that of a name or a note, which needs to know the place.
-    enum Window { case lab, names, bytes, code, picture, sheet }
+    /// `script` (#3545): a script that asked for a name, until it ends.
+    enum Window { case lab, names, bytes, code, picture, sheet, script }
+    var scripts = 0 { didSet { set(.script, isVisible: scripts > 0) } }
     private var seen: Set<Window> = []
     var isVisible: Bool { !seen.isEmpty }
 
@@ -111,7 +113,7 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// Who has no names and asks for none pays nothing: the tool has one queue.
-    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || !seen.isDisjoint(with: [.names, .bytes, .code, .picture, .sheet])) }
+    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || !seen.isDisjoint(with: [.names, .bytes, .code, .picture, .sheet, .script])) }
 
     /// Asks the program for its files when the last answer is old. Never twice at once.
     func look() { if isWanted, looking == nil, now() - lastLook >= Self.rest { lookNow() } }
@@ -287,6 +289,26 @@ final class ProcessLabOwnNames: ObservableObject {
             }
             isLast = true
         }
+    }
+
+    /// #3545: what this address is called, for a script: an own name, else the nearest name before it, else its file, each with the
+    /// distance. Nil: none of them, or not known yet. Not cleaned.
+    func name(near address: UInt64) async -> String? {
+        look()
+        await filesAreKnown()
+        if let id = names.names(at: address).first, let own = names[id]?.name, !own.isEmpty { return own }
+        guard let loaded else { return nil }
+        let mine = era, found = await beside { loaded.view.names(of: [address]).value.first }
+        guard era == mine, let found, let module = found.module else { return nil }
+        want([module])
+        guard let near = found.near else { return PlaceText.whole(found.place) }
+        return ImageReadable.text(near.name.name) + (near.offset == 0 ? "" : "+" + PlaceText.hex(near.offset))
+    }
+    /// #3545: what the program was built for, as it runs.
+    func processor() async -> ImageProcessor? {
+        look()
+        await filesAreKnown()
+        return modules?.main?.processor
     }
 
     // MARK: acts

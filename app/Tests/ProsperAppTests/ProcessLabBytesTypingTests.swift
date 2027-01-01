@@ -191,6 +191,58 @@ final class ProcessLabBytesTypingTests: XCTestCase {
         XCTAssertTrue(view.marks(in: Self.start...Self.start + 2).isEmpty, "no change of the program")
     }
 
+    /// #3545: whoever is typing goes on typing there, whatever a script shows.
+    func testAScriptNeverMovesWhatAPersonTypes() async throws {
+        let s = try await stage(), view = try s.view(), far = Self.heap + 0x20000
+        try type(s, "1F")
+        XCTAssertEqual(s.model.showForScript(far), ProcessLabScriptWords.typing)
+        XCTAssertEqual(view.typed?.start, Self.start)
+        XCTAssertEqual(view.typed?.bytes, [0x1F])
+        try enter(s)
+        XCTAssertFalse(view.going.isEmpty)
+        XCTAssertEqual(s.model.showForScript(far), ProcessLabScriptWords.typing, "on its way")
+        await serve(s)
+        s.model.filling = ""
+        XCTAssertEqual(s.model.showForScript(far), ProcessLabScriptWords.typing, "filling")
+        s.model.filling = nil
+        view.go(to: Self.start...Self.start)
+        Pasteboard.general.clearContents()
+        Pasteboard.general.setString("01 02 03", forType: .string)
+        view.paste()
+        XCTAssertNotNil(view.question)
+        XCTAssertEqual(s.model.showForScript(far), ProcessLabScriptWords.typing, "asked about")
+        view.answer(false)
+        XCTAssertEqual(view.selection?.range, Self.start...Self.start)
+        XCTAssertNil(s.model.showForScript(far))
+        XCTAssertEqual(view.selection?.range, far...far)
+    }
+
+    /// #3545: the way there can wait for the regions, and the person begins meanwhile.
+    func testAScriptThatArrivesWhileAPersonTypesMovesNothing() async throws {
+        let s = try await stage(), view = try s.view(), new: UInt64 = 0x5000_0000
+        s.program.add(new, [UInt8](repeating: 3, count: 0x4000))
+        XCTAssertNil(s.model.showForScript(new))
+        try type(s, "1F")
+        await eventually("the script was told off") { s.model.message != nil || view.typed == nil }
+        XCTAssertEqual(s.model.message, ProcessLabScriptWords.typing)
+        XCTAssertEqual(view.typed?.start, Self.start)
+        XCTAssertEqual(view.typed?.bytes, [0x1F])
+        XCTAssertEqual(view.selection?.range.contains(new), false)
+    }
+
+    /// #3545
+    func testAScriptThatShowsManyPlacesIsOneStepBack() async throws {
+        let s = try await stage(), view = try s.view(), before = s.model.back.count
+        for step in 1...130 { XCTAssertNil(s.model.showForScript(Self.heap + UInt64(step) * 0x400)) }
+        XCTAssertEqual(s.model.back.count, before + 1)
+        s.model.goBack()
+        XCTAssertEqual(view.selection?.range, Self.start...Self.start, "where the person was")
+        XCTAssertNil(s.model.showForScript(Self.heap + 0x400))
+        view.go(to: Self.start + 8...Self.start + 8)
+        XCTAssertNil(s.model.showForScript(Self.heap + 0x800))
+        XCTAssertEqual(s.model.back.count, before + 2, "the person went on from there")
+    }
+
     func testEscapeDropsAndDeleteTakesBack() async throws {
         let s = try await stage(), view = try s.view(), old = there(s, 2)
         try type(s, "1F20")

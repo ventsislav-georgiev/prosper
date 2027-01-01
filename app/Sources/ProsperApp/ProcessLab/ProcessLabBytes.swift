@@ -178,7 +178,7 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
         (pair, isSecond, ways, filling, isLocked, changing) = (nil, false, ([], []), nil, false, nil)
         goTo.leave()
         find.end()
-        (source, regions, view, jumping, info, back, forward, pending) = (nil, nil, nil, nil, "", [], [], nil)
+        (source, regions, view, jumping, info, back, forward, pending, scripts) = (nil, nil, nil, nil, "", [], [], nil, nil)
         say(nil)
     }
 
@@ -217,6 +217,16 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
         jump(to: address...address)
     }
 
+    /// #3545: from a script. nil: it goes there, else why not. What a person types here never goes to an address that a script chose.
+    func showForScript(_ address: UInt64) -> String? {
+        guard !isBeingTyped else { return ProcessLabScriptWords.typing }
+        if view == nil { pending = address } else { jump(to: address...address, ofScript: true) }
+        return nil
+    }
+    private var isBeingTyped: Bool { filling != nil || view?.isBeingTyped == true || pair?.second.isBeingTyped == true }
+    /// What a script chose last. While it still stands the person has not been elsewhere, and it is no place to come back to.
+    private var scripts: ByteViewModel.Place?
+
     /// Return in the field: a chosen name into the text, else there. Only the last one asked for counts.
     func goToTyped() {
         guard active != nil else { return }
@@ -229,11 +239,11 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
 
     /// The one way to another place: it remembers the old one, and does not go where nothing lies. The list of regions is read
     /// again before it says no.
-    private func jump(to range: ClosedRange<UInt64>, words: String? = nil, otherwise: String? = nil) {
+    private func jump(to range: ClosedRange<UInt64>, words: String? = nil, otherwise: String? = nil, ofScript: Bool = false) {
         guard let source, let view = active else { return }
         jumpTurn += 1
         jumping?.cancel()
-        if regions?.region(at: range.lowerBound) != nil { return arrive(range, words) }
+        if regions?.region(at: range.lowerBound) != nil { return arrive(range, words, ofScript) }
         let mine = jumpTurn, before = turn
         jumping = Task { [weak self, weak view] in
             let found = await source.regions()
@@ -245,14 +255,17 @@ final class ProcessLabBytes: ObservableObject, ProcessLabBytesPlaces {
                 return say(found.isWhole ? otherwise ?? "\(Self.nothing) \(PlaceText.hex(range.lowerBound)). The view stays where it was."
                     : "\(Self.unsure) \(PlaceText.hex(range.lowerBound)): the list of regions is not whole. The view stays where it was.")
             }
-            arrive(range, words)
+            arrive(range, words, ofScript)
         }
     }
 
-    private func arrive(_ range: ClosedRange<UInt64>, _ words: String?) {
+    private func arrive(_ range: ClosedRange<UInt64>, _ words: String?, _ ofScript: Bool) {
         guard let view = active else { return }
-        remember(view.place)
+        // The person can have begun while the regions were read.
+        if ofScript, isBeingTyped { return say(ProcessLabScriptWords.typing) }
+        if !ofScript || scripts == nil || view.place.selection != scripts?.selection { remember(view.place) }
         apart { view.go(to: range) }
+        scripts = ofScript ? view.place : nil
         say(words)
     }
 

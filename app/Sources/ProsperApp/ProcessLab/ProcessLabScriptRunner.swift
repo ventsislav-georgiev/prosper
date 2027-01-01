@@ -14,6 +14,8 @@ final class ProcessLabScriptRunner: ObservableObject {
     /// The box of a script and its help.
     let calls: [ProcessLabScriptCall]
 
+    /// #3545: what the calls work on. nil: none of them needs a program.
+    private let world: (any ProcessLabScriptWorld)?
     private let limits: ProcessLabScriptLimits
     private let places: ProcessLabScriptPlaces
     private let time: @MainActor () -> any ProcessLabScriptTime
@@ -21,9 +23,10 @@ final class ProcessLabScriptRunner: ObservableObject {
     /// What the end will be called, once Stop was pressed or the program went: the first of the two.
     private var cause: ProcessLabScriptState?
 
-    init(calls: [ProcessLabScriptCall] = ProcessLabScriptCall.basic, limits: ProcessLabScriptLimits = .init(), places: ProcessLabScriptPlaces = .shared,
+    init(calls: [ProcessLabScriptCall] = ProcessLabScriptCall.basic, world: (any ProcessLabScriptWorld)? = nil, limits: ProcessLabScriptLimits = .init(), places: ProcessLabScriptPlaces = .shared,
          time: @escaping @MainActor () -> any ProcessLabScriptTime = { ProcessLabScriptLiveTime() }) {
-        (self.calls, self.limits, self.places, self.time) = (calls, limits, places, time)
+        (self.calls, self.world, self.limits, self.places, self.time) = (calls, world, limits, places, time)
+        world?.onEnd = { [weak self] in self?.programEnded() }
     }
 
     /// The script of a runner that is let go ends too; its place comes back when its thread is done.
@@ -31,15 +34,20 @@ final class ProcessLabScriptRunner: ObservableObject {
 
     var mayAct: Bool { run?.mayAct ?? false }
 
-    /// nil when it runs, else why not; then nothing has changed.
-    func start(_ text: String) -> String? {
+    /// nil when it runs, else why not; then nothing has changed. `name`: as the person calls it; its questions say it.
+    func start(_ text: String, name: String = "") -> String? {
         guard !state.isActive else { return ProcessLabScriptLines.isThere }
         guard text.utf8.count <= limits.text else { return ProcessLabScriptLines.tooLong }
+        let program = world?.program
+        guard world == nil || program != nil else { return ProcessLabScriptWords.noProgram }
         guard places.take() else { return ProcessLabScriptLines.tooMany }
         objectWillChange.send()
         (state, output, cause) = (.running, ProcessLabScriptOutput(), nil)
-        let next = ProcessLabScriptRun(calls: calls, limits: limits, time: time()) { [weak self, places] mail in
-            if mail.end != nil { places.giveBack() }
+        let next = ProcessLabScriptRun(calls: calls, limits: limits, time: time(), name: name, program: program) { [weak self, places, world] mail in
+            if mail.end != nil {
+                places.giveBack()
+                world?.runEnded()
+            }
             self?.take(mail)
         }
         run = next
@@ -49,7 +57,7 @@ final class ProcessLabScriptRunner: ObservableObject {
 
     func stop() { end(.stopped) }
 
-    /// The program the script works on is gone.
+    /// The program the script works on is gone, or another one is opened.
     func programEnded() { end(.programEnded) }
 
     private func end(_ word: ProcessLabScriptState) {
