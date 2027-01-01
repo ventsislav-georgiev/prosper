@@ -497,12 +497,5 @@ final class ProcessLabTabTests: XCTestCase {
         let session = try String(contentsOf: sources.appendingPathComponent("ProsperApp/ProcessLab/ProcessLabSession.swift"), encoding: .utf8)
         XCTAssertEqual(session.components(separatedBy: "tool?.cancel(set: running.set)").count, 2)
         XCTAssertEqual(session.components(separatedBy: "tool?.cancel()").count, 4, "the opening, the map and the paths, which have no set")
-        // Nobody makes a second tab yet (#3601, #3602).
-        let lab = try FileManager.default.contentsOfDirectory(at: sources.appendingPathComponent("ProsperApp/ProcessLab"), includingPropertiesForKeys: nil)
-        XCTAssertGreaterThan(lab.count, 20)
-        for file in lab where file.pathExtension == "swift" {
-            let text = try String(contentsOf: file, encoding: .utf8)
-            for call in [".newTab(", ".addTab(", ".reopen("] { XCTAssertFalse(text.contains(call), "\(file.lastPathComponent): \(call)") }
-        }
     }
 }

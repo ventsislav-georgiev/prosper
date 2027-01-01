@@ -141,7 +141,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
             opened = isOther && tab.opened.each == each ? tab.opened : ProcessLabOpened(each: each)
             tab.opened = opened
             showMore(session.count > 0 ? Column.more(session.subject) : nil)
-            typing = nil
+            dropTyping()
             listed = new
             table.reloadData()
             if isOther { stand(tab) }
@@ -182,7 +182,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         let selected = chosen
         guard opened.set(hit, isOpen) else { return }
         drawn?.opened = opened
-        typing = nil
+        dropTyping()
         table.reloadData()
         table.selectRowIndexes(IndexSet(selected.map(opened.row)), byExtendingSelection: false)
         DispatchQueue.main.async { [weak self] in self?.tell() }
@@ -352,6 +352,15 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         guard typing != nil, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
         endChange(writes: false, takesKeys: true)
         return true
+    }
+    /// #3603: other rows come, as when another tab is shown. What was typed without Return goes, as by Escape; its cell takes no more keys: in the
+    /// row that gets it next they would be lost.
+    private func dropTyping() {
+        guard let now = typing else { return }
+        typing = nil
+        if now.cell.label.currentEditor() != nil { window?.makeFirstResponder(table) }
+        (now.cell.label.isEditable, now.cell.label.isSelectable) = (false, false)
+        now.cell.forget()
     }
     private func endChange(writes: Bool, takesKeys: Bool = false) {
         guard let now = typing else { return }

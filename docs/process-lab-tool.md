@@ -179,13 +179,13 @@ and so do the five news of a search.
   and macOS gives a program 256. Each set keeps its last two in any case. Sets that were made with `isSmall` share 5 GB on the disk and 128 MB of memory.
 - **Locks:** a search asks for the others under its own lock. So `LabSets` copies its list under its lock, lets go, and only then calls a session.
 - **Prosper's side (#3601):** the window's session has one `ProcessLabTab` for each search, with its panel, its rows and the number of its set, and
-  one of them is `shown`. The app makes one tab only so far, so nobody sees a difference. News go to the tab whose set they name; those of a set that
-  was sent and is gone are ignored, and a number never sent ends the tool. Each tab counts its searches from 1, so a search is always named with
+  one of them is `shown`. News go to the tab whose set they name; those of a set that was sent and is gone are ignored, and a number never sent ends the tool. Each tab counts its searches from 1, so a search is always named with
   its tab. While one searches the others say why they cannot (`ScanPanel.busy`), and `isSearching` asks about all of them. One question for rows is
   open at a time, for the tab on screen; its answer goes to the tab that asked. A tab that goes sends `dropSet`, never `forget`, and any refusal
   of that ends the tool.
-- **The life of a tab (#3602):** eight at most, and the last one is not closed. Nothing in the app makes a second one yet. A new one has the usual
-  fields and comes on screen. The one closed last is kept for 60 seconds (`closed`, `reopen`); it is none of `tabs`, but hears its own news. It goes
+- **The life of a tab (#3602):** eight at most, and the last one is not closed. Only the button, the menus and the keys of the window make,
+  close, bring back or name one (`ProcessLabTabRow`, #3603); no script, agent or command does. The row is there from the second tab on. The end of a
+  search in a tab that is not on screen is told to VoiceOver once, and not while the window is hidden. A new one has the usual fields and comes on screen. The one closed last is kept for 60 seconds (`closed`, `reopen`); it is none of `tabs`, but hears its own news. It goes
   for good, by `dropSet`, when the time is over, when another is closed and before any search begins, and with the program. What the window shows of
   one search is in its tab (`Desk`, `opened`, `top`): the selection, the place and the open results of the table, the note and the range of a
   library. A press counts for the tab it was made in. Shown again, the rows held are there at once and their values are asked for. The name says the

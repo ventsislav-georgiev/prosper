@@ -112,7 +112,7 @@ final class ProcessLabSession: ObservableObject {
     static let noPaths = "The search for paths could not be started."
     static let onlyReading = "You did not allow Prosper to change this program. It stays open for reading."
 
-    /// #3601: in the order they were made, never none. The app has one; only tests make more.
+    /// #3601: in the order they were made, never none.
     @Published private(set) var tabs: [ProcessLabTab]
     /// The one on screen. What asks for the panel, the hits or the words of this session means its.
     @Published private(set) var shown: ProcessLabTab { didSet { follow() } }
@@ -121,6 +121,8 @@ final class ProcessLabSession: ObservableObject {
     @Published private(set) var closed: Closed?
     /// Those the tool may still hold something for. What is said to all is said to these.
     private var held: [ProcessLabTab] { tabs + (closed.map { [$0.tab] } ?? []) }
+    /// #3603: the search of a tab that is not on screen has ended by itself.
+    var onHiddenEnd: (ProcessLabTab) -> Void = { _ in }
     /// Of every number and decimal mark, in each tab.
     let locale: Locale
     @Published private(set) var state = State.none
@@ -728,6 +730,7 @@ final class ProcessLabSession: ObservableObject {
 
     private func handle(_ event: ScanEvent, _ tab: ProcessLabTab) {
         var next = tab.panel
+        let wasSearching = tab.isSearching
         switch event {
         case .finished, .repeated: next.moment = now()
         default: break
@@ -741,6 +744,7 @@ final class ProcessLabSession: ObservableObject {
         tab.list(nextTurn)
         tab.publish()
         pump()
+        if wasSearching, !tab.isSearching, tab.isUnseen, has(tab) { onHiddenEnd(tab) }
     }
 
     /// #3602: a search that ended by itself is news, one that was cancelled is none. With the results the news of them goes.

@@ -260,15 +260,18 @@ extension ProcessLabModel {
 
 /// What the menu of the bar offers.
 struct ProcessLabBarMenu: Equatable {
-    enum Verb { case changing, pick, files, bytes, code, regions, picture, structures, ways, names, goTo, hotkeys, smallPanel, openFile, changes, texts, scripts, types, practice }
-    let changing: ProcessLabChanging?, isOpen: Bool, hasPractice: Bool
+    enum Verb { case newTab, reopenTab, changing, pick, files, bytes, code, regions, picture, structures, ways, names, goTo, hotkeys, smallPanel, openFile, changes, texts, scripts, types, practice }
+    let changing: ProcessLabChanging?, isOpen: Bool, hasPractice: Bool, whyNotAdd: String?, whyNotReopen: String?
     @MainActor init(_ session: ProcessLabSession, _ practice: ProcessLabPracticeStart) {
         (changing, isOpen, hasPractice) = (ProcessLabChanging(session), session.state == .open, practice.isOffered && session.state == .none)
+        (whyNotAdd, whyNotReopen) = (session.whyNotAddTab, session.whyNotReopen)
     }
 }
 extension ProcessLabModel {
     func run(_ verb: ProcessLabBarMenu.Verb) {
         switch verb {
+        case .newTab: pressNewTab()
+        case .reopenTab: pressReopen()
         case .changing: session.pressChanging()
         case .pick: open(.picker)
         case .files: showFiles()

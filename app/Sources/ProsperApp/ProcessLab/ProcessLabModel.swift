@@ -34,6 +34,9 @@ final class ProcessLabModel: ObservableObject {
     var chosen: IndexSet { get { session.shown.desk.chosen } set { session.shown.desk.chosen = newValue } }
     @Published private(set) var keptHeight: Double
     @Published private(set) var sheet: Sheet?
+    /// #3603: the tab that is given a name now, and what VoiceOver is told of the searches that are not on screen.
+    @Published var naming: ProcessLabTabNaming?
+    var announceTab: (String) -> Void = { _ in }
     /// The fields of the panel, for the keys after a search.
     var fields: [ScanControl: Field] = [:]
     /// Set by the window.
@@ -114,10 +117,10 @@ final class ProcessLabModel: ObservableObject {
         session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)
         picker.$rows.sink { [weak self] in self?.session.programs($0.compactMap(\.choice)) }.store(in: &watches)
         session.$shown.map(\.$desk).switchToLatest().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &watches)
-        Self.ends(session).sink { [weak self] _ in
-            DispatchQueue.main.async { self?.giveKeys() }        // the panel is drawn first
-        }.store(in: &watches)
+        Self.ends(session).sink { [weak self] _ in self?.giveKeysSoon() }.store(in: &watches)
         joinPractice()      // #3558
+        session.onHiddenEnd = { [weak self] in self?.tellEnd(of: $0) }     // #3603
+        session.$shown.dropFirst().sink { [weak self] in self?.fillFields(of: $0) }.store(in: &watches)
         beginOwnNames()
         self.saved.own = self.own       // #3454
         self.own.onEdit = { [weak saved = self.saved] in saved?.changed() }
@@ -406,6 +409,7 @@ final class ProcessLabModel: ObservableObject {
     }
 
     /// After a search: into the field that the panel names, its text selected. Otherwise Return still searches (`key`).
+    func giveKeysSoon() { DispatchQueue.main.async { [weak self] in self?.giveKeys() } }      // the panel is drawn first
     private func giveKeys() {
         guard let field = fields[session.panel.focus]?.view, let window = field.window else { return }
         window.makeFirstResponder(field)
@@ -425,7 +429,7 @@ final class ProcessLabModel: ObservableObject {
     /// Those of the panel that work wherever the keys are. By its letter, not its key.
     func key(_ event: NSEvent) -> Bool {
         if saved.key(event) { return true }
-        if keyOfOwnNames(event) { return true }
+        if keyOfOwnNames(event) || keyOfTabs(event) { return true }
         guard event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option] else { return false }
         let letter = event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()
         if letter == "l", session.state == .open {

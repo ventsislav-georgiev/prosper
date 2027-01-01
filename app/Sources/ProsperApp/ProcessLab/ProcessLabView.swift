@@ -25,8 +25,9 @@ struct ProcessLabView: View {
             ProcessLabSavedLine(saved: model.saved)
             border
             GeometryReader { space in
-                let scale = Double(ThemeRuntime.scale), high = ProcessLabSplit.shown(model.keptHeight, in: Double(space.size.height) / scale - 1)
+                let scale = Double(ThemeRuntime.scale), high = ProcessLabSplit.shown(model.keptHeight, in: Double(space.size.height) / scale - 1 - ProcessLabTabRow.height(session))
                 VStack(spacing: 0) {
+                    if session.tabs.count > 1 { ProcessLabTabRow(model: model, session: session, room: space.size.width) }     // #3603
                     HStack(spacing: 0) {
                         hits
                         Rectangle().fill(Neon.stroke).frame(width: 1)
@@ -95,6 +96,9 @@ struct ProcessLabView: View {
             if let changing = look.changing { Button(changing.title) { run(.changing) }.disabled(!changing.isOn) }
             Button(Self.pick) { run(.pick) }
             if look.hasPractice { Button(ProcessLabPracticeWords.title) { run(.practice) } }      // #3558
+            // #3603
+            Button(ProcessLabTabRow.new) { run(.newTab) }.keyboardShortcut("t").disabled(look.whyNotAdd != nil).help(look.whyNotAdd ?? "")
+            Button(ProcessLabTabRow.reopen) { run(.reopenTab) }.keyboardShortcut("t", modifiers: [.command, .shift]).disabled(look.whyNotReopen != nil).help(look.whyNotReopen ?? "")
             Button(Self.files) { run(.files) }.disabled(!look.isOpen)
             Button(Self.bytes) { run(.bytes) }.disabled(!look.isOpen)
             Button(ProcessLabCodeWindow.title) { run(.code) }.disabled(!look.isOpen)

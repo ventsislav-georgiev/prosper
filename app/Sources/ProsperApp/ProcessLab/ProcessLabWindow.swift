@@ -86,6 +86,7 @@ final class ProcessLabWindow {
                         picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 }), declined: declined),
                         keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 },
                         saved: .live(), keys: .live, types: .live, practice: ProcessLabPracticeStart(.live()))
+        model.announceTab = { ProcessListSaver.shared.announce($0) }      // #3603
         // #3594: the Mac may still go to sleep.
         model.hand.beginWork = {
             let work = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Process Lab holds values")
@@ -469,6 +470,8 @@ final class ProcessLabWindow {
     static func build(_ model: ProcessLabModel) -> NSWindow {
         let window = ProcessLabNSWindow(contentViewController: host { ProcessLabView(model: model) })   // closes on Command-W
         window.onKey = { [weak model] in model?.key($0) ?? false }
+        window.onCloseTab = { [weak model] in model?.keyClosesTab(isRepeat: $0) ?? false }      // #3603
+        window.onTurnTab = { [weak model] in model?.turnTab(back: $0) ?? false }
         window.onReturn = { [weak model] in model?.session.send(.enter) }
         window.onEscape = { [weak model] in _ = model?.escape() }
         window.title = title
@@ -495,7 +498,18 @@ final class ProcessLabNSWindow: MarketplaceClosableWindow {
 
     @objc func windowShouldClose(_ sender: NSWindow) -> Bool { mayClose() }
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool { onKey?(event) == true || super.performKeyEquivalent(with: event) }
+    /// #3603: Command-W alone, asked before the window closes, and Control-Tab, before AppKit moves the keys in the window. false: not taken.
+    var onCloseTab: ((_ isRepeat: Bool) -> Bool)?, onTurnTab: ((_ back: Bool) -> Bool)?
+    private static func held(_ event: NSEvent) -> NSEvent.ModifierFlags { event.modifierFlags.intersection([.command, .option, .control, .shift]) }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 48, Self.held(event).subtracting(.shift) == .control, onTurnTab?(Self.held(event).contains(.shift)) == true { return }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, Self.held(event) == .command, isCommandW(event), onCloseTab?(event.isARepeat) == true { return true }
+        return onKey?(event) == true || super.performKeyEquivalent(with: event)
+    }
     override func keyDown(with event: NSEvent) {
         let isPlain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
         if isPlain, event.keyCode == 36 || event.keyCode == 76 {

@@ -1,0 +1,30 @@
+{
+  "entry": 3603,
+  "filter": "ProcessLabTabRowTests",
+  "mutants": [
+    {"name": "m1_the_dot_stays_after_it_was_seen", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "        if tab.isUnseen { tab.isUnseen = false }\n        tab.seen = ", "new": "        tab.seen = ",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testEachTabSaysItsNameItsStateAndWhatCanBeDone", "note": "news that are none"},
+    {"name": "m2_close_takes_the_tab_on_screen", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTabRow.swift",
+     "old": "        case .close: pressClose(tab)", "new": "        case .close: pressClose(session.shown)",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testTheMenusSayWhatCanBeDone", "note": "another search is closed than the one that was clicked"},
+    {"name": "m3_the_row_pushes_the_results_out", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabView.swift",
+     "old": " / scale - 1 - ProcessLabTabRow.height(session))", "new": " / scale - 1)",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testTheRowTakesNothingFromTheResultsOfASmallWindow", "note": "the results of a small window lose a row"},
+    {"name": "m4_the_end_is_said_while_the_window_is_hidden", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTabRow.swift",
+     "old": "if isVisible { announceTab(", "new": "do { announceTab(",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testTheEndOfAHiddenSearchIsSaidOnceAndNotWhileTheWindowIsHidden", "note": "VoiceOver speaks of a window that is not there"},
+    {"name": "m5_a_plain_t_makes_a_tab", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTabRow.swift",
+     "old": "held == .command || held == [.command, .shift],", "new": "held.isSubset(of: [.command, .shift]),",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testTheKeysOfTheTabs", "note": "a letter typed into a field is taken"},
+    {"name": "m6_what_was_typed_is_in_the_tip", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTabLook.swift",
+     "old": "TabLook(number: tab.number, name: tab.name, hint: tab.hint,", "new": "TabLook(number: tab.number, name: tab.name, hint: tab.hint + tab.panel.fields.value,",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testWhatWasTypedStandsOnlyInItsFields", "note": "a password on the screen"},
+    {"name": "m7_a_name_is_not_cleaned", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTab.swift",
+     "old": "let new = LabText.clean(typed, most: Self.longestName)", "new": "let new = typed",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testANameIsKeptByReturnOnlyAndCleaned", "note": "signs that turn the text around stand in the row"},
+    {"name": "m8_a_cell_still_takes_keys_after_a_switch", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHitsTable.swift",
+     "old": "        if now.cell.label.currentEditor() != nil { window?.makeFirstResponder(table) }\n        (now.cell.label.isEditable, now.cell.label.isSelectable) = (false, false)\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabTabRowTests/testAValueTypedOverIsWrittenOnlyAfterReturnAndOnlyForItsTab", "note": "what is typed there is lost without a sign"}
+  ]
+}
