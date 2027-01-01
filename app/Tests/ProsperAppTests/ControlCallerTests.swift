@@ -151,7 +151,10 @@ final class ControlCallerTests: XCTestCase {
         Darwin.close(first)
         let before = files()
         var open: [Int32] = [], stolen = 0, right: UInt64 = 0
-        for round in 0..<200 {
+        // On a busy Mac many callers are gone before the server looks at them: then it takes more of them.
+        var round = -1
+        while round < 199 || log.started.count <= 100 && round < 1_999 {
+            round += 1
             let fd = try ask(path, "ends", "\(round)", 3)
             try await Task.sleep(for: .microseconds(round * 53 % 6000))
             Darwin.close(fd)
