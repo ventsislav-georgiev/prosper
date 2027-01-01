@@ -1,0 +1,15 @@
+{
+ "entry": 3534,
+ "filter": "AgentIslandControlsTests/testTheBoundIsAnIdleBoundThatOutputRestarts|AgentIslandControlsTests/testTheCeilingEndsAJobThatNeverStopsWriting",
+ "mutants": [
+  {"name": "m1_output_does_not_restart_the_bound", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "                self.lock.withLock { job.lastOutput = self.clock.now() }\n", "new": "",
+   "expect": "killed", "filter": "AgentIslandControlsTests/testTheBoundIsAnIdleBoundThatOutputRestarts"},
+  {"name": "m2_the_signal_comes_twice", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "guard !job.signalled, !job.exited,", "new": "guard !job.exited,",
+   "expect": "killed", "filter": "AgentIslandControlsTests/testTheBoundIsAnIdleBoundThatOutputRestarts", "note": "the row's signal is a recorder, never a real process"},
+  {"name": "m3_the_ceiling_is_not_heard", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "else { return self.cancel(job, .ceiling(self.ceiling)) }", "new": "else { return }",
+   "expect": "killed", "filter": "AgentIslandControlsTests/testTheCeilingEndsAJobThatNeverStopsWriting"}
+ ]
+}

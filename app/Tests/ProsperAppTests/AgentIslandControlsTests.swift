@@ -6,6 +6,28 @@ import XCTest
 @testable import ProsperAgentPool
 @testable import ProsperDCH
 
+/// #3534: a clock for DchActionRunner that stands still until the test steps it. What is due runs on the test's thread,
+/// in order and each at its own time, so when `step` returns every limit up to then has been heard.
+final class SteppedActionClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = DispatchTime(uptimeNanoseconds: 1_000_000_000_000), waiting: [(due: DispatchTime, body: @Sendable () -> Void)] = []
+
+    var clock: DchActionClock {
+        DchActionClock(now: { self.lock.withLock { self.time } }, at: { due, body in self.lock.withLock { self.waiting.append((due, body)) } })
+    }
+
+    func step(_ seconds: TimeInterval) {
+        let end = lock.withLock { time + seconds }
+        while let next = lock.withLock({ () -> (@Sendable () -> Void)? in
+            guard let i = waiting.indices.min(by: { waiting[$0].due < waiting[$1].due }), waiting[i].due <= end else { return nil }
+            let first = waiting.remove(at: i)
+            time = max(time, first.due)
+            return first.body
+        }) { next() }
+        lock.withLock { time = end }
+    }
+}
+
 /// #578 Agent Island session controls, phase 1a: the control binary choice,
 /// `--history --json`, Resume and the long-verb runner. No test runs a real dch:
 /// processes are fakes, /bin/sh, or a script under tempDir().
@@ -984,10 +1006,14 @@ final class AgentIslandControlsTests: XCTestCase {
         let launched = DispatchSemaphore(value: 0)
         /// #1586: the launch has begun (before `pidGate`): past the runner's #1104 cancelled-before-launch check.
         let entered = DispatchSemaphore(value: 0)
+        private var write: (@Sendable (Data) -> Void)?
 
-        func runner(bound: TimeInterval = 60) -> DchActionRunner {
-            DchActionRunner(bound: bound, launch: { path, args, env, cwd, onPid, onOutput in
-                self.lock.withLock { self.launches.append((path, args, env["DCH_SOCKET_DIR"], cwd)); self.envs.append(env) }
+        func runner(bound: TimeInterval = 60, ceiling: TimeInterval = DchActionRunner.ceiling, clock: DchActionClock = .live) -> DchActionRunner {
+            DchActionRunner(bound: bound, ceiling: ceiling, clock: clock, launch: { path, args, env, cwd, onPid, onOutput in
+                self.lock.withLock {
+                    self.launches.append((path, args, env["DCH_SOCKET_DIR"], cwd)); self.envs.append(env)
+                    self.write = onOutput
+                }
                 self.entered.signal()
                 self.pidGate?.wait()
                 onPid(4242)
@@ -995,11 +1021,17 @@ final class AgentIslandControlsTests: XCTestCase {
                 if !early.isEmpty { onOutput(early) }
                 self.launched.signal()
                 self.release.wait()
-                let out = self.lock.withLock { Data(self.output.utf8) }
+                let out = self.lock.withLock { () -> Data in
+                    self.write = nil
+                    return Data(self.output.utf8)
+                }
                 onOutput(out)
                 return self.lock.withLock { (self.status, early + out) }
             }, signal: { pid in self.lock.withLock { self.signals.append(pid) } })
         }
+
+        /// #3534: a line of the last launch, between `launched` and `release`; the runner has read it on return.
+        func say(_ line: String) { lock.withLock { write }?(Data((line + "\n").utf8)) }
 
         var args: [[String]] { lock.withLock { launches.map(\.args) } }
         var sent: [pid_t] { lock.withLock { signals } }
@@ -1091,17 +1123,17 @@ final class AgentIslandControlsTests: XCTestCase {
     /// The bound expiring and two cancels send exactly one SIGTERM, then the
     /// runner waits for the process; it stays busy until it exits.
     func testCancelSendsExactlyOneSIGTERMThenWaits() {
-        let f = FakeProc(), runner = f.runner(bound: 0.2), res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
+        let clock = SteppedActionClock(), f = FakeProc(), runner = f.runner(bound: 60, clock: clock.clock), res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
         f.status = 143
         f.output = "a: stopping\n"
         XCTAssertTrue(runner.start(k, path: "/fake/dch", args: ["--revive", "a"], env: { [:] }, done: res.add))
         XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
         runner.cancel(k)
         runner.cancel(k)
-        Thread.sleep(forTimeInterval: 0.5)   // the bound has expired too
+        clock.step(60)   // the bound has expired too
         XCTAssertEqual(f.sent, [4242], "one SIGTERM, to the recorded pid")
         XCTAssertTrue(runner.isBusy(k), "still waiting for it to exit")
-        XCTAssertEqual(res.done.wait(timeout: .now() + 0.2), .timedOut, "no result before it exits")
+        XCTAssertEqual(res.all, [], "no result before it exits")
         f.release.signal()
         XCTAssertEqual(res.done.wait(timeout: .now() + 5), .success)
         XCTAssertEqual(res.all, [DchActionResult(status: 143, text: ["a: stopping"], stopped: true, cancelledBy: .asked)])
@@ -1112,50 +1144,43 @@ final class AgentIslandControlsTests: XCTestCase {
     /// A job that finished before its bound: the bound's timer signals nothing
     /// (the pid is reaped and may belong to another process by then).
     func testAFinishedJobIsNeverSignalledByItsBound() {
-        let f = FakeProc(), runner = f.runner(bound: 0.3), res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
+        let clock = SteppedActionClock(), f = FakeProc(), runner = f.runner(bound: 60, clock: clock.clock), res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
         XCTAssertTrue(runner.start(k, path: "/fake/dch", args: [], env: { [:] }, done: res.add))
         XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
         f.release.signal()
         XCTAssertEqual(res.done.wait(timeout: .now() + 5), .success)
-        Thread.sleep(forTimeInterval: 0.6)   // past the bound
+        clock.step(120)   // past the bound
         XCTAssertEqual(f.sent, [])
+        XCTAssertFalse(runner.isBusy(k), "the runner was there to hear it")
         XCTAssertEqual(res.all.map(\.stopped), [false])
     }
 
     /// #672: the bound is an idle bound. A job that writes a line every bound/2
-    /// runs past 2x the bound unsignalled; a silent one gets its one SIGTERM at it.
+    /// runs past 2x the bound unsignalled; once silent it gets its one SIGTERM at it.
+    /// #3534: on a stepped clock, so a Mac that stalls changes nothing.
     func testTheBoundIsAnIdleBoundThatOutputRestarts() {
-        let bound: TimeInterval = 0.6, res = Results(), sent = Results()
-        let release = DispatchSemaphore(value: 0)
-        let runner = DchActionRunner(bound: bound, launch: { _, args, _, _, onPid, onOutput in
-            onPid(4242)
-            if args == ["talk"] {
-                for i in 0..<5 {   // 1.5 s, 2.5x the bound
-                    Thread.sleep(forTimeInterval: bound / 2)
-                    onOutput(Data("a: step \(i)\n".utf8))
-                }
-            } else {
-                release.wait()
-            }
-            return (0, Data())
-        }, signal: { _ in sent.add(DchActionResult(status: 15, text: [])) })
-        let start = Date()
-        XCTAssertTrue(runner.start(AgentSessionKey(dir: "/d", name: "a"), path: "/fake/dch", args: ["talk"],
-                                   env: { [:] }, done: res.add))
+        let bound: TimeInterval = 60, clock = SteppedActionClock(), f = FakeProc(), runner = f.runner(bound: bound, clock: clock.clock)
+        let res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
+        XCTAssertTrue(runner.start(k, path: "/fake/dch", args: ["talk"], env: { [:] }, done: res.add))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 10), .success)
+        for i in 0..<5 {   // 2.5x the bound
+            clock.step(bound / 2)
+            XCTAssertEqual(f.sent, [], "line \(i): output kept restarting the bound")
+            f.say("a: step \(i)")
+        }
+        clock.step(bound - 0.5)
+        XCTAssertEqual(f.sent, [], "not before the bound")
+        clock.step(0.5)
+        XCTAssertEqual(f.sent, [4242], "a silent job is signalled at the bound")
+        clock.step(bound)
+        XCTAssertEqual(f.sent, [4242], "a second silence sends nothing")
+        clock.step(DchActionRunner.ceiling)
+        XCTAssertEqual(f.sent, [4242], "nor does the ceiling: exactly one SIGTERM")
+        XCTAssertTrue(runner.isBusy(k), "still waiting for it to exit")
+        f.release.signal()
         XCTAssertEqual(res.done.wait(timeout: .now() + 10), .success)
-        XCTAssertGreaterThan(Date().timeIntervalSince(start), 2 * bound)
-        XCTAssertEqual(sent.all, [], "output kept restarting the bound")
-        XCTAssertEqual(res.all.map(\.stopped), [false])
-
-        let quiet = AgentSessionKey(dir: "/d", name: "b"), t0 = Date()
-        XCTAssertTrue(runner.start(quiet, path: "/fake/dch", args: ["quiet"], env: { [:] }, done: res.add))
-        XCTAssertEqual(sent.done.wait(timeout: .now() + 10), .success, "a silent job is signalled")
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(t0), bound * 0.9, "not before the bound")
-        XCTAssertLessThan(Date().timeIntervalSince(t0), bound * 1.8, "at the bound, not after a second silence")
-        XCTAssertEqual(sent.done.wait(timeout: .now() + 2 * bound), .timedOut, "exactly one SIGTERM")
-        release.signal()
-        XCTAssertEqual(res.done.wait(timeout: .now() + 5), .success)
-        XCTAssertEqual(res.all.map(\.stopped), [false, true])
+        XCTAssertEqual(res.all.map(\.stopped), [true])
+        XCTAssertEqual(res.all.map(\.cancelledBy), [.silence(bound)])
     }
 
     /// Cancelled before the pid was known: the one SIGTERM goes when it is.
@@ -1187,10 +1212,12 @@ final class AgentIslandControlsTests: XCTestCase {
                                  args: ["-c", "echo 'a: revived'; echo 'dch: refused' >&2; exit 3"], env: { [:] }, done: res.add))
         XCTAssertEqual(res.done.wait(timeout: .now() + 10), .success)
         XCTAssertEqual(res.all, [DchActionResult(status: 3, text: ["a: revived", "dch: refused"])])
-        let slow = DchActionRunner(bound: 2)   // room for sh to set its trap under load
+        let clock = SteppedActionClock(), started = DispatchSemaphore(value: 0), slow = DchActionRunner(bound: 2, clock: clock.clock)
         XCTAssertTrue(slow.start(AgentSessionKey(dir: "/d", name: "b"), path: "/bin/sh",
                                  args: ["-c", "trap 'echo got term; exit 7' TERM; echo started; while :; do /bin/sleep 0.1; done"],
-                                 env: { [:] }, done: res.add))
+                                 env: { [:] }, onLine: { if $0 == "started" { started.signal() } }, done: res.add))
+        XCTAssertEqual(started.wait(timeout: .now() + 30), .success, "the trap is set")
+        clock.step(2)
         XCTAssertEqual(res.done.wait(timeout: .now() + 10), .success)
         XCTAssertEqual(res.all.last, DchActionResult(status: 7, text: ["started", "got term"], stopped: true, cancelledBy: .silence(2)),
                        "SIGTERM (not SIGKILL): the child's trap ran and its exit code came back")
@@ -3054,14 +3081,13 @@ final class AgentIslandControlsTests: XCTestCase {
 
     /// A job's own bound wins over the runner's.
     func testPerJobBoundOverridesTheRunners() {
-        let f = FakeProc(), runner = f.runner(bound: 60), res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
-        XCTAssertTrue(runner.start(k, path: "/fake/dch", args: [], bound: 0.2, env: { [:] }, done: res.add))
+        let clock = SteppedActionClock(), f = FakeProc(), runner = f.runner(bound: 60, clock: clock.clock), res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
+        XCTAssertTrue(runner.start(k, path: "/fake/dch", args: [], bound: 20, env: { [:] }, done: res.add))
         XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
-        // The job's own 0.2 s bound sends the SIGTERM; wait for it, up to the old 0.5 s pause.
-        let sentBy = Date().addingTimeInterval(0.5)
-        while f.sent.isEmpty && Date() < sentBy { usleep(2000) }
-        XCTAssertFalse(f.sent.isEmpty, "the per-job bound sent no SIGTERM within 0.5 s")
-        XCTAssertEqual(f.sent, [4242])
+        clock.step(19)
+        XCTAssertEqual(f.sent, [])
+        clock.step(1)
+        XCTAssertEqual(f.sent, [4242], "at the job's own 20 s")
         f.release.signal()
         XCTAssertEqual(res.done.wait(timeout: .now() + 5), .success)
     }
@@ -7514,24 +7540,27 @@ extension AgentIslandControlsTests {
     /// #990 (QA #512 INFO-1): a dch that never stops writing ends at the absolute ceiling, through the
     /// idle bound's own cancel: one SIGTERM, the result stopped, the row's cancelled text.
     func testTheCeilingEndsAJobThatNeverStopsWriting() {
-        let sent = Results(), res = Results(), term = DispatchSemaphore(value: 0)
-        // The idle bound (60 s) never runs out here; only the ceiling can end the job.
-        let runner = DchActionRunner(bound: 60, ceiling: 0.2, launch: { _, _, _, _, onPid, onOutput in
-            onPid(4242)
-            for i in 0..<200 {   // a line every 0.05 s until signalled; the 10 s cap only ends a broken ceiling
-                if term.wait(timeout: .now() + 0.05) == .success { break }
-                onOutput(Data("a: step \(i)\n".utf8))
-            }
-            return (0, Data())
-        }, signal: { _ in sent.add(DchActionResult(status: 15, text: [])); term.signal() })
-        XCTAssertTrue(runner.start(AgentSessionKey(dir: "/d", name: "a"), path: "/fake/dch", args: ["talk"],
-                                   env: { [:] }, done: res.add))
-        XCTAssertEqual(res.done.wait(timeout: .now() + 15), .success)
-        XCTAssertEqual(sent.all.count, 1, "exactly one SIGTERM: only the ceiling sends it")
+        let clock = SteppedActionClock(), f = FakeProc(), runner = f.runner(bound: 60, ceiling: 200, clock: clock.clock)
+        let res = Results(), k = AgentSessionKey(dir: "/d", name: "a")
+        XCTAssertTrue(runner.start(k, path: "/fake/dch", args: ["talk"], env: { [:] }, done: res.add))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 10), .success)
+        // A line every half bound: the idle bound never runs out here; only the ceiling can end the job.
+        for i in 0..<6 {
+            clock.step(30)
+            f.say("a: step \(i)")
+        }
+        clock.step(19.5)
+        XCTAssertEqual(f.sent, [], "180 s of lines and not yet the ceiling")
+        clock.step(0.5)
+        XCTAssertEqual(f.sent, [4242], "the ceiling, counted from the start")
+        clock.step(60)
+        XCTAssertEqual(f.sent, [4242], "exactly one SIGTERM: the bound that runs out next sends none")
+        f.release.signal()
+        XCTAssertEqual(res.done.wait(timeout: .now() + 10), .success)
         XCTAssertEqual(res.all.map(\.stopped), [true])
-        XCTAssertEqual(res.all.map(\.cancelledBy), [.ceiling(0.2)], "#2813: not the silence limit")
+        XCTAssertEqual(res.all.map(\.cancelledBy), [.ceiling(200)], "#2813: not the silence limit")
         if let r = res.all.last {
-            XCTAssertEqual(AgentIsland.rowText(r, name: "a", .restart), "Restart cancelled after 0 h", "the 0.2 s that applied")
+            XCTAssertEqual(AgentIsland.rowText(r, name: "a", .restart), "Restart cancelled after 0 h", "the 200 s that applied")
         }
         XCTAssertEqual(DchActionRunner.ceiling, 3600)
     }

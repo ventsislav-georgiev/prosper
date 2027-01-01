@@ -1829,6 +1829,14 @@ extension AgentIsland {
     }
 }
 
+/// #3534: where DchActionRunner reads the time and leaves its limits; a test gives one it steps itself.
+struct DchActionClock: Sendable {
+    var now: @Sendable () -> DispatchTime
+    var at: @Sendable (_ due: DispatchTime, _ body: @escaping @Sendable () -> Void) -> Void
+
+    static let live = DchActionClock(now: { .now() }, at: { DispatchQueue.global(qos: .utility).asyncAfter(deadline: $0, execute: $1) })
+}
+
 /// #578: runs the long dch verbs, one per row at a time, off main. The verb is
 /// just its args: Resume, Restart and New session (#579), Stop (#580). `key.name == ""`
 /// stands for a whole socket dir (`--revive --all`, Restart all, Stop all): it and
@@ -1874,11 +1882,12 @@ final class DchActionRunner: @unchecked Sendable {
         var cancelled = false
         var cause: DchCancelCause?   // #2813: the first cancel's
         var signalled = false
-        var lastOutput = DispatchTime.now()   // #672: the idle bound counts from here
+        var lastOutput: DispatchTime   // #672: the idle bound counts from here
         var killed: Set<String> = []   // #750: DchActionResult.killed
         var waiting: Set<String> = []   // #2812: the sessions whose newest line is the phase "queued"
         var queued = false   // #2812: one was, at least once
         var idleOff = false   // #2812: the idle bound ran out while one waited; the line that ends the last wait re-arms it
+        init(at now: DispatchTime) { lastOutput = now }
     }
 
     private let lock = NSLock()
@@ -1895,19 +1904,21 @@ final class DchActionRunner: @unchecked Sendable {
     private let bound: TimeInterval
     private let ceiling: TimeInterval
     private let queuedCeiling: TimeInterval
+    private let clock: DchActionClock
     private let launch: LaunchExit
     /// #3304: the version of the dch at a path, for a --revive of a name with ":" (DchHere.call).
     private let version: @Sendable (String) -> [Int]?
     private let signal: @Sendable (pid_t) -> Void
 
     init(bound: TimeInterval = DchActionRunner.bound, ceiling: TimeInterval = DchActionRunner.ceiling,
-         queuedCeiling: TimeInterval = DchActionRunner.queuedCeiling,
+         queuedCeiling: TimeInterval = DchActionRunner.queuedCeiling, clock: DchActionClock = .live,
          launch: Launch? = nil, launchExit: LaunchExit? = nil,
          version: @escaping @Sendable (String) -> [Int]? = { NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion($0) : nil },
          signal: @escaping @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGTERM) }) {
         self.bound = bound
         self.ceiling = ceiling
         self.queuedCeiling = queuedCeiling
+        self.clock = clock
         self.version = version
         // A `launch` seam never reports an exit: its job is reaped when it returns, as before #1380.
         if let launchExit {
@@ -1964,7 +1975,7 @@ final class DchActionRunner: @unchecked Sendable {
                env: @escaping @Sendable () -> [String: String], onLine: (@Sendable (String) -> Void)? = nil,
                prepare: (@Sendable () -> (args: [String]?, out: Data))? = nil,
                done: @escaping @Sendable (DchActionResult) -> Void) -> Bool {
-        let job = Job(), keys: Set<AgentSessionKey> = kill ? [key] : Set([key] + [alias].compactMap { $0 })
+        let job = Job(at: clock.now()), keys: Set<AgentSessionKey> = kill ? [key] : Set([key] + [alias].compactMap { $0 })
         guard lock.withLock({ () -> Bool in
             guard !(kill ? killConflicts(key) : keys.contains { conflicts($0) || held.contains($0) }) else { return false }
             guard kill || !rows.contains(where: { held.contains(AgentSessionKey(dir: key.dir, name: $0)) }) else { return false }
@@ -1981,7 +1992,7 @@ final class DchActionRunner: @unchecked Sendable {
             // #1104: a job cancelled while `prepare` ran launches nothing and reads cancelled; the idle bound
             // counts from the launch, so prepare's own time (a Message's screen reads) is not the say's.
             let go = lock.withLock { () -> Bool in
-                job.lastOutput = .now()
+                job.lastOutput = self.clock.now()
                 return !job.cancelled
             }
             // #3298, #3304: a name with ":" stays on this Mac
@@ -1994,7 +2005,7 @@ final class DchActionRunner: @unchecked Sendable {
                 }
                 if let late { self.signal(late) }
             }, { chunk in
-                self.lock.withLock { job.lastOutput = .now() }
+                self.lock.withLock { job.lastOutput = self.clock.now() }
                 queue.add(chunk)
                 lines.add(chunk)
             }, { self.lock.withLock { job.exited = true } }) } ?? (status: 0, out: Data())
@@ -2037,11 +2048,11 @@ final class DchActionRunner: @unchecked Sendable {
         arm(job, bound: limit)
         // #990: the same one-SIGTERM cancel as the idle bound; after the reap it signals nothing.
         // #2812: a job that has printed "queued" by then ends at queuedCeiling instead.
-        let begun = DispatchTime.now(), late = begun + queuedCeiling
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: begun + ceiling) { [weak self] in
+        let begun = clock.now(), late = begun + queuedCeiling
+        clock.at(begun + ceiling) { [weak self] in
             guard let self else { return }
             guard self.lock.withLock({ job.queued }) else { return self.cancel(job, .ceiling(self.ceiling)) }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: late) { [weak self, limit = self.queuedCeiling] in self?.cancel(job, .ceiling(limit)) }
+            self.clock.at(late) { [weak self, limit = self.queuedCeiling] in self?.cancel(job, .ceiling(limit)) }
         }
         return true
     }
@@ -2071,7 +2082,7 @@ final class DchActionRunner: @unchecked Sendable {
     /// #2812: while a session waits in the queue it does neither; noteQueue re-arms it.
     private func arm(_ job: Job, bound: TimeInterval) {
         let due = lock.withLock { job.lastOutput + bound }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: due) { [weak self] in
+        clock.at(due) { [weak self] in
             guard let self else { return }
             let (off, more) = self.lock.withLock { () -> (Bool, Bool) in
                 job.idleOff = !job.waiting.isEmpty
