@@ -73,6 +73,22 @@
    "new": "NSApplication.willTerminateNotification, nil) { [weak self] in _ = self }",
    "filter": "ProcessBytesSaveTests/testEachEndInEachStepLeavesTheOldFileAndNothingElse",
    "expect": "killed"
+  },
+  {
+   "name": "the-key-of-a-click-is-asked-for",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "        guard event.type == .keyDown else { return false }   // first",
+   "new": "        guard event.keyCode != 9_999, event.type == .keyDown else { return false }   // first",
+   "filter": "ProcessBytesSaveTests/testAClickIsForTheButtons",
+   "expect": "killed"
+  },
+  {
+   "name": "one-number-of-eight-bytes-is-a-piece",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "let chosen = view.selection, chosen.anchor != chosen.head else { return view.span }",
+   "new": "let chosen = view.selection else { return view.span }",
+   "filter": "ProcessBytesSaveTests/testOneChosenByteIsAPlaceAndNotAPiece",
+   "expect": "killed"
   }
  ]
 }

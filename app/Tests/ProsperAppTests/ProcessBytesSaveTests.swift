@@ -243,6 +243,25 @@ final class ProcessBytesSaveTests: XCTestCase {
         XCTAssertTrue(sheet.firstResponder === sheet.cancel, "the focus is back")
     }
 
+    /// The sheet looks at each event before its buttons get it: one of the mouse is theirs.
+    func testAClickIsForTheButtons() async throws {
+        let (r, model) = try await rig(), sheet = try await asked(r, model)
+        sheet.contentView?.layoutSubtreeIfNeeded()
+        let place = sheet.cancel.convert(NSPoint(x: sheet.cancel.bounds.midX, y: sheet.cancel.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: sheet.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        for type in [.leftMouseDown, .leftMouseUp, .mouseMoved, .leftMouseDragged, .rightMouseDown] as [NSEvent.EventType] {
+            XCTAssertFalse(sheet.takes(try mouse(type)), "\(type.rawValue)")
+        }
+        XCTAssertFalse(r.windows.saves.isEmpty, "none of them answered")
+        NSApplication.shared.postEvent(try mouse(.leftMouseUp), atStart: true)   // the button waits for it in this program's own line
+        sheet.sendEvent(try mouse(.leftMouseDown))
+        XCTAssertTrue(r.windows.saves.isEmpty, "a click on Cancel")
+        XCTAssertEqual(r.asked, [])
+    }
+
     func testThereIsNoSaveWithoutTheAccess() async throws {
         let (r, model) = try await rig()
         r.lock?()

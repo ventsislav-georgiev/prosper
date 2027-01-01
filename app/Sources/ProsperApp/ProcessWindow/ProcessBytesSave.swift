@@ -394,8 +394,9 @@ final class ProcessBytesSaveSheet: NSWindow {
 
     /// false: the key is for what has the focus.
     func takes(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }   // first: AppKit throws for the key code of a click
         let isReturn = event.keyCode == 36 || event.keyCode == 76, isSpace = event.keyCode == 49, isEscape = event.keyCode == 53
-        guard event.type == .keyDown, isReturn || isSpace || isEscape else { return false }
+        guard isReturn || isSpace || isEscape else { return false }
         if event.isARepeat { return true }
         if isEscape || firstResponder === cancel {
             pressCancel()
