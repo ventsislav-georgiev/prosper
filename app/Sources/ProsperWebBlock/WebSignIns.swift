@@ -35,7 +35,7 @@ package enum WebSignInState: String, Sendable, CaseIterable {
 
 /// #3253: what the requests need of the world.
 @MainActor package struct WebSignInSeams {
-    /// The phone rings, once for each request, when its turn comes. The frames and the push are #3254: until then nobody hears it.
+    /// The phone rings, once for each request, when its turn comes (#3254: ChannelClient.ringSignIn).
     package var ring: @MainActor (_ id: String) -> Void = { _ in }
     /// Makes the block of a sign-in and answers with its id; nil: there is none, and nothing is left of it. WebBlockCommands makes
     /// it with its host lists: one without them could go on from the sign-in to anywhere.
@@ -84,6 +84,8 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     package fileprivate(set) var block: String?
     package fileprivate(set) var target: WebSignInTarget?
     package fileprivate(set) var question: WebPasskeyQuestion?
+    /// #3254: the device that opened it, the only one that may go on with it.
+    package fileprivate(set) var device: String?
     /// Of a login: what the phone names it by, and since when.
     package fileprivate(set) var login: String?, since: Date?
     /// When the present state ends by itself. nil: in line, or a login.
@@ -102,6 +104,8 @@ package enum WebSignInState: String, Sendable, CaseIterable {
     /// 5 minutes after "Open", and 3 more.
     fileprivate var soft: ContinuousClock.Instant?, hard: ContinuousClock.Instant?
     fileprivate var answered: UUID?, answers = 0
+    /// #3254: every question that has its answer. The phone may not have heard so and sends it again, also when the page asked once more.
+    fileprivate var taken: Set<UUID> = []
     /// The block that is being opened; `block` once its page is there.
     fileprivate var opening: String?
     /// From the first step of the landing to its end.
@@ -168,7 +172,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     package static let longest = untilOpen + untilQuestion + forQuestion + untilPerson
     /// #3255: whether the frames to the phone (#3254) are in this build. Without them nobody can answer, so Settings shows nothing
     /// of sign-ins.
-    package static let hasPhoneFrames = false
+    package nonisolated static let hasPhoneFrames = false
     /// #3255: the Mac is not told of a confirmed iPhone yet, as only the phone knows what it confirmed (#2945). What tells it
     /// (#3254) answers here, and calls AgentWebPages.shared.signIns.phoneChanged() at each change. Until then: no.
     package static let phoneIsConfirmed: @MainActor @Sendable () -> Bool = { false }
@@ -189,8 +193,9 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     var date: @MainActor () -> Date = { Date() }
     var calendar = Calendar.current
     var nap: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0, tolerance: .seconds(1), clock: .continuous) }
+    /// 26 of 36 letters and digits are 134 random bits. The server takes exactly this form (#2939).
     var newID: @MainActor (_ kind: String) -> String = { kind in
-        kind + String((0..<20).compactMap { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement() })
+        kind + String((0..<26).compactMap { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement() })
     }
 
     /// In the order they were asked for.
@@ -198,6 +203,9 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     private var limits: WebSignInLimits?
     private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var timer: Task<Void, Never>?
+
+    /// How many calls stand in `wait`.
+    var waiting: Int { waiters.count }
 
     init() {}
     deinit { timer?.cancel() }
@@ -396,7 +404,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     package var logins: [WebSignInRequest] { requests.filter { $0.state == .signedIn } }
 
     /// The person tapped "Open". Sent again it answers with the state and opens nothing more.
-    package func open(_ id: String, _ raw: WebSignInTarget.Raw) -> Opened {
+    package func open(_ id: String, _ raw: WebSignInTarget.Raw, by device: String? = nil) -> Opened {
         guard isOn() else {
             endAll()
             return .gone
@@ -409,6 +417,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         do throws(WebSignInTarget.Refusal) { target = try WebSignInTarget(raw, for: request.name) } catch { return .bad(error) }
         let soft = clock() + Self.untilQuestion, hard = soft + Self.forQuestion
         (request.target, request.soft, request.hard, request.until) = (target, soft, hard, soft)
+        request.device = device
         request.sleeps = seams.awake()
         let signIn = WebSignIn(hosts: target.asking, ends: hard, asks: { [weak self, weak request] question in
             guard let self, let request else { return question.refuse() }
@@ -428,10 +437,32 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
         return .state(.page)
     }
 
+    /// #3254: what the phone lists: what is open, in its order, and the logins, with one whose block could not be closed.
+    package func phoneList() -> (open: [WebSignInRequest], logins: [WebSignInRequest]) {
+        tick()
+        return (requests.filter { !$0.state.isOver && $0.state != .signedIn },
+                requests.filter { $0.login != nil && ($0.state == .signedIn || $0.block != nil) })
+    }
+    /// An ended one too, as long as it is kept.
+    package func phoneRequest(_ id: String) -> WebSignInRequest? {
+        tick()
+        return requests.first { $0.id == id }
+    }
+    /// When its state ends by itself. nil: it is in line, or over.
+    package func ends(_ request: WebSignInRequest) -> Date? {
+        let end = request.state == .signedIn ? request.used + Self.unused : request.until
+        return end.map { date().addingTimeInterval(($0 - clock()) / .seconds(1)) }
+    }
+    /// The phone has not opened it and may still: only then it rings.
+    package func rings(_ id: String) -> Bool {
+        tick()
+        return current.map { $0.id == id && $0.state == .waiting } ?? false
+    }
+
     /// Sent again it gives the same answer, until the request itself ends.
     package func answer(_ id: String, _ question: UUID, _ raw: PasskeyAnswer.Raw) -> WebPasskeyQuestion.Taken {
         guard let request = requests.first(where: { $0.id == id }), !request.state.isOver else { return .gone }
-        if request.answered == question { return .taken }
+        if request.taken.contains(question) { return .taken }
         guard let open = request.question, open.id == question else { return .gone }
         return open.answer(raw)
     }
@@ -552,6 +583,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
             (request.answered, request.last) = (id, request.last ?? now + Self.untilPerson)
             limits(request)
             request.answers += 1
+            request.taken.insert(id)
             turn(request, .sent)
             if let block = request.block ?? request.opening {
                 seams.sight(block)

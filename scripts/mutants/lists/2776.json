@@ -356,7 +356,7 @@
     {
       "name": "outbox_new_client_id",
       "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
-      "old": "\"client_id\": head.clientID,",
+      "old": "\"client_id\": item.clientID,",
       "new": "\"client_id\": UUID().uuidString,",
       "expect": "killed"
     },

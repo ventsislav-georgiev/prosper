@@ -41,7 +41,8 @@ Prosper only (#3274). `dch serve` has no such port and never sends `tls`. 8771 s
 
 - **Same server, same bytes.** 8772 is a second listener on the same address. Framing, `ops`, limits, TCP options, the
   peer range and the owner check are those of 8771, and a refused peer is closed before a TLS handshake. The two listeners
-  come and go each for itself: either can be up without the other.
+  come and go each for itself: either can be up without the other. One exception (#3254): the word `signin_passkey` and its frame
+  [0x36](#0x36-signin-gate-signin_passkey) are on 8772 alone.
 - **TLS 1.3 only**, both as the lowest and the highest version. The server offers no session resumption and no tickets,
   has early data off, and asks for no client certificate.
 - **The Mac's own key.** The server shows one self-signed certificate around a P-256 key that stays on this Mac. Its
@@ -124,6 +125,8 @@ the key `tls` ignores it, as any unknown key.
 - **1.1 amendment, 2026-12-30** (Prosper #3334, with dch #979, #981, #982): `ctl-tell` (`--tell`, a text into a session's own
   inbox, once per id), `ctl-interrupt` (`--interrupt`, one Escape, never into an open prompt) and `xray-recent` (`--recent` on
   `--xray`). Prosper serves them as `dch serve` 1.315.0 and 1.316.0. Still `proto` `"1.1"`: new `ops` names.
+- **1.1 amendment, 2026-12-31** (Prosper #3254): [0x36 signIn](#0x36-signin-gate-signin_passkey) and its word `signin_passkey`, on port 8772
+  only; no build lists it yet. Still `proto` `"1.1"`: a new frame and a new `ops` name.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -168,7 +171,7 @@ Every frame, in both directions:
   frame), gets `0x13 {"message": "frame too large"}` and a close, on the header alone, from both
   servers: `dch serve` (RF_CTRL_MAX, v1.99.0 rframe.h:21, rframe.c:134-141 and :189-190,
   serve.c:1933-1938) and Prosper since #1136 (`maxControlFrame`). A length of exactly 64 KiB is
-  read. 0x10 data and the Mac-only frames are bounded only by the receive guard above (Prosper's
+  read. A 0x36 on 8772 has the same limit, with the code `too_large` (#3254). 0x10 data and the other Mac-only frames are bounded only by the receive guard above (Prosper's
   `maxRequestFrame`).
 
 ## Connections
@@ -331,6 +334,7 @@ Prosper's ops and their frames:
 | `ctl-interrupt` | 0x30 with `--interrupt` | dch serve 1.316.0+; Prosper with dch 1.316.0 or later (#3334) |
 | `xray-recent` | 0x30 with `--xray … --recent` | dch serve 1.316.0+; Prosper with `xray` and dch 1.316.0 or later, never with a dch shim (#3334) |
 | `ctl-groups` | 0x30 with `--group-rename`, `--group-edit` | dch serve: never; Prosper beside `ctl` and only with `create`, whatever its dch (#3311) |
+| `signin_passkey` | 0x36 | dch serve: never; Prosper on 8772 only, in a build with the frame and while the Mac has its key (#3254) |
 
 ## Core subset and Mac-only frames
 
@@ -362,7 +366,7 @@ A **dch server** serves the core subset; everything else is Mac-only and absent 
 | 0x34 | ctlCancel | C→S | yes (1.1) | `ctl-cancel` |
 | 0x38 | ctlStdin | C→S | yes (1.1) | `ctl-stdin`, `ctl-put` or `ctl-tell` |
 | 0x0a | putClipboard | C→S | no (Mac) | `paste_image` (or `server` `"prosper"`/absent) |
-| 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f | see below | | no (Mac) | per `ops` |
+| 0x0b-0x0f, 0x15-0x17, 0x1a-0x1f, 0x20-0x2d, 0x2f, 0x36 (0x37 kept free) | see below | | no (Mac) | per `ops` |
 
 ## Core frames
 
@@ -976,6 +980,7 @@ bytes as an image (see [M11](#known-gaps)); its gate is `paste_image` or a Prosp
 | 0x1f | chat | `{model?, messages: [{role, content}], max_tokens?}` | 0x20 `{text}` deltas, then 0x21 `{stop}` | `chat` |
 | 0x28 | commands | empty or `{}` | 0x2a `[{id, title, subtitle?, ext, argument?, icon?}]` | `commands` |
 | 0x29 | runCommand | `{id, argument?}` | 0x2b `{text, detail?}` | `commands` |
+| 0x36 | signIn | `{"v": 1, "do", …}`, see [below](#0x36-signin-gate-signin_passkey) | 0x14 `{v, …}`, or 0x13 `{message, code, why?}` | `signin_passkey`, on 8772 only |
 
 #### 0x2f groupsSync limits (#1756)
 
@@ -1015,6 +1020,59 @@ Each socket dir runs its own `--all`: a dir that exited non-zero with no failed 
 answer the 0x13 even beside such lines, its summary ending in that dir's `failed: dch: …` or `failed (exit N)`
 (`1 resumed (1 resume message not sent), failed (exit 2)`; Prosper #951, an ok before). A client that
 ignores `message` still gets the right names.
+
+#### 0x36 signIn (gate: `signin_passkey`)
+
+Prosper #3254, on [port 8772](#port-8772-the-same-frames-inside-tls) only. A sign-in with a passkey that an agent on the Mac asked
+for, answered on the person's iPhone: the phone opens the page's target, gets the question of the page, asks the person, and sends
+the answer. 0x37 is kept free for it; dch keeps both types free.
+
+**When to send it.** Only when `signin_passkey` is in the `ops` of the 0x18 that came on this very connection to 8772. On 8771, on a
+Prosper without the word and on a `dch serve` the frame is dropped **without an answer**, so a client also gives every request a time
+limit of its own: 25 s for a `wait`, 10 s for the others. No build lists the word yet.
+
+**Who gets an answer.** Only the iPhone the person let in, and only while the person has the switch on. Everybody else on 8772 gets the
+code `off` for whatever they send, a request or not: other devices of the same user, and a device the Mac could not look up
+in the tailnet.
+
+**Request:** `{"v": 1, "do": string, …}`, at most 64 KiB. A longer length prefix gets the code `too_large` and a close, on the header
+alone. `v` is looked at before `do`: a higher one gets `version`. Unknown keys are ignored; a missing key or a wrong type gets
+`bad_request`. Bytes are base64url without `=`. One request at a time on a connection; a second one gets
+`0x13 {"message": "busy with an earlier request"}`. No refusal but `too_large` closes the connection.
+
+| `do` | Keys | Reply (0x14, always with `"v": 1`) |
+|------|------|-------|
+| `list` | | `{on: true, requests: [{id, kind: "passkey", target, session, asked, state, until?}], logins: [{id, target, session, state, since, until?}]}`: the open requests, the one whose turn it is first, and what is signed in |
+| `open` | `id`, `target: {name, start, sites, signin, parts, strict}` | the state. The target as the phone holds it; all six keys. Sent again: the same reply, no second page |
+| `wait` | `id`, `seen?` (the last `n`) | the state, with `question` while one is open: at once when `n` is not `seen` or the request is over, else at the next change, at the latest after 20 s |
+| `answer` | `id`, `q`, `key`, `clientDataJSON`, `authenticatorData`, `signature`, `userHandle?` | the state. `userHandle` absent or empty: none |
+| `refuse` | `id`, `quiet?`: `15m` or `day`; or `q` and `why`: `no_passkey` or `not_a_site` | the state. `quiet`: no new request for this target that long |
+| `end` | `login` or `all: true`, exactly one | `{ended, left}`: how many ended, and how many could not be closed and stand in the list still |
+| `switch` | `on: false` | `{on: false}`. `true` gets `bad_request` with `why` `only_off`: only the Mac turns it on |
+| `confirmed` | | kept for the phone's "I checked the key of this Mac"; the code `off` until a later version |
+
+- **The state:** `{id, n, state, until?, person?}`. `n` grows with each change. `until` is when the state runs out, in whole seconds since 1970.
+  `person: true`: the page wants a person at the Mac. `state` is `waiting`, `page`, `question`, `sent` or `signed_in` while it
+  goes on; any other word is an end. A client treats a word it does not know as an end.
+- **The question:** `{q, origin, rpId, challenge, allow, uv: "required", until}`. `allow` holds the ids of the keys the page takes; empty: any.
+  The phone checks `origin` against the sites of its own target before it asks the person.
+- **Again on a new connection.** A phone that slept sends the same `wait` or `answer` again, with the same `id` and `q`. A question that
+  was answered takes the answer again and changes nothing, until the request ends; then it is `gone`.
+- **A refusal** is `0x13 {"message", "code", "why"?}`. `code` is one of these; `why` is one word more, for some:
+
+| `code` | Means |
+|--------|-------|
+| `off` | not for this device, or switched off |
+| `gone` | no such request or question, or it is over |
+| `other_device` | another iPhone opened it |
+| `busy` | another request has its turn |
+| `too_large` | over 64 KiB; the connection closes |
+| `bad_request` | not a request, a target or an answer this version takes |
+| `version` | a `v` this version does not know |
+
+- **The push.** When a request's turn comes the Mac posts it once to the relay (`kind` `signin`), with nothing but
+  `{"for": id, "origin_ts": seconds}`. It says that something waits; what, the phone reads with `list`. Without a push the
+  request is in the list all the same.
 
 A clipboardUpload, a chat and a watch each need a connection of their own; such a connection
 never attaches. A 0x23 or 0x1f on an attached connection gets 0x13
@@ -1084,6 +1142,10 @@ then 0x33 with dch's exit; 45 is run only from the owner's device, as any runner
 the FIN; 47 a 0x34 during `--xray <name> --follow --json` gets `{"exit":2,"why":"cancel"}` byte for
 byte, and a second 0x34 is ignored. 44, 45 and 47 need `create` too (47 `ctl-cancel` as well) and are
 mutating; each cleanup kills its `golden-1562-<n>`.
+
+48-50 are the 0x36 set (#3254): 48 (`unless_op` `signin_passkey`) a 0x36 where the word is not listed gets no frame, and the
+connection still answers a 0x03; 49 and 50 `requires_op` it: 49 a device that was not let in gets the code `off` for a
+request and for what is none, 50 a length of one byte over 64 KiB gets the code `too_large` and the close.
 
 15 assumes the session runs a shell (dch's default command) that reads input once it has
 started: it is a smoke check of exit and close. A shell whose rc files discard type-ahead, or

@@ -112,9 +112,9 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     private let timerFired: @Sendable () -> Void
     private let log = EngineHost.current.log.logger(category: "DchServer")
     private let lock = NSLock()
-    private var cache: [String: (verdict: Verdict, until: Date)] = [:]
+    private var cache: [String: (verdict: Verdict, node: TailscaleNode?, until: Date)] = [:]
     /// Who waits on the check in flight per address (QA #635 INFO 4).
-    private var waiting: [String: [@Sendable (Verdict) -> Void]] = [:]
+    private var waiting: [String: [@Sendable (Verdict, TailscaleNode?) -> Void]] = [:]
     /// QA #635 r2 N2: the timeout verdict of an address whose lookup outlived its bound, until
     /// that lookup returns. A peer reconnecting meanwhile gets it at once and forks no CLI, so
     /// a hung Tailscale never stacks lookups per address.
@@ -145,20 +145,23 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     /// A whois that answers later is ignored. The production lookup ends within its status calls'
     /// share of the bound (at least `minStatusBound` each) plus whois's bound, and `outlived`
     /// covers that tail.
-    func check(_ ip: String, done: @escaping @Sendable (Verdict) -> Void) {
+    func check(_ ip: String, done: @escaping @Sendable (Verdict) -> Void) { checkNode(ip) { verdict, _ in done(verdict) } }
+
+    /// #3254: the same with the peer's node, from the whois that gave the verdict: only with `owner`, nil with every other one.
+    func checkNode(_ ip: String, done: @escaping @Sendable (Verdict, TailscaleNode?) -> Void) {
         // This Mac's own addresses: a process of any local user can connect from them, and whois
         // would name this Mac, so its owner. Decided with no whois. Loopback is the address gate's:
         // it is never a tailnet peer, so production refuses it before this, and a test lets it
         // through `allowPeer` to be checked like a tailnet peer (dch serve's test-only bypass).
         let own = !ip.hasPrefix("127.") && isLocalAddress(ip)
-        enum Start { case known(Verdict), joined, ask }
+        enum Start { case known(Verdict, TailscaleNode?), joined, ask }
         let start: Start = lock.withLock {
             if let c = cache[ip] {
-                if c.until > now() { return .known(c.verdict) }
+                if c.until > now() { return .known(c.verdict, c.node) }
                 cache[ip] = nil
             }
-            if own { return .known(.thisMac) }
-            if let v = outlived[ip] { return .known(v) }
+            if own { return .known(.thisMac, nil) }
+            if let v = outlived[ip] { return .known(v, nil) }
             // A phone's burst (handshake, watch, attach) asks once: later connections from an
             // address being checked wait for that check.
             // ponytail: per address only, no global cap: N new addresses at once fork N CLIs;
@@ -173,15 +176,15 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
         switch start {
         case .joined:
             return
-        case .known(let v):
-            DispatchQueue.global(qos: .userInitiated).async { self.finish(ip, v, cache: false, only: done) }
+        case .known(let v, let node):
+            DispatchQueue.global(qos: .userInitiated).async { self.finish(ip, v, node, cache: false, only: done) }
             return
         case .ask:
             break
         }
         let claimed = OSAllocatedUnfairLock(initialState: false)
-        let once: @Sendable (Verdict, Bool) -> Void = { v, keep in
-            if claimed.withLock({ let first = !$0; $0 = true; return first }) { self.finish(ip, v, cache: keep, only: nil) }
+        let once: @Sendable (Verdict, TailscaleNode?, Bool) -> Void = { v, node, keep in
+            if claimed.withLock({ let first = !$0; $0 = true; return first }) { self.finish(ip, v, node, cache: keep, only: nil) }
         }
         // All guarded by `lock`: whether `tailscale status` answered, and whether the lookup
         // returned, so whether `outlived` is ours.
@@ -206,16 +209,17 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
                 return lookup.answered
             }
             do {
-                once(Self.decide(try result.get()), true)
+                let answer = try result.get()
+                once(Self.decide(answer), answer.peer, true)
             } catch let e as WhoisUnavailable {
                 // Once status answered, Tailscale is answering: nothing after it is relaxed.
-                once(answered ? .unusable(e.cause) : .unavailable(e.cause), false)
+                once(answered ? .unusable(e.cause) : .unavailable(e.cause), nil, false)
             } catch let e as WhoisUnusable {
-                once(.unusable(e.cause), !e.askAgain)
+                once(.unusable(e.cause), nil, !e.askAgain)
             } catch {
                 // #988: an unforeseen error's text can hold a path: the Settings line gets our sentence, the log the text.
                 self.log.error("dch server: owner check failed: \(String(String(describing: error).prefix(300)), privacy: .private)")
-                once(.unusable("Tailscale's answer couldn't be checked"), true)
+                once(.unusable("Tailscale's answer couldn't be checked"), nil, true)
             }
         }
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
@@ -226,7 +230,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
                 if !lookup.returned { self.outlived[ip] = v }
                 return v
             }
-            once(v, false)
+            once(v, nil, false)
             self.timerFired()
         }
     }
@@ -252,12 +256,13 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     }
 
     /// `only`: the one caller of a cache hit; nil: everyone waiting on this address's check.
-    private func finish(_ ip: String, _ decided: Verdict, cache keep: Bool, only: (@Sendable (Verdict) -> Void)?) {
+    private func finish(_ ip: String, _ decided: Verdict, _ peer: TailscaleNode?, cache keep: Bool, only: (@Sendable (Verdict, TailscaleNode?) -> Void)?) {
         var v = decided
+        let node = decided == .owner ? peer : nil
         if case .unavailable(let cause) = v, allowWhenDown() { v = .unverified(cause) }
         let text = Self.statusText(ip: ip, v)
-        let (fresh, callers): (Bool, [@Sendable (Verdict) -> Void]) = lock.withLock {
-            if keep, v.cacheable { cache[ip] = (v, now() + ttl) }
+        let (fresh, callers): (Bool, [@Sendable (Verdict, TailscaleNode?) -> Void]) = lock.withLock {
+            if keep, v.cacheable { cache[ip] = (v, node, now() + ttl) }
             defer { lastLogged = text }
             return (text != lastLogged, only.map { [$0] } ?? waiting.removeValue(forKey: ip) ?? [])
         }
@@ -269,7 +274,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
             }
         }
         DispatchQueue.main.async { if self.status != text { self.status = text } }
-        callers.forEach { $0(v) }
+        callers.forEach { $0(v, node) }
     }
 
     /// Seconds for user copy, at most one decimal: "0.7", not "0.666667".

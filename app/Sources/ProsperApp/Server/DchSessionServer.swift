@@ -785,18 +785,18 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         }
         // #777: the owner check. The connection is not started until it allows, so a refused
         // peer is cancelled with no byte read, no frame sent and no TLS handshake. It logs and reports its refusals.
-        owner.check(ip) { [weak self] verdict in
+        owner.checkNode(ip) { [weak self] verdict, node in
             guard let self else { conn.cancel(); return }
             self.queue.async {
                 // A check that finishes after stop() must not add a connection stop() never closes.
                 guard verdict.allowed, self.isCurrent(listener, kind) else { conn.cancel(); return }
-                self.admit(conn, from: kind)
+                self.admit(conn, from: kind, node: node)
             }
         }
     }
 
     /// On `queue`, once the owner check allowed the peer.
-    private func admit(_ conn: NWConnection, from kind: DchListenerKind) {
+    private func admit(_ conn: NWConnection, from kind: DchListenerKind, node: TailscaleNode?) {
         let handler = DchConnection(
             conn: conn, listener: kind, queue: queue, log: log,
             onClose: { [weak self] id in
@@ -807,6 +807,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             onAttach: { [weak self] id, name in self?.retireOlderClients(of: name, keep: id) })
         handler.watch = watch
         handler.tlsHash = { [weak self] in self?.tlsHash }
+        handler.node = node
         configure(handler)
         connections[ObjectIdentifier(handler)] = handler
         handler.start()

@@ -1,0 +1,43 @@
+{
+  "id": "49-signin-off",
+  "about": "A device the person did not let in gets the code off for a 0x36, whatever it asks for and also when it is no request, and the connection stays usable. The runner's device is none that was let in.",
+  "requires_op": "signin_passkey",
+  "steps": [
+    {
+      "send": "36 00000013 7b2276223a312c22646f223a226c697374227d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~off"
+        }
+      }
+    },
+    {
+      "send": "36 0000001f 7b2276223a312c22646f223a22737769746368222c226f6e223a747275657d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~off"
+        }
+      }
+    },
+    {
+      "send": "36 00000000"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~off"
+        }
+      }
+    }
+  ]
+}

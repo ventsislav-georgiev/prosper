@@ -29,8 +29,8 @@
   {
    "name": "started_before_the_owner_check",
    "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
-   "old": "        owner.check(ip) { [weak self] verdict in\n",
-   "new": "        conn.start(queue: queue)\n        owner.check(ip) { [weak self] verdict in\n",
+   "old": "        owner.checkNode(ip) { [weak self] verdict, node in\n",
+   "new": "        conn.start(queue: queue)\n        owner.checkNode(ip) { [weak self] verdict, node in\n",
    "filter": "DchTLSListenerTests/testARefusedPeerGetsNotOneByte",
    "expect": "killed"
   },

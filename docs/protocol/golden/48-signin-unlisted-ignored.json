@@ -1,0 +1,21 @@
+{
+  "id": "48-signin-unlisted-ignored",
+  "about": "Where signin_passkey is not in ops (8771, dch serve, a Prosper without it) a 0x36 gets no frame and no close, and the connection stays usable: a client sends it only where the op is listed.",
+  "unless_op": "signin_passkey",
+  "steps": [
+    {
+      "send": "36 00000013 7b2276223a312c22646f223a226c697374227d"
+    },
+    {
+      "expect_quiet": 0.5
+    },
+    {
+      "send": "03 00000000"
+    },
+    {
+      "expect": {
+        "type": "11"
+      }
+    }
+  ]
+}

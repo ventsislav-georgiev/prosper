@@ -1,0 +1,30 @@
+{
+ "entry": 3254,
+ "filter": "PhoneSignInFramesTests",
+ "mutants": [
+    {"name": "m1_unverified_is_let_in", "file": "app/Sources/ProsperApp/Server/DchOwnerCheck.swift",
+     "old": "        let node = decided == .owner ? peer : nil\n", "new": "        let node = peer ?? TailscaleNode(userID: 0, nodeID: \"n\")\n",
+     "expect": "killed", "filter": "PhoneSignInFramesTests/testTheOwnerCheckGivesTheNodeOnlyToAnOwner"},
+    {"name": "m2_the_plain_port_answers", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+     "old": "    static let tlsOnly: Set<UInt8> = [signIn]\n", "new": "    static let tlsOnly: Set<UInt8> = []\n",
+     "expect": "killed", "filter": "PhoneSignInFramesTests/testOnThePlainListenerItIsATypeNobodyKnows"},
+    {"name": "m3_a_repeated_answer_is_gone", "file": "app/Sources/ProsperWebBlock/WebSignIns.swift",
+     "old": "        if request.taken.contains(question) { return .taken }\n", "new": "",
+     "expect": "killed", "filter": "PhoneSignInFramesTests/testAnAnswerSentAgainGivesTheSameUntilTheRequestEnds"},
+    {"name": "m4_the_size_after_parsing", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+     "old": "            if type == DchFrame.signIn, takesSignIn, len > WebSignInFrame.maxSize {", "new": "            if type == DchFrame.signIn, takesSignIn, len > WebSignInFrame.maxSize, buffer.count >= 5 + len {",
+     "expect": "killed", "filter": "PhoneSignInFramesTests/testTheSizeIsLookedAtBeforeTheRequest"},
+    {"name": "m5_a_push_for_one_that_is_over", "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+     "old": "        guard gen == generation, stillWaits() else { return }\n", "new": "        guard gen == generation else { return }\n",
+     "expect": "killed", "filter": "ChannelClientTests/testASignInThatIsOverIsNotPosted"},
+    {"name": "m6_the_phone_turns_it_on", "file": "app/Sources/ProsperWebBlock/WebSignInFrame.swift",
+     "old": "            guard !on else { return .refused(.badRequest, why: \"only_off\") }\n", "new": "            if on { return Self.done([\"on\": true]) }\n",
+     "expect": "killed", "filter": "PhoneSignInFramesTests/testTheSwitchOnlyTurnsOff"},
+    {"name": "m7_the_word_without_a_key", "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+     "old": "            let signs = takesSignIn && tls != nil   // #3254\n", "new": "            let signs = takesSignIn   // #3254\n",
+     "expect": "killed", "filter": "PhoneSignInFramesTests/testTheWordStandsInOpsOnlyWithAKeyOnTheTLSPort"},
+    {"name": "m8_a_node_without_a_record", "file": "app/Sources/ProsperApp/Server/DchSignIn.swift",
+     "old": "        return mayAnswer(node) && isOn()\n", "new": "        return isOn()\n",
+     "expect": "killed", "filter": "PhoneSignInFramesTests/testEverybodyElseGetsOffForEverything"}
+ ]
+}

@@ -14,6 +14,8 @@ import SwiftUI
 
     /// nil: no browser pane was used since the start, or it is off.
     private weak var engine: WebSignIns?
+    /// #3254: for the phone's frames.
+    var requests: WebSignIns? { engine }
 
     // The rows replace these.
     var isConfirmed: @MainActor () -> Bool = WebSignIns.phoneIsConfirmed

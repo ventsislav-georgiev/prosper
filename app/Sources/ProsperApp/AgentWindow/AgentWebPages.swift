@@ -226,6 +226,8 @@ extension AgentWebEngine {
     private(set) var engine: (any AgentWebEngine)?
     /// #3255: the sign-ins from the phone, for Settings and the updater.
     let signIns = AgentSignIns()
+    /// #3254: a request has its turn: the push to the phone, as long as `stillWaits`. The rows replace it.
+    var ring: @MainActor (_ id: String, _ stillWaits: @escaping @MainActor () -> Bool) -> Void = { ChannelClient.shared.ringSignIn($0, while: $1) }
     /// #3352: where the pages are that a session uses and the person does not see.
     private(set) lazy var holder = AgentWebHolder(self)
     /// #2849: inside the person's own close of a tab or a pane: only that hands the keyboard on to another pane.
@@ -291,6 +293,7 @@ extension AgentWebEngine {
         let engine = makeEngine(self)
         self.engine = engine
         signIns.onChange = { [weak self] in self?.refresh() }
+        engine.signIns?.seams.ring = { [weak self, weak requests = engine.signIns] id in self?.ring(id) { requests?.rings(id) == true } }
         signIns.follow(engine.signIns)
         return engine
     }

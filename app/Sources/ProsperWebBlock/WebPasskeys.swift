@@ -36,6 +36,12 @@ package enum WebPasskeyEnd: Sendable {
     case timeOver
 }
 
+/// Where a question is open: WebPasskeys. The rows of the phone's frames have one without a page.
+@MainActor protocol WebPasskeyHome: AnyObject {
+    func answer(_ id: UUID, _ raw: PasskeyAnswer.Raw) -> WebPasskeyQuestion.Taken
+    func refuse(_ id: UUID)
+}
+
 /// One question of one document. `id` is Prosper's: two questions with the same content are equal in PasskeyAsk.
 @MainActor package struct WebPasskeyQuestion: PasskeyPrivate {
     package enum Taken: Equatable, Sendable {
@@ -48,9 +54,9 @@ package enum WebPasskeyEnd: Sendable {
 
     package nonisolated let id: UUID
     package nonisolated let ask: PasskeyAsk
-    fileprivate weak var home: WebPasskeys?
+    fileprivate weak var home: (any WebPasskeyHome)?
 
-    init(id: UUID, ask: PasskeyAsk, home: WebPasskeys? = nil) { (self.id, self.ask, self.home) = (id, ask, home) }
+    init(id: UUID, ask: PasskeyAsk, home: (any WebPasskeyHome)? = nil) { (self.id, self.ask, self.home) = (id, ask, home) }
 
     package func answer(_ raw: PasskeyAnswer.Raw) -> Taken { home?.answer(id, raw) ?? .gone }
     /// "No", or no key.
@@ -63,7 +69,7 @@ package enum WebPasskeyEnd: Sendable {
 ///
 /// WebKit raises when a reply handler is dropped without an answer. An open question is held by its own clock, so it is
 /// answered at its end time at the latest, also when the block is let go of without a close.
-@MainActor final class WebPasskeys: NSObject, WKScriptMessageHandlerWithReply {
+@MainActor final class WebPasskeys: NSObject, WKScriptMessageHandlerWithReply, WebPasskeyHome {
     typealias Reply = @MainActor @Sendable ([String: String]?) -> Void
 
     private struct Open: PasskeyPrivate {
@@ -132,7 +138,7 @@ package enum WebPasskeyEnd: Sendable {
     /// The page on screen is of the host that asked. A document that was left may still have a message on its way.
     private func isThere(_ ask: PasskeyAsk) -> Bool { view?.guardian.block?.address == "https://" + ask.host }
 
-    fileprivate func answer(_ id: UUID, _ raw: PasskeyAnswer.Raw) -> WebPasskeyQuestion.Taken {
+    func answer(_ id: UUID, _ raw: PasskeyAnswer.Raw) -> WebPasskeyQuestion.Taken {
         guard let open, open.id == id else { return .gone }
         guard isThere(open.ask) else { end(.left); return .gone }
         guard .now < open.end else { end(.timeOver); return .gone }   // the clock may come late
@@ -142,7 +148,7 @@ package enum WebPasskeyEnd: Sendable {
         return .taken
     }
 
-    fileprivate func refuse(_ id: UUID) {
+    func refuse(_ id: UUID) {
         if open?.id == id { end(.refused) }
     }
 

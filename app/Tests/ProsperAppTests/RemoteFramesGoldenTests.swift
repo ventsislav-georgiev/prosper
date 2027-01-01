@@ -73,13 +73,14 @@ final class RemoteFramesGoldenTests: XCTestCase {
         XCTAssertNotEqual(port, DchSessionServer.port, "never the live server's port")
     }
 
-    private func makeServer(tls: DchTLSSetup? = nil) -> DchSessionServer {
+    private func makeServer(tls: DchTLSSetup? = nil, owner: DchOwnerCheck? = nil, signIn: DchSignIn? = nil) -> DchSessionServer {
         let ran = ran, rows = Self.rows, sockDir = sockDir
         let s = DchSessionServer(bindHost: { "127.0.0.1" }, port: 0, retryBase: 60, onReady: {},
                                   allowPeer: { _ in true },
-                                  owner: Self.owner(asked: asked),
+                                  owner: owner ?? Self.owner(asked: asked),
                                   configure: { c in
                                       c.listSessions = { rows }
+                                      c.signIn = signIn   // #3254: nil, a build without the frames
                                       c.sessionSocketDir = { sockDir }
                                       c.kill = { ran.add(["-k", $0]) }
                                       c.rename = { ran.add(["-m", $0, $1]); return nil }
@@ -130,6 +131,8 @@ final class RemoteFramesGoldenTests: XCTestCase {
             let id = fx["id"] as? String ?? file.lastPathComponent
             // #1562: 44-47 need xray, which no XCTest server lists by default (testXrayFixturesPassWhereXrayIsListed).
             if Self.requiredOps(fx).contains("xray"), !ops.contains("xray") { skipped.append(id); continue }
+            // #3254: 49 and 50 need signin_passkey, which no build lists yet (testSignInFixturesPassWhereTheFramesAre).
+            if Self.requiredOps(fx).contains(DchFrame.signInOp), !ops.contains(DchFrame.signInOp) { skipped.append(id); continue }
             for op in Self.requiredOps(fx) { XCTAssertTrue(ops.contains(op), "\(id) would be skipped") }
             // #838: 22 and 23 run only where create is off (testCtlFixturesAgainstAServerWithCreateOff).
             if let op = fx["unless_op"] as? String, ops.contains(op) { skipped.append(id); continue }
@@ -140,7 +143,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
                 _ = try c.frame()
             }
         }
-        XCTAssertEqual(skipped, Self.createOffOnly + Self.xraySet)
+        XCTAssertEqual(skipped, Self.createOffOnly + Self.xraySet + Self.signInSet)
         let calls = ran.all
         XCTAssertTrue(calls.contains(["-k", "golden-838-18"]), "18's cleanup: \(calls)")
         for n in 26...29 { XCTAssertTrue(calls.contains(["-k", "golden-841-\(n)"]), "\(n)'s cleanup: \(calls)") }
@@ -209,9 +212,10 @@ final class RemoteFramesGoldenTests: XCTestCase {
         XCTAssertEqual(status, 0, text)
         XCTAssertTrue(text.contains("server=prosper proto=1.1"), text)
         // #838: only the create-off fixtures skip on a server that allows create; #1562: and the xray set, xray being off.
-        XCTAssertEqual(text.components(separatedBy: "SKIP").count - 1, Self.createOffOnly.count + Self.xraySet.count, text)
+        XCTAssertEqual(text.components(separatedBy: "SKIP").count - 1, Self.createOffOnly.count + Self.xraySet.count + Self.signInSet.count, text)
         for id in Self.createOffOnly { XCTAssertTrue(text.contains("SKIP \(id): 'create' in ops"), text) }
         for id in Self.xraySet { XCTAssertTrue(text.contains("SKIP \(id): 'xray' not in ops"), text) }
+        for id in Self.signInSet { XCTAssertTrue(text.contains("SKIP \(id): 'signin_passkey' not in ops"), text) }
         XCTAssertTrue(text.contains("PASS 18-ctl-read-round-trip"), text)
         XCTAssertFalse(text.contains("FAIL"), text)
         XCTAssertTrue(text.contains("OK (0 failed)"), text)
@@ -441,6 +445,33 @@ final class RemoteFramesGoldenTests: XCTestCase {
         for n in [44, 45, 47] { XCTAssertTrue(ran.all.contains(["-k", "golden-1562-\(n)"]), "\(n)'s cleanup: \(ran.all)") }
         // 46 is refused before a dch is chosen: two runners times 44, 45 and 47 reached one each.
         XCTAssertEqual(reached.all.count, 6, "\(reached.all)")
+    }
+
+    /// #3254: 0x36 on a server whose build has it: the word stands in ops on the TLS port alone, 49 and 50 pass there, and 48 on the plain
+    /// one. The node the owner check gives reaches the check of the frame: the recorded one gets its list, and one that whois did not
+    /// vouch for gets `off`, whoever may answer.
+    /// Async, so off main: the check of the frame runs there, and the clients here block their thread.
+    func testSignInFixturesPassWhereTheFramesAre() async throws {
+        let nobody = DchSignIn(isOn: { true }, turnOff: {}, engine: { nil })
+        let (port, hash) = try serveTLS(signIn: nobody), plain = try XCTUnwrap(secure?.boundPort)
+        func ops(_ port: UInt16, _ tls: String?) throws -> [String] { try machineInfo(port: port, tls: tls)["ops"] as? [String] ?? [] }
+        XCTAssertTrue(try ops(port, hash).contains(DchFrame.signInOp))
+        XCTAssertFalse(try ops(plain, nil).contains(DchFrame.signInOp))
+        for (id, port, tls) in Self.signInSet.map({ ($0, port, hash as String?) }) + [("48-signin-unlisted-ignored", plain, nil)] {
+            let fx = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: try goldenDir().appendingPathComponent("\(id).json"))) as? [String: Any])
+            do { try run(fx, port: port, tls: tls) } catch { XCTFail("\(id): \(error)") }
+        }
+        let node = TailscaleNode(userID: 1, nodeID: "n-phone", name: "iphone")
+        let phone = DchSignIn(mayAnswer: { $0.nodeID == "n-phone" }, isOn: { true }, turnOff: {}, engine: { nil })
+        let all = DchSignIn(mayAnswer: { _ in true }, isOn: { true }, turnOff: {}, engine: { nil })
+        for (owner, signIn, want) in [(Self.owner({ node }), phone, "14"), (Self.owner(), all, "13"),
+                                      (Self.owner({ throw WhoisUnavailable(cause: "off") }, relax: true), all, "13")] {
+            secure?.stop()
+            let (port, hash) = try serveTLS(owner: owner, signIn: signIn), c = try Client(port: port, tls: hash)
+            try c.send(DchFrame.encode(DchFrame.signIn, json: ["v": 1, "do": "list"]))
+            let (type, payload) = try c.frame()
+            XCTAssertEqual(String(format: "%02x", type), want, String(decoding: payload, as: UTF8.self))
+        }
     }
 
     /// #852: DchSessionServer.stop (Remote Terminal turned off) cuts a running ctl with dch serve's 2 s grace
@@ -1180,10 +1211,10 @@ final class RemoteFramesGoldenTests: XCTestCase {
     }
 
     /// The golden server once more, with a TLS listener on a port the system picks: that port and the key's hash.
-    private func serveTLS() throws -> (port: UInt16, hash: String) {
+    private func serveTLS(owner: DchOwnerCheck? = nil, signIn: DchSignIn? = nil) throws -> (port: UInt16, hash: String) {
         let (key, hash) = try Self.madeKey(), made = try XCTUnwrap(MacKey.hash(of: key))
         let answer = MacKeyAnswer.ready(key, made)
-        let s = makeServer(tls: DchTLSSetup(port: 0, key: { answer }))
+        let s = makeServer(tls: DchTLSSetup(port: 0, key: { answer }), owner: owner, signIn: signIn)
         secure = s
         try s.start()
         let end = Date() + 5
@@ -1250,6 +1281,9 @@ final class RemoteFramesGoldenTests: XCTestCase {
     private static let cancelSet = ["26-ctl-cancel-idle", "27-ctl-cancel", "28-ctl-busy", "29-ctl-only-ctl-frames"]
     /// #1562: the --xray set (--json, --clear, a refused --clear, a 0x34 cancel); each requires_op xray.
     private static let xraySet = ["44-ctl-xray-json", "45-ctl-xray-clear", "46-ctl-xray-clear-refused", "47-ctl-xray-cancel"]
+
+    /// #3254: who is let in to 0x36, and its size.
+    private static let signInSet = ["49-signin-off", "50-signin-over-64k-closes"]
 
     /// #838: "requires_op" is one op or an array of them.
     private static func requiredOps(_ fx: [String: Any]) -> [String] {

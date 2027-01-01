@@ -175,6 +175,85 @@ final class ChannelClientTests: XCTestCase {
         return c
     }
 
+    // MARK: - #3254: a sign-in rings
+
+    /// Rings and lets the first try end.
+    private func ring(_ c: ChannelClient, _ stillWaits: @escaping @MainActor () -> Bool = { true }) async {
+        await c.ringSignIn("si-abcdefghijklmnopqrstuvwxyz", while: stillWaits)?.value
+    }
+
+    func testASignInIsPostedOnceAndNotThroughTheOutbox() async throws {
+        let r = rig(), c = await started(r)
+        r.clock += 0.7
+        await ring(c)
+        let request = try XCTUnwrap(r.requests("/channel/post").first), body = r.json(request)
+        XCTAssertEqual(r.requests("/channel/post").count, 1)
+        XCTAssertEqual(request.bearer, "mac-bearer")
+        XCTAssertEqual(Set(body.keys), ["mac_id", "kind", "client_id", "body_json"], "the server takes no other key")
+        XCTAssertEqual([body["mac_id"] as? String, body["kind"] as? String], [r.macID, "signin"])
+        XCTAssertEqual(body["body_json"] as? String, #"{"for":"si-abcdefghijklmnopqrstuvwxyz","origin_ts":1800000000}"#)
+        XCTAssertTrue(c.state.outbox.isEmpty)
+        XCTAssertFalse(c.post("signin", body: ["for": "si-1"]), "never kept for later")
+    }
+
+    func testASignInThatIsOverIsNotPosted() async {
+        let r = rig(), c = await started(r)
+        await ring(c) { false }
+        XCTAssertTrue(r.requests("/channel/post").isEmpty)
+        var waits = true
+        r.postStatus = [nil]
+        await ring(c) { waits }
+        let again = r.live.last { $0.delay == ChannelClient.busyInterval }
+        XCTAssertNotNil(again?.id)
+        waits = false
+        again?.fire()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(r.requests("/channel/post").count, 1, "over before the second try")
+    }
+
+    /// 409: enough for this hour. 400: a wrong form. Any answer at all is the end of it.
+    func testAnAnsweredSignInIsNotPostedAgain() async {
+        for status in [200, 201, 400, 409, 429, 500, 503] {
+            let r = rig(), c = await started(r), timers = r.timers.count
+            r.postStatus = [status]
+            await ring(c)
+            XCTAssertEqual(r.requests("/channel/post").count, 1, "\(status)")
+            XCTAssertEqual(r.timers.count, timers, "\(status): no second try is planned")
+            XCTAssertTrue(c.running, "\(status)")
+        }
+        let r = rig(), c = await started(r)
+        r.postStatus = [401]
+        await ring(c)
+        XCTAssertFalse(c.running, "signed out on the server, as with every other post")
+    }
+
+    func testASignInThatReachedNobodyIsPostedOnceMore() async {
+        let r = rig(), c = await started(r)
+        r.postStatus = [nil, nil]
+        await ring(c)
+        let again = r.live.last { $0.delay == ChannelClient.busyInterval }, timers = r.timers.count
+        again?.fire()
+        await until("the second try") { r.requests("/channel/post").count == 2 }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(r.timers.count, timers, "no third")
+        let bodies = r.requests("/channel/post").map(\.body)
+        XCTAssertEqual(bodies.first, bodies.last, "the same request")
+    }
+
+    /// Signed out, switched off or not enrolled: no push. The request stands in the list of the phone all the same.
+    func testWithoutAnEnrolmentNoSignInIsPosted() async {
+        let r = rig(), c = r.make()
+        await ring(c)
+        r.enrollStatus = 402
+        await c.setEnabled(true)?.value
+        await ring(c)
+        r.enrollStatus = 200
+        await c.setEnabled(true)?.value
+        c.stop()
+        await ring(c)
+        XCTAssertTrue(r.requests("/channel/post").isEmpty)
+    }
+
     // MARK: - Failure row 2: relay down
 
     func testPullBacksOffOn5xx() async {

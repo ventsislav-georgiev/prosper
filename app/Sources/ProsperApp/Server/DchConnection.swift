@@ -10,6 +10,7 @@ import ProsperEngineKernel
 import Network
 import os.log
 import ProsperCore
+import ProsperWebBlock
 import ProsperTerminal
 
 /// Wire protocol between DchTerm and `DchSessionServer`. Length-prefixed binary
@@ -110,8 +111,10 @@ enum DchFrame {
     }
 
     /// #3274 (sec-1, C1): the frames answered on the TLS listener only; on the plain one each is a type nobody knows.
-    /// 0x36 carries a sign-in question (#2946); nothing answers it yet.
-    static let tlsOnly: Set<UInt8> = [0x36]
+    /// 0x36 carries a sign-in question (#2946) and is answered by DchSignIn, while `signInOp` is in ops. 0x14 or 0x13 with a "code".
+    static let signIn: UInt8 = 0x36
+    static let signInOp = "signin_passkey"
+    static let tlsOnly: Set<UInt8> = [signIn]
     static func answered(_ type: UInt8, on listener: DchListenerKind) -> Bool { listener == .tls || !tlsOnly.contains(type) }
 
     /// #591: the requests beyond the original set this Mac answers, in machineInfoResp's
@@ -134,7 +137,7 @@ enum DchFrame {
     static func machineInfo(deviceID: String, hostname: String, wakeId: String?, clipboard: Bool = false,
                             chat: Bool = false, commands: Bool = false, reviveNoMessage: Bool = false,
                             watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true, served: [String] = [],
-                            shim: DchShimBackend? = nil, tls: String? = nil) -> [String: Any] {
+                            shim: DchShimBackend? = nil, tls: String? = nil, signIn: Bool = false) -> [String: Any] {
         // #838: `create` is DchConnection.createAllowed, a seam (this Mac always allows create);
         // "xray" only while the dch ctl runs has --xray (DchCtlOps.xray).
         // #2494 (Q4): "ctl"/"ctl-cancel" only while the raw dch argv has a binary (dch, or a shim with compat_dch).
@@ -146,6 +149,7 @@ enum DchFrame {
             + ((shim == nil ? reviveNoMessage : shimOn("revive_no_message")) ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
         all += (chat ? ["chat"] : []) + (commands ? ["commands"] : []) + (watch ? ["watch"] : []) + (xray ? ["xray"] : [])
         all += ctl ? served : []   // #3319: DchCtlOps.servedOps, by the version of the dch ctl runs
+        all += signIn ? [signInOp] : []   // #3254: on the TLS listener only
         // #776: server, os, name and proto (docs/protocol/remote-frames.md). Added keys only, so an
         // older phone reads the same. `hostname` already carries the computer name, so `name` is it.
         var info: [String: Any] = ["device_id": deviceID, "hostname": hostname, "ops": all,
@@ -437,6 +441,13 @@ final class DchConnection: @unchecked Sendable {
     let listener: DchListenerKind
     /// #3274: the hash of the Mac's key for the 0x18 reply; nil: the TLS listener is not ready, or there is none.
     var tlsHash: () -> String? = { nil }
+    /// #3254: the peer's node when the owner check said `owner`; nil: let in without that.
+    var node: TailscaleNode?
+    /// #3254: who answers 0x36; nil: this build has no such frame, so it is a type nobody knows.
+    var signIn: DchSignIn? = WebSignIns.hasPhoneFrames ? .live : nil
+    /// #3254: this connection's sign-in request; closing cancels it, which ends a `wait`. On `queue`.
+    private var signInTask: Task<Void, Never>?
+    private var takesSignIn: Bool { signIn != nil && DchFrame.answered(DchFrame.signIn, on: listener) }
 
     init(conn: NWConnection, listener: DchListenerKind, queue: DispatchQueue, log: Logger,
          onClose: @escaping (ObjectIdentifier) -> Void,
@@ -472,6 +483,7 @@ final class DchConnection: @unchecked Sendable {
         upload?.cancel()       // #617: a dropped upload discards its partial item
         chatTask?.cancel()     // #618: a dropped chat stops its generation
         commandTask?.cancel()  // #619: its reply is dropped (a handler already running finishes)
+        signInTask?.cancel()   // #3254: a wait ends; the sign-in goes on
         ctlJob?.cancel()       // #838: kills its dch's process group (a --follow ends here)
         watch?.remove(ObjectIdentifier(self))   // #765: its timers go with it
         if let last, sendOverride == nil {
@@ -528,6 +540,8 @@ final class DchConnection: @unchecked Sendable {
             // #617: a length past maxRequestFrame is garbage, whatever the frame type.
             // #776: its error goes before the FIN (an immediate cancel dropped it on the wire).
             // #1136: serve's core control frames past 64 KiB too, on the header alone, as serve.
+            // #3254: a sign-in's too, before a byte of it is kept.
+            if type == DchFrame.signIn, takesSignIn, len > WebSignInFrame.maxSize { return close(after: DchSignIn.error(.tooLarge)) }
             guard len <= (DchFrame.isServeControl(type) ? DchFrame.maxControlFrame : DchFrame.maxRequestFrame) else {
                 return close(after: DchControlOps.error("frame too large"))
             }
@@ -570,6 +584,7 @@ final class DchConnection: @unchecked Sendable {
             self.upload = nil
             self.chatTask = nil
             self.commandTask = nil
+            self.signInTask = nil
             // #1013: a cut's 0x33 (timeout, cap) comes before the reap; the slot stays taken until it (startCtl).
             if self.ctlJob?.reaped ?? true { self.ctlJob = nil }
             self.lastActive = self.clock()   // a warm connection's idle time starts at its reply
@@ -717,6 +732,7 @@ final class DchConnection: @unchecked Sendable {
             let chat = chat.available, commands = commands.enabled(), ops = ops, watch = watch?.available() ?? false
             let create = createAllowed(), ctl = ctl, shim = ops.shim()   // #2506
             let tls = tlsHash()   // #3274
+            let signs = takesSignIn && tls != nil   // #3254
             // #704: the phone gives up after 2 s and a cold probe can take 4 s per hung
             // candidate, so the reply waits at most 0.25 s for it (a cached probe is a stat
             // per candidate). Past that it goes without the bit; the probe runs on and fills
@@ -727,7 +743,7 @@ final class DchConnection: @unchecked Sendable {
                 let frame = DchFrame.encode(DchFrame.machineInfoResp, json: DchFrame.machineInfo(
                     deviceID: deviceID, hostname: hostname, wakeId: wakeId, clipboard: clip, chat: chat,
                     commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered(), served: served,
-                    shim: shim, tls: tls))
+                    shim: shim, tls: tls, signIn: signs))
                 self.queue.async { if !self.closed { self.send(frame) } }
             }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -761,6 +777,13 @@ final class DchConnection: @unchecked Sendable {
             let commands = commands
             let reply: DchControlOps.Reply = { self.finalReply($0) }
             commandTask = Task { await commands.handle(type, payload, reply: reply) }
+        case DchFrame.signIn:
+            // #3254: one request per connection, as commands. A `wait` holds no thread.
+            guard let signIn, !closed else { return }
+            guard !inFlight else { return send(DchControlOps.error("busy with an earlier request")) }
+            inFlight = true
+            let node = node
+            signInTask = Task { await signIn.handle(payload, from: node) { self.finalReply($0) } }
         case DchFrame.ctl:
             startCtl(payload)
         case DchFrame.ctlCancel:

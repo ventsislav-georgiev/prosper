@@ -647,6 +647,38 @@ final class ChannelClient: ObservableObject {
         return (item.clientID, outcome)
     }
 
+    // MARK: - #3254: a sign-in rings on the phone
+
+    /// Once for each request, when its turn comes. Never through the outbox: that keeps things while offline, and this would ring hours late.
+    /// Without an enrolment nothing is sent, and the request stands in the phone's list all the same. Rows await the first try.
+    @discardableResult
+    func ringSignIn(_ id: String, while stillWaits: @escaping @MainActor () -> Bool) -> Task<Void, Never>? {
+        guard running, enrolled, let creds = credentials() else { return nil }
+        let item = Self.item("signin", body: ["for": id], now: now()), gen = generation
+        return Task { [weak self] in await self?.postSignIn(item, bearer: creds.session, generation: gen, isLast: false, while: stillWaits) }
+    }
+
+    /// Any answer ends it: a 409 (enough for this hour) and a 400 would come again. Only a try that reached nobody is made once more.
+    private func postSignIn(_ item: ChannelOutboxItem, bearer: String, generation gen: Int, isLast: Bool,
+                            while stillWaits: @escaping @MainActor () -> Bool) async {
+        guard gen == generation, stillWaits() else { return }
+        let answer = await transport(ChannelRequest(path: "/channel/post", bearer: bearer, body: postBody(item)))
+        guard gen == generation else { return }
+        if let status = answer?.status {
+            if status == 401 || status == 403 { halt() }
+            return
+        }
+        guard !isLast else { return }
+        _ = after(Self.busyInterval) { [weak self] in
+            Task { await self?.postSignIn(item, bearer: bearer, generation: gen, isLast: true, while: stillWaits) }
+        }
+    }
+
+    private func postBody(_ item: ChannelOutboxItem) -> Data {
+        let body: [String: Any] = ["mac_id": deviceID(), "kind": item.kind, "client_id": item.clientID, "body_json": item.bodyJSON]
+        return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
+    }
+
     private func answerSend(_ clientID: String, _ outcome: ChannelSendOutcome) {
         sendWaiters.removeValue(forKey: clientID)?.resume(returning: outcome)
     }
@@ -662,8 +694,7 @@ final class ChannelClient: ObservableObject {
         guard running, enrolled, !posting, let head = state.outbox.first, let creds = credentials() else { return }
         posting = true
         let gen = generation
-        let body: [String: Any] = ["mac_id": deviceID(), "kind": head.kind, "client_id": head.clientID, "body_json": head.bodyJSON]
-        let data = (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
+        let data = postBody(head)
         Task { [weak self] in
             guard let transport = self?.transport else { return }
             let answer = await transport(ChannelRequest(path: "/channel/post", bearer: creds.session, body: data))
