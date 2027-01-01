@@ -1,0 +1,24 @@
+{
+  "entry": 3512,
+  "filter": "GroupCompareTests",
+  "mutants": [
+    {"name": "m1_one_equal_value_throws_the_number_out", "file": "app/Sources/ProcessMemoryCore/GroupCompare.swift",
+     "old": "        return max(0, one, two)", "new": "        return different.one.contains(where: different.two.contains) ? 0 : max(0, one, two)",
+     "expect": "killed", "filter": "GroupCompareTests/testOneAccidentalEqualValueDoesNotThrowANumberOut", "note": "pure values"},
+    {"name": "m2_only_group_2_marked_gives_nothing", "file": "app/Sources/ProcessMemoryCore/GroupCompare.swift",
+     "old": "if one.isEmpty { one = rest } else if two.isEmpty { two = rest }", "new": "if !one.isEmpty, two.isEmpty { two = rest }",
+     "expect": "killed", "filter": "GroupCompareTests/testOneMarkedGroupIsEnoughWhicheverItIs", "note": "a refusal is thrown"},
+    {"name": "m3_a_missing_number_counts_as_0", "file": "app/Sources/ProcessMemoryCore/GroupCompare.swift",
+     "old": "GroupCompareTally(one.compactMap { $0[number] }, two.compactMap { $0[number] }, readable)", "new": "GroupCompareTally(one.map { $0[number] ?? 0 }, two.map { $0[number] ?? 0 }, readable)",
+     "expect": "killed", "filter": "GroupCompareTests/testAMissingNumberIsNotCounted", "note": "pure values"},
+    {"name": "m4_the_order_of_the_records_counts", "file": "app/Sources/ProcessMemoryCore/GroupCompare.swift",
+     "old": "let one = one.sorted(), two = two.sorted()", "new": "let one = one, two = two",
+     "expect": "killed", "filter": "GroupCompareTests/testTheOrderOfTheRecordsChangesNothing", "note": "the walk still takes at least one value in each step: the lower of the two at hand, so it ends"},
+    {"name": "m5_the_end_of_a_range_is_readable", "file": "app/Sources/ProcessMemoryCore/GroupCompare.swift",
+     "old": "if ranges[middle].upperBound <= value { low = middle + 1 } else { high = middle }\n        }\n        return low < ranges.count && ranges[low].contains(value)", "new": "if ranges[middle].upperBound < value { low = middle + 1 } else { high = middle }\n        }\n        return low < ranges.count && ranges[low].lowerBound <= value",
+     "expect": "killed", "filter": "GroupCompareTests/testSmallNumbersAndReadableAddresses", "note": "pure values, nothing is read"},
+    {"name": "m6_a_value_in_the_debug_text", "file": "app/Sources/ProcessMemoryCore/GroupCompare.swift",
+     "old": "public var sizes: String { \"\\(count) of \\(read), others", "new": "public var sizes: String { \"\\(value): \\(count) of \\(read), others",
+     "expect": "killed", "filter": "GroupCompareTests/testTheDebugTextHoldsCountsOnly", "note": "a made-up value"}
+  ]
+}
