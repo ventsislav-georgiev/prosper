@@ -148,6 +148,8 @@ public struct ScanPanel: Equatable, Sendable {
     public var still: ScanStill?
     /// #3601: said by the window: why no search can begin now, in words for a person; nil: one can. What is typed is not held up.
     public var busy: String?
+    /// #3602: said by the window: another tab holds results, so closing it makes room.
+    public var othersHold = false
     /// Said by the window before a search ends: the time.
     public var moment: Date?
     private(set) var kept: Kept?

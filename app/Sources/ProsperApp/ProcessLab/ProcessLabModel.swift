@@ -26,13 +26,12 @@ final class ProcessLabModel: ObservableObject {
     /// #3447
     let amount: ProcessLabAmount
     @Published private(set) var libraries: PlaceLibraries?
-    @Published var libraryText = "" { didSet { if libraryText != oldValue { libraryFault = nil } } }
-    @Published private(set) var libraryFault: LibraryRangeFault?
-    /// From and To as the library filled them in.
-    @Published private var libraryRange: (start: String, end: String)?
-    /// Beside the buttons of the hits: what became of the last press.
-    @Published private(set) var note: String?
-    @Published var chosen = IndexSet()
+    // #3602: of the tab on screen. What a press does later goes to the tab that it was made in, not through these.
+    var libraryText: String { get { session.shown.desk.libraryText } set { session.shown.desk.libraryText = newValue } }
+    private(set) var libraryFault: LibraryRangeFault? { get { session.shown.desk.libraryFault } set { session.shown.desk.libraryFault = newValue } }
+    private var libraryRange: (start: String, end: String)? { get { session.shown.desk.libraryRange } set { session.shown.desk.libraryRange = newValue } }
+    private(set) var note: String? { get { session.shown.desk.note } set { session.shown.desk.note = newValue } }
+    var chosen: IndexSet { get { session.shown.desk.chosen } set { session.shown.desk.chosen = newValue } }
     @Published private(set) var keptHeight: Double
     @Published private(set) var sheet: Sheet?
     /// The fields of the panel, for the keys after a search.
@@ -110,7 +109,7 @@ final class ProcessLabModel: ObservableObject {
         icons.onCome = { [weak self] in self?.objectWillChange.send() }
         session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)
         picker.$rows.sink { [weak self] in self?.session.programs($0.compactMap(\.choice)) }.store(in: &watches)
-        Self.lists(session).sink { [weak self] _ in if self?.note != nil { self?.note = nil } }.store(in: &watches)
+        session.$shown.map(\.$desk).switchToLatest().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &watches)
         Self.ends(session).sink { [weak self] _ in
             DispatchQueue.main.async { self?.giveKeys() }        // the panel is drawn first
         }.store(in: &watches)
@@ -119,9 +118,7 @@ final class ProcessLabModel: ObservableObject {
         self.own.onEdit = { [weak saved = self.saved] in saved?.changed() }
     }
 
-    /// #3601: another list on screen, by a search or by another tab.
-    static func lists(_ session: ProcessLabSession) -> some Publisher<Int, Never> { session.$shown.map(\.$listTurn).switchToLatest().dropFirst() }
-    /// The end of a search in the tab on screen. That of another one takes the keys from nobody.
+    /// #3601: the end of a search in the tab on screen. That of another one takes the keys from nobody.
     static func ends(_ session: ProcessLabSession) -> some Publisher<Int, Never> {
         session.$shown.map { $0.$panel.map(\.focusTurn).removeDuplicates().dropFirst() }.switchToLatest()
     }
@@ -214,7 +211,7 @@ final class ProcessLabModel: ObservableObject {
         reading?.cancel()
         reading = nil
         if libraries != nil { libraries = nil }
-        (libraryText, libraryFault, libraryRange) = ("", nil, nil)
+        for tab in session.tabs { (tab.desk.libraryText, tab.desk.libraryFault, tab.desk.libraryRange) = ("", nil, nil) }
     }
 
     /// Once when the program is opened. A library that comes later is not known.
@@ -268,6 +265,8 @@ final class ProcessLabModel: ObservableObject {
 
     // MARK: the hits
 
+    // #3602: each of these takes the tab at the press: its hits, and its note when it is done. nil: the one on screen.
+
     /// Rows that one copy takes.
     static let mostCopied = 10_000
 
@@ -279,17 +278,18 @@ final class ProcessLabModel: ObservableObject {
 
     /// #3589: the types of one's own that the settings have, each time they may be others.
     private func readOwnTypes() { setOwnTypes(types.kept.types.all) }
-    func setOwnTypes(_ types: [OwnType]) { if types != session.panel.ownTypes { session.send(.ownTypes(types)) } }
+    func setOwnTypes(_ types: [OwnType]) { session.setOwnTypes(types) }
 
     private func count(_ number: Int) -> String { number.formatted(.number.locale(session.locale)) }
 
     @discardableResult
-    func copy(_ places: IndexSet) -> Task<Void, Never>? {
-        guard !places.isEmpty, session.whyNotTake == nil else { return nil }
+    func copy(_ places: IndexSet, in tab: ProcessLabTab? = nil) -> Task<Void, Never>? {
+        let tab = tab ?? session.shown
+        guard !places.isEmpty, session.whyNotTake(tab) == nil else { return nil }
         let part = IndexSet(places.prefix(Self.mostCopied)), before = Pasteboard.general.changeCount
         copying?.cancel()       // the later copy of two is the one wanted
         let task = Task {
-            guard let hits = await session.take(part), !hits.isEmpty, !Task.isCancelled else { return }
+            guard let hits = await session.take(part, in: tab), !hits.isEmpty, !Task.isCancelled else { return }
             // Something else was copied meanwhile: that stays.
             guard Pasteboard.general.changeCount == before else { return }
             // Values of a program can be a password, so the clipboard says that nobody should keep them.
@@ -298,7 +298,7 @@ final class ProcessLabModel: ObservableObject {
                 let address = place.map { if case .library = $0.base { true } else { false } } == true ? place.map { ProcessText.shown(PlaceText.whole($0)) } : nil
                 return "\(address ?? hit.address)\t\(hit.now)"
             }, isSecret: true)
-            note = hits.count < places.count ? "Copied \(count(hits.count)) of \(count(places.count))." : nil
+            tab.desk.note = hits.count < places.count ? "Copied \(count(hits.count)) of \(count(places.count))." : nil
         }
         copying = task
         return task
@@ -306,25 +306,26 @@ final class ProcessLabModel: ObservableObject {
 
     /// Into the kept list, with kind and form, as many as it still takes.
     @discardableResult
-    func keep(_ places: IndexSet, as type: ValueType? = nil) -> Task<Void, Never>? {
+    func keep(_ places: IndexSet, as type: ValueType? = nil, in tab: ProcessLabTab? = nil) -> Task<Void, Never>? {
         guard !places.isEmpty else { return nil }
-        guard session.whyNotTake == nil else {
-            note = whyNotKeep
+        let tab = tab ?? session.shown, whyNot = session.whyNotTake(tab)
+        guard whyNot == nil else {
+            tab.desk.note = whyNot
             return nil
         }
-        let room = (kept.list.limits.rows - kept.list.count) / rowsOfOne, isHex = session.panel.fields.isHex
+        let room = (kept.list.limits.rows - kept.list.count) / rowsOfOne(tab), isHex = tab.panel.fields.isHex
         guard room > 0 else {
-            note = "The kept list is full: \(count(kept.list.limits.rows)) rows is the most."
+            tab.desk.note = "The kept list is full: \(count(kept.list.limits.rows)) rows is the most."
             return nil
         }
         let part = IndexSet(places.prefix(room))
         return Task {
-            guard let hits = await session.take(part), !hits.isEmpty else { return }
-            let lines = hits.compactMap { lines($0, as: type, isHex: isHex) }
-            guard !lines.isEmpty else { return note = whyNone }
+            guard let hits = await session.take(part, in: tab), !hits.isEmpty else { return }
+            let lines = hits.compactMap { lines($0, as: type, isHex: isHex, in: tab) }
+            guard !lines.isEmpty else { return tab.desk.note = whyNone(tab) }
             let rows = kept.add(lines.flatMap { $0 })
             guard !rows.isEmpty else { return }       // the kept list says why
-            note = rows.count < places.count ? "Kept \(count(rows.count)) of \(count(places.count))." + (part.count < places.count ? " The kept list is full." : "") : "Kept \(count(rows.count))."
+            tab.desk.note = rows.count < places.count ? "Kept \(count(rows.count)) of \(count(places.count))." + (part.count < places.count ? " The kept list is full." : "") : "Kept \(count(rows.count))."
         }
     }
 
@@ -332,11 +333,12 @@ final class ProcessLabModel: ObservableObject {
 
     /// The window takes no more addresses than it can compare.
     @discardableResult
-    func structure(_ places: IndexSet, adds: Bool) -> Task<Void, Never>? {
-        guard session.state == .open, session.whyNotTake == nil, !places.isEmpty else { return nil }
+    func structure(_ places: IndexSet, adds: Bool, in tab: ProcessLabTab? = nil) -> Task<Void, Never>? {
+        let tab = tab ?? session.shown
+        guard session.state == .open, session.whyNotTake(tab) == nil, !places.isEmpty else { return nil }
         let part = IndexSet(places.prefix(StructureCells.mostColumns))
         return Task {
-            guard let hits = await session.take(part), !hits.isEmpty else { return }
+            guard let hits = await session.take(part, in: tab), !hits.isEmpty else { return }
             showStructures(hits.map(\.at), adds)
         }
     }
@@ -344,47 +346,50 @@ final class ProcessLabModel: ObservableObject {
     // MARK: changing them
 
     /// Why no value of a result can be typed over; nil: it can.
-    var whyNotChange: String? {
+    var whyNotChange: String? { whyNotChange(session.shown) }
+    private func whyNotChange(_ tab: ProcessLabTab) -> String? {
         guard session.state == .open else { return KeptTableWords.gone }
-        if let why = session.whyNotTake { return why }
-        switch session.subject {
-        case .number: if let own = session.sought?.own, !own.canBeWritten { return OwnTypeWords.noWayBack }
+        if let why = session.whyNotTake(tab) { return why }
+        switch tab.subject {
+        case .number: if let own = tab.sought?.own, !own.canBeWritten { return OwnTypeWords.noWayBack }
         case .allNumbers, .together, .bits, .text, .bytes: return "Keep it first: its value can be changed in the list below."
         }
         return nil
     }
 
     /// Of one result that is on screen.
-    func change(_ hit: ProcessLabHit, to text: String) { change([hit], to: text) }
+    func change(_ hit: ProcessLabHit, to text: String, in tab: ProcessLabTab? = nil) { change([hit], to: text, tab ?? session.shown) }
 
     private static let areOthers = "The results are others by now, so nothing was changed."
     /// All of these places get the text, or what it makes of their own values. #3529: `list`: the results that were on screen when a
     /// sheet was opened. Those of another program or search can be as many.
     @discardableResult
-    func change(_ places: IndexSet, of list: Int? = nil, to text: String) -> Task<Void, Never>? {
+    func change(_ places: IndexSet, of list: Int? = nil, to text: String, in tab: ProcessLabTab? = nil) -> Task<Void, Never>? {
         guard !places.isEmpty else { return nil }
-        guard whyNotChange == nil else {
-            note = whyNotChange
+        let tab = tab ?? session.shown, whyNot = whyNotChange(tab)
+        guard whyNot == nil else {
+            tab.desk.note = whyNot
             return nil
         }
         let most = kept.list.limits.rows
-        guard list.map({ $0 == session.listTurn }) ?? true else {
-            note = Self.areOthers
+        guard list.map({ $0 == tab.listTurn }) ?? true else {
+            tab.desk.note = Self.areOthers
             return nil
         }
         guard places.count <= most else {
-            note = "Select fewer results: \(count(most)) can be changed at once."
+            tab.desk.note = "Select fewer results: \(count(most)) can be changed at once."
             return nil
         }
         return Task {
-            guard let hits = await session.take(places), hits.count == places.count else { return note = Self.areOthers }
-            change(hits, to: text)
+            guard let hits = await session.take(places, in: tab), hits.count == places.count else { return tab.desk.note = Self.areOthers }
+            change(hits, to: text, tab)
         }
     }
 
-    private func change(_ hits: [ProcessLabHit], to text: String) {
-        guard whyNotChange == nil, case .number(let kind) = session.subject else { return note = whyNotChange }
-        hand.change(results: hits.map(\.at), kind, as: session.sought?.own, isHex: session.panel.fields.isHex, to: text)
+    private func change(_ hits: [ProcessLabHit], to text: String, _ tab: ProcessLabTab) {
+        let whyNot = whyNotChange(tab)
+        guard whyNot == nil, case .number(let kind) = tab.subject else { return tab.desk.note = whyNot }
+        hand.change(results: hits.map(\.at), kind, as: tab.sought?.own, isHex: tab.panel.fields.isHex, to: text) { [weak tab] in tab?.desk.note = $0 }
     }
 
     // MARK: the border, and the keys

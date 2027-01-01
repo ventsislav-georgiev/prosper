@@ -116,6 +116,11 @@ final class ProcessLabSession: ObservableObject {
     @Published private(set) var tabs: [ProcessLabTab]
     /// The one on screen. What asks for the panel, the hits or the words of this session means its.
     @Published private(set) var shown: ProcessLabTab { didSet { follow() } }
+    /// #3602: the tab that was closed last. It is none of `tabs` any more, but has its results and its news for a while: `reopen`.
+    struct Closed { let tab: ProcessLabTab, place: Int, timer: AnyObject }
+    @Published private(set) var closed: Closed?
+    /// Those the tool may still hold something for. What is said to all is said to these.
+    private var held: [ProcessLabTab] { tabs + (closed.map { [$0.tab] } ?? []) }
     /// Of every number and decimal mark, in each tab.
     let locale: Locale
     @Published private(set) var state = State.none
@@ -200,6 +205,8 @@ final class ProcessLabSession: ObservableObject {
 
     /// One question for rows or values at a time, over all tabs.
     private var isAsking = false, isDue = false
+    /// #3602: nobody can see the table, so nothing is read for any tab.
+    private var isCovered = true
     private var ticker: AnyObject?, watch: AnyCancellable?
     private var known: [ProcessLabChoice] = [], mayOpenAgain = false
 
@@ -264,20 +271,100 @@ final class ProcessLabSession: ObservableObject {
         return tab
     }
 
-    /// Nothing is read for the one before any more; a search of it goes on.
+    static let mostTabs = 8
+    static let noMoreTabs = "Eight tabs are the most. Close one first."
+    static let noRoomForClosed = "Eight tabs are the most, so the closed one cannot come back."
+    static let noClosedTab = "There is no closed tab to bring back."
+
+    /// #3602: why there can be no other tab; nil: there can.
+    var whyNotAddTab: String? { tabs.count < Self.mostTabs ? nil : Self.noMoreTabs }
+    var whyNotReopen: String? { closed == nil ? Self.noClosedTab : tabs.count < Self.mostTabs ? nil : Self.noRoomForClosed }
+
+    /// The press on New Tab: one with the usual fields, on screen. nil: there are too many, which it says.
+    @discardableResult
+    func addTab() -> ProcessLabTab? {
+        if let why = whyNotAddTab {
+            shown.desk.note = why
+            return nil
+        }
+        let tab = newTab()
+        show(tab: tab)
+        return tab
+    }
+
+    /// The press on Close: as `end`, but for `takeBack` seconds it can come back. Its search is cancelled.
+    func close(tab: ProcessLabTab) {
+        guard tabs.count > 1, has(tab) else { return }
+        dropClosed()
+        if tab.isSearching { handle(.cancel, tab) }
+        guard let place = takeOut(tab) else { return }
+        closed = Closed(tab: tab, place: place, timer: clock.once(Self.takeBack) { [weak self, weak tab] in
+            if let self, let tab, closed?.tab === tab { dropClosed() }
+        })
+        tellBusy()
+    }
+
+    /// The closed tab at its old place, on screen. false: it cannot, and why is said.
+    @discardableResult
+    func reopen() -> Bool {
+        guard let closed, whyNotReopen == nil else {
+            shown.desk.note = whyNotReopen
+            return false
+        }
+        self.closed = nil
+        tabs.insert(closed.tab, at: min(closed.place, tabs.count))
+        show(tab: closed.tab)
+        tellBusy()
+        return true
+    }
+
+    /// Nobody can bring it back any more.
+    private func dropClosed() {
+        guard let tab = closed?.tab else { return }
+        closed = nil
+        drop(tab)
+    }
+
+    func rename(_ tab: ProcessLabTab, to typed: String) {
+        guard has(tab) else { return }
+        tab.rename(typed)
+        tellBusy()
+    }
+
+    /// Of any tab, also of one that is not on screen.
+    func cancelSearch(of tab: ProcessLabTab) { if has(tab) { handle(.cancel, tab) } }
+
+    /// #3589: the types of one's own, whenever the settings have others.
+    func setOwnTypes(_ types: [OwnType]) {
+        for tab in held where tab.panel.ownTypes != types { if tab === shown { send(.ownTypes(types)) } else { handle(.ownTypes(types), tab) } }
+    }
+
+    /// Nothing is read for the one before any more; a search of it goes on. The rows that this one holds are there at once, and their values
+    /// are asked for now.
     func show(tab: ProcessLabTab) {
         guard tab !== shown, has(tab) else { return }
         shown.seen = 0..<0
         shown.publish()
+        if tab.isUnseen { tab.isUnseen = false }
+        tab.seen = isCovered ? 0..<0 : tab.lastSeen
+        tab.publish()
         shown = tab
+        isDue = !tab.page.rows.isEmpty
         pump()
     }
 
-    /// It goes for good, with its results and its search. The last one stays.
-    func end(tab: ProcessLabTab) {
-        guard tabs.count > 1, let place = tabs.firstIndex(where: { $0 === tab }) else { return }
+    /// Another one comes on screen in its place. nil: it is the last one, which stays.
+    private func takeOut(_ tab: ProcessLabTab) -> Int? {
+        guard tabs.count > 1, let place = tabs.firstIndex(where: { $0 === tab }) else { return nil }
         if tab === shown { show(tab: tabs[place == 0 ? 1 : place - 1]) }
         tabs.remove(at: place)
+        return place
+    }
+
+    /// It goes for good, with its results and its search. The last one stays.
+    func end(tab: ProcessLabTab) { if takeOut(tab) != nil { drop(tab) } }
+
+    private func drop(_ tab: ProcessLabTab) {
         tab.newSearch = nil
         if afterTexts?.tab === tab { afterTexts = nil } else if tab.isSearching, running == nil { _ = pause.cancelWaiting() }
         if let set = tab.set {
@@ -291,17 +378,18 @@ final class ProcessLabSession: ObservableObject {
         tellBusy()
     }
 
-    static func isBusy(_ number: Int) -> String { "Search \(number) is searching. Wait until it ends, or cancel it there." }
-    static func isStopping(_ number: Int) -> String { "Search \(number) is being stopped. Try again in a moment." }
+    static func isBusy(_ name: String) -> String { "\u{201C}\(name)\u{201D} is searching. Wait until it ends, or cancel it there." }
+    static func isStopping(_ name: String) -> String { "\u{201C}\(name)\u{201D} is being stopped. Try again in a moment." }
 
-    /// Why none of the others can search now.
+    /// What each tab has to know of the others: why it cannot search now, and whether one of them holds results.
     private func tellBusy() {
         var one = tabs.first { $0.isSearching }
         if one == nil, case .tab(let tab)? = running?.owner { one = tab }
-        let words = one.map { has($0) ? Self.isBusy($0.number) : Self.isStopping($0.number) }
+        let words = one.map { has($0) ? Self.isBusy($0.name) : Self.isStopping($0.name) }, holding = tabs.filter(\.holdsResults)
         for tab in tabs {
-            let busy = tab === one ? nil : words
+            let busy = tab === one ? nil : words, othersHold = holding.contains { $0 !== tab }
             if tab.panel.busy != busy { tab.panel.busy = busy }
+            if tab.panel.othersHold != othersHold { tab.panel.othersHold = othersHold }
         }
     }
 
@@ -434,7 +522,8 @@ final class ProcessLabSession: ObservableObject {
         tool = nil
         turn += 1
         (running, isAsking, isDue, lastSet) = (nil, false, false, 0)
-        for tab in tabs { (tab.set, tab.hasSet) = (nil, false) }
+        for tab in held { (tab.set, tab.hasSet) = (nil, false) }
+        if closed != nil { closed = nil }       // #3602: its results went with the tool
         if changing != .no { changing = .no }
         if pointersMap != .none { pointersMap = .none }
         (pointersNo, mapMadeAt) = (nil, nil)
@@ -616,7 +705,7 @@ final class ProcessLabSession: ObservableObject {
 
     /// Results whose values the tool has just written: shown without waiting for the next beat.
     func wrote(_ values: [UInt64: [UInt8]]) {
-        for tab in tabs { tab.wrote(values) }
+        for tab in held { tab.wrote(values) }
     }
 
     /// #3450: what a hotkey did not do, until the next act in the panel.
@@ -627,7 +716,7 @@ final class ProcessLabSession: ObservableObject {
     /// #3458: a program that stands still gives a repeated search nothing: one that runs ends, and the tick is grey.
     private func standStill() {
         let still: ScanStill? = pause.isPaused ? .paused : pause.whileSearching && changing == .yes ? .whileSearching : nil
-        for tab in tabs where tab.panel.still != still {
+        for tab in held where tab.panel.still != still {
             tab.panel.still = still
             if still != nil, tab.panel.isRepeating { handle(.cancel, tab) }
         }
@@ -650,11 +739,22 @@ final class ProcessLabSession: ObservableObject {
         let order = next.handle(event)
         if next != tab.panel { tab.panel = next }
         if let order { carryOut(order, tab) }
+        if tab !== shown { noteUnseen(event, tab) }
         tellBusy()
         timeNewSearch(tab)
         tab.list(nextTurn)
         tab.publish()
         pump()
+    }
+
+    /// #3602: a search that ended by itself is news, one that was cancelled is none. With the results the news of them goes.
+    private func noteUnseen(_ event: ScanEvent, _ tab: ProcessLabTab) {
+        switch event {
+        case .finished(_, .stopped(.cancelled)): break
+        case .finished, .refused: tab.isUnseen = true
+        case .program: if !tab.isOld, tab.isUnseen { tab.isUnseen = false }
+        default: break
+        }
     }
 
     private func carryOut(_ order: ScanOrder, _ tab: ProcessLabTab) {
@@ -714,6 +814,7 @@ final class ProcessLabSession: ObservableObject {
     }
 
     private func begin(_ number: Int, _ tab: ProcessLabTab, isFirst: Bool, _ rule: ScanRule, _ question: @MainActor (_ set: Int) -> MemoryAsk) {
+        dropClosed()        // #3602: before it, so that a closed tab never takes room from a search
         if tab.set == nil { lastSet += 1 }
         let set = tab.set ?? lastSet
         tab.set = set
@@ -728,7 +829,7 @@ final class ProcessLabSession: ObservableObject {
             case .failure(.over): break   // the news of it come next
             case .failure(let no):
                 session.running = nil
-                guard session.has(tab) else { return }
+                guard session.held.contains(where: { $0 === tab }) else { return }
                 if !tab.hasSet { tab.set = nil }   // the number was sent and made no set: it is used, and the next search takes another
                 session.say(no.words, of: tab)
                 if case .scan(let why) = no { session.handle(.refused(number, why), tab) } else { session.handle(.refused(number, .badRule), tab) }
@@ -1003,7 +1104,7 @@ final class ProcessLabSession: ObservableObject {
     /// of no tab that was, and then the tool cannot be trusted.
     private func tab(of set: Int) -> ProcessLabTab? {
         if set > lastSet { disagree() }
-        return tabs.first { $0.set == set }
+        return held.first { $0.set == set }
     }
     /// The search in this set, once the tool has said that it began.
     private func started(_ set: Int) -> Running? { running.flatMap { $0.set == set && $0.hasStarted ? $0 : nil } }
@@ -1017,11 +1118,13 @@ final class ProcessLabSession: ObservableObject {
 
     // MARK: the hits
 
-    /// The rows that are on screen now, by their places in the list; nil: none, or the window is hidden.
+    /// The rows that are on screen now, by their places in the list; nil: the window is hidden.
     func show(_ rows: Range<Int>?) {
+        isCovered = rows == nil
         let new = rows ?? 0..<0
         guard new != shown.seen else { return }
         shown.seen = new
+        if !new.isEmpty { shown.lastSeen = new }
         shown.publish()
         pump()
     }
@@ -1083,12 +1186,12 @@ final class ProcessLabSession: ObservableObject {
 
     /// Why no hits can be taken now; nil: they can.
     var whyNotTake: String? { whyNotTake(shown) }
-    private func whyNotTake(_ tab: ProcessLabTab) -> String? { tab.count == 0 ? "There are no results." : running?.isOf(tab) == true ? "Wait until the search ends, or cancel it." : nil }
+    func whyNotTake(_ tab: ProcessLabTab) -> String? { tab.count == 0 ? "There are no results." : running?.isOf(tab) == true ? "Wait until the search ends, or cancel it." : nil }
 
     /// The hits at these places with their values of now, in their order. Fewer when the tool has no more, and only those held
-    /// when the program has ended. nil: the hits are others by now.
-    func take(_ places: IndexSet) async -> [ProcessLabHit]? {
-        let tab = shown     // also when another one is shown before the answer comes
+    /// when the program has ended. nil: the hits are others by now. #3602: whoever asks names the tab, as it was at the press: when this begins
+    /// another one can be on screen.
+    func take(_ places: IndexSet, in tab: ProcessLabTab) async -> [ProcessLabHit]? {
         guard whyNotTake(tab) == nil else { return nil }
         let list = tab.listTurn, subject = tab.subject, sought = tab.shownSought, base = tab.panel.baseNumber, isHex = tab.panel.fields.isHex, page = tab.page
         func hit(_ place: Int, _ row: MemoryRow) -> ProcessLabHit { ProcessLabHit(place, row, subject, sought: sought, hex: isHex, locale: locale) }

@@ -79,7 +79,7 @@ final class ProcessLabRepeatTests: XCTestCase {
     func testHitsTakenWhileASearchBeginsAreNotTaken() async {
         for begins in [false, true] {
             let rig = await searched()
-            let taking = Task { await rig.session.take([0])?.count }
+            let taking = Task { await rig.session.take([0], in: rig.session.shown)?.count }
             await rig.settle()
             XCTAssertEqual(rig.tool.open.count, 1)
             if begins { rig.session.send(.next) }

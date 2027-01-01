@@ -15,7 +15,7 @@
      "old": "self?.model?.close(isQuitting: true)", "new": "_ = self?.model",
      "expect": "killed", "filter": "ProcessLabWindowTests/testTheToolIsStoppedWheneverTheSessionIsLetGo", "note": "sec-1, W2: Prosper quits"},
     {"name": "m5_what_is_searched_is_said", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
-     "old": "            note = whyNotKeep\n", "new": "            note = session.panel.fields.value\n",
+     "old": "            tab.desk.note = whyNot\n            return nil\n        }\n        let room", "new": "            tab.desk.note = tab.panel.fields.value\n            return nil\n        }\n        let room",
      "expect": "killed", "filter": "ProcessLabWindowTests/testWhatIsSearchedForStaysInThePanel", "note": "sec-1, K3"},
     {"name": "m6_a_name_is_shown_as_it_came", "file": "app/Sources/ProcessMemoryCore/Place.swift",
      "old": "clean = ScanWords.shown(own, max: .max)", "new": "clean = own",

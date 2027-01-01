@@ -49,6 +49,10 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     /// #3434: the result whose value is typed over, and the value as it was.
     /// #3447: the results that show their values.
     private(set) var opened = ProcessLabOpened()
+    /// #3602: the tab whose results stand here. What the person does here is for it, also in the moment before those of another one are drawn.
+    private weak var drawn: ProcessLabTab?
+    /// The table is given another list: what it says meanwhile is not what the person did.
+    private var isFilling = false
     private var typing: (hit: ProcessLabHit, was: String, cell: ProcessLabHitCell)?
     /// Shows the sheet for several values; a test takes it instead.
     var present: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
@@ -80,10 +84,10 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         table.setAccessibilityLabel("Results")
         (table.dataSource, table.delegate, table.target) = (self, self, self)
         table.doubleAction = #selector(doubleClicked)
-        table.onCopy = { [weak self] in self.map { $0.model?.copy($0.chosen) } }
+        table.onCopy = { [weak self] in self.map { $0.model?.copy($0.chosen, in: $0.drawn) } }
         table.onOpen = { [weak self] _ in
             guard let self, !table.selectedRowIndexes.isEmpty else { return false }
-            model.keep(chosen)
+            model.keep(chosen, in: drawn)
             return true
         }
         table.onBranchKey = { [weak self] isOpen in self?.branch(isOpen) ?? false }
@@ -131,21 +135,36 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         hits = Dictionary(session.hits.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let new = (turn: session.listTurn, count: min(max(session.count, 0), Self.most))
         if new != listed {
-            let isOther = new.turn != listed.turn
-            opened = ProcessLabOpened(each: session.subject == .together ? session.sought?.count ?? 0 : 0)
+            let isOther = new.turn != listed.turn, tab = session.shown, each = session.subject == .together ? session.sought?.count ?? 0 : 0
+            (drawn, isFilling) = (tab, true)
+            defer { isFilling = false }
+            opened = isOther && tab.opened.each == each ? tab.opened : ProcessLabOpened(each: each)
+            tab.opened = opened
             showMore(session.count > 0 ? Column.more(session.subject) : nil)
             typing = nil
             listed = new
             table.reloadData()
-            if isOther {
-                table.deselectAll(nil)
-                // Below the header, which lies over the clip view.
-                scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentView.contentInsets.top))
-                scroll.reflectScrolledClipView(scroll.contentView)
-            }
+            if isOther { stand(tab) }
             // Not while SwiftUI draws: the session publishes.
             DispatchQueue.main.async { [weak self] in self?.tell() }
         } else { fill() }
+    }
+
+    /// The selection and the place as this tab had them last; of a new list none, and its first row.
+    private func stand(_ tab: ProcessLabTab) {
+        if tab.desk.chosen.isEmpty { table.deselectAll(nil) } else {
+            table.selectRowIndexes(opened.hits.isEmpty ? tab.desk.chosen : IndexSet(tab.desk.chosen.map(opened.row)), byExtendingSelection: false)
+        }
+        // Below the header, which lies over the clip view.
+        let clip = scroll.contentView, first = -clip.contentInsets.top
+        var place = NSPoint(x: 0, y: first)
+        if tab.top != (0, 0) {
+            table.tile()        // as high as its rows, now
+            let last = CGFloat(numberOfRows(in: table)) * table.rowHeight + clip.contentInsets.bottom - clip.bounds.height
+            place = NSPoint(x: max(0, min(tab.top.x, table.frame.width - clip.bounds.width)), y: max(first, min(tab.top.row * table.rowHeight + first, last)))
+        }
+        clip.scroll(to: place)
+        scroll.reflectScrolledClipView(clip)
     }
 
     private var chosen: IndexSet { opened.results(table.selectedRowIndexes) }
@@ -162,6 +181,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     func open(_ hit: Int, _ isOpen: Bool) {
         let selected = chosen
         guard opened.set(hit, isOpen) else { return }
+        drawn?.opened = opened
         typing = nil
         table.reloadData()
         table.selectRowIndexes(IndexSet(selected.map(opened.row)), byExtendingSelection: false)
@@ -251,12 +271,14 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         cell.show(text(row, column), look)
         return cell
     }
-    func tableViewSelectionDidChange(_ notification: Notification) { model?.chosen = chosen }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !isFilling, let drawn, listed.turn == drawn.listTurn { drawn.desk.chosen = chosen }
+    }
 
     @objc private func doubleClicked() {
         guard table.clickedRow >= 0 else { return }
         if table.clickedColumn == Column.allCases.firstIndex(of: .now), model?.whyNotChange == nil { return beginChange([table.clickedRow]) }
-        model?.keep(chosen)
+        model?.keep(chosen, in: drawn)
     }
 
     // MARK: a value typed over (#3434)
@@ -264,18 +286,18 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     func menu(at row: Int) -> NSMenu? {
         guard row >= 0, let model else { return nil }
         if !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
-        let rows = chosen, menu = NSMenu(), why = model.whyNotChange
+        let rows = chosen, tab = drawn, menu = NSMenu(), why = model.whyNotChange
         menu.autoenablesItems = false
         let change = ProcessMenuItem(title: "Change Value\u{2026}") { [weak self] in self?.beginChange(rows) }
         (change.isEnabled, change.toolTip) = (why == nil, why)
-        let keep = ProcessMenuItem(title: "Keep") { [weak model] in model?.keep(rows) }
+        let keep = ProcessMenuItem(title: "Keep") { [weak model] in model?.keep(rows, in: tab) }
         keep.isEnabled = model.whyNotKeep == nil
         let address = rows.count == 1 ? rows.first.flatMap { hits[$0]?.at } : nil
         // #3445
         let bytes = ProcessMenuItem(title: "Show Bytes") { [weak model] in if let address { model?.showBytes(address) } }
         bytes.isEnabled = model.session.state == .open && address != nil
         let structures = [(ProcessLabStructures.showTitle, false), (ProcessLabStructures.addTitle, true)].map { title, adds in        // #3453
-            let item = ProcessMenuItem(title: title) { [weak model] in model?.structure(rows, adds: adds) }
+            let item = ProcessMenuItem(title: title) { [weak model] in model?.structure(rows, adds: adds, in: tab) }
             item.isEnabled = model.session.state == .open && model.session.whyNotTake == nil
             return item
         }
@@ -285,7 +307,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         menu.items = [change, keep, bytes, code] + structures
         // All that fit at all of these places, as far as they are on screen.
         for type in ProcessLabModel.types(rows.prefix(Self.mostAsked).compactMap { hits[$0] }) where keep.isEnabled {
-            menu.addItem(ProcessMenuItem(title: "Keep as \(ScanWords.name(type))") { [weak model] in model?.keep(rows, as: type) })
+            menu.addItem(ProcessMenuItem(title: "Keep as \(ScanWords.name(type))") { [weak model] in model?.keep(rows, as: type, in: tab) })
         }
         if opened.each > 0, rows.count == 1, let hit = rows.first {
             let isOpen = opened.hits.contains(hit)
@@ -311,7 +333,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         guard let model, model.whyNotChange == nil, let row = rows.first else { return }
         guard rows.count == 1 else {
             guard let window else { return }
-            return present(KeptValueWindow(count: rows.count, locale: model.session.locale) { [weak model, list = model.session.listTurn] in model?.change(rows, of: list, to: $0) }, window)
+            return present(KeptValueWindow(count: rows.count, locale: model.session.locale) { [weak model, tab = drawn, list = listed.turn] in model?.change(rows, of: list, to: $0, in: tab) }, window)
         }
         guard let hit = hits[row], let column = Column.allCases.firstIndex(of: .now) else { return }
         table.scrollRowToVisible(row)
@@ -339,7 +361,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         (now.cell.label.isEditable, now.cell.label.isSelectable) = (false, false)
         now.cell.forget()
         fill()
-        if writes, typed != now.was { model?.change(now.hit, to: typed) }
+        if writes, typed != now.was { model?.change(now.hit, to: typed, in: drawn) }
     }
 
     // MARK: on screen
@@ -348,8 +370,13 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
     @objc private func tell() {
         guard let session = model?.session else { return }
         guard let window, !isHiddenOrHasHiddenAncestor, isSeen(window) else { return session.show(nil) }
+        // #3602: those of another tab, or of none yet; the one that comes tells by itself.
+        guard !isFilling, let drawn, drawn === session.shown else { return }
+        if listed.turn == drawn.listTurn {
+            drawn.top = (scroll.contentView.bounds.minX, table.rowHeight > 0 ? (scroll.contentView.bounds.minY + scroll.contentView.contentInsets.top) / table.rowHeight : 0)
+        }
         let seen = table.rows(in: table.visibleRect)
-        session.show(seen.length > 0 ? opened.spot(seen.location).hit..<opened.spot(seen.location + seen.length - 1).hit + 1 : nil)
+        session.show(seen.length > 0 ? opened.spot(seen.location).hit..<opened.spot(seen.location + seen.length - 1).hit + 1 : 0..<0)
     }
 
     override func viewWillMove(toWindow new: NSWindow?) {

@@ -313,8 +313,13 @@ public enum ScanWords {
         }
     }
 
-    static func stop(_ why: ScanStop, locale: Locale) -> String {
+    /// #3602: `othersHold`: the limit is for all tabs together, and another one holds results too.
+    static func stop(_ why: ScanStop, othersHold: Bool = false, locale: Locale) -> String {
         switch why {
+        case .memory(let limit) where othersHold:
+            "Stopped: the results of all tabs need more than \(bytes(UInt64(clamping: limit), .memory, locale)) of memory. Close a tab, or look for something rarer."
+        case .disk(let limit) where othersHold:
+            "Stopped: the results of all tabs need more than \(bytes(limit, .file, locale)) on the disk. Close a tab, or look in a smaller part of memory."
         case .cancelled: "Search cancelled."
         case .targetGone: "The program has ended."
         case .noRegions: "The memory of this program could not be read."

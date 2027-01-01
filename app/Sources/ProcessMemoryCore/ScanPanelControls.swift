@@ -295,7 +295,7 @@ extension ScanPanel {
         case .found(let rule, let isNot, let isFirst):
             guard let found = held?.found else { return nil }
             return ScanWords.found(found, rule: rule, isNot: isNot, isFirst: isFirst, shape: fields.shape, locale: locale)
-        case .stopped(let why): return "\(ScanWords.stop(why, locale: locale)) \(left)"
+        case .stopped(let why): return "\(ScanWords.stop(why, othersHold: othersHold, locale: locale)) \(left)"
         case .refused(let why): return "\(ScanWords.refusal(why)) \(left)"
         case .newSearch: return kept == nil ? nil : left
         case .wentBack: return "One step back. \(left)"

@@ -19,6 +19,26 @@ final class ProcessLabTab: ObservableObject {
     /// Another number with each other list, and never that of a list of another tab: rows and values asked for before do not count.
     @Published private(set) var listTurn: Int
 
+    /// #3602: the name that the person gave it. It is here and nowhere else: in no log, file or setting, and the tool does not hear of it.
+    @Published private(set) var given: String?
+    /// Its search ended while another tab was on screen, and nobody has seen it since.
+    @Published var isUnseen = false
+
+    /// #3602: what the window shows for this search and not for another; it comes back with the tab.
+    struct Desk {
+        /// Beside the buttons of the hits: what became of the last press.
+        var note: String?
+        /// Of the hits, by their places in the list.
+        var chosen = IndexSet()
+        var libraryText = "" { didSet { if libraryText != oldValue { libraryFault = nil } } }
+        var libraryFault: LibraryRangeFault?
+        /// From and To as the library filled them in.
+        var libraryRange: (start: String, end: String)?
+    }
+    @Published var desk = Desk()
+    /// Of the table: which results show their values, and how far it was scrolled, in points and in rows.
+    var opened = ProcessLabOpened(), top = (x: 0.0, row: 0.0)
+
     /// #3600: the number of its results in the tool; nil: it has sent none, or the tool made none for it. `hasSet`: the tool has made them.
     var set: Int?, hasSet = false
     var newSearch: (number: Int, timer: AnyObject)?
@@ -44,8 +64,20 @@ final class ProcessLabTab: ObservableObject {
     var page = Page()
     /// The places that are on screen. None while another tab is shown.
     var seen = 0..<0
+    /// #3602: the last of them, for when it is shown again.
+    var lastSeen = 0..<0
 
     init(_ number: Int, locale: Locale, listTurn: Int) { (self.number, panel, self.listTurn) = (number, ScanPanel(locale: locale), listTurn) }
+
+    /// #3602: with nothing in it the tab has its own name again.
+    func rename(_ typed: String) {
+        let new = LabText.clean(typed, most: Self.longestName)
+        given = new.isEmpty ? nil : new
+    }
+    static let longestName = 40
+
+    /// Whether the tool keeps something for it: these hits, or those that Undo brings back.
+    var holdsResults: Bool { (panel.found ?? 0) > 0 || panel.newSearch != nil }
 
     /// From the press until its end is told.
     var isSearching: Bool { if case .searching = panel.phase { true } else { false } }
@@ -80,6 +112,10 @@ final class ProcessLabTab: ObservableObject {
         listed = new
         listTurn = nextTurn()
         page = Page()
+        // What was said, chosen and looked at was of the hits before.
+        if desk.note != nil { desk.note = nil }
+        if !desk.chosen.isEmpty { desk.chosen = [] }
+        (opened, top, lastSeen) = (ProcessLabOpened(), (0, 0), 0..<lastSeen.count)
         if !hits.isEmpty { hits = [] }
         if count != new?.count ?? 0 { count = new?.count ?? 0 }
     }

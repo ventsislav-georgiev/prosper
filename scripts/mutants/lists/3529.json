@@ -6,7 +6,7 @@
      "old": "        if let run, let program, program != run { return .otherProgram }\n", "new": "",
      "expect": "killed", "filter": "ProcessLabOwnNamesTests/testASheetOfAnotherProgramKeepsNothing", "note": "names in a folder of the row"},
     {"name": "m2_the_sheet_changes_the_results_of_another_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
-     "old": "guard list.map({ $0 == session.listTurn }) ?? true else {", "new": "guard list != -1 else {",
+     "old": "guard list.map({ $0 == tab.listTurn }) ?? true else {", "new": "guard list != -1 else {",
      "expect": "killed", "filter": "ProcessLabWindowTests/testTheSheetForSeveralResultsIsOnlyForThese", "note": "a made-up tool, nothing is written"},
     {"name": "m3_regions_not_read_now_are_none_for_good", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabPicture.swift",
      "old": "        guard !found.all.isEmpty || found.isWhole else { return isUnanswered = true }\n", "new": "",

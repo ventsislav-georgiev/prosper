@@ -53,7 +53,7 @@
   {
    "name": "m7_a_result_is_changed_as_the_number_in_memory",
    "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
-   "old": "kind, as: session.sought?.own, isHex:",
+   "old": "kind, as: tab.sought?.own, isHex:",
    "new": "kind, as: nil, isHex:",
    "filter": "ProcessLabOwnTypeSearchTests/testAResultIsChangedTheWayBack",
    "expect": "killed"

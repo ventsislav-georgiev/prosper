@@ -156,6 +156,12 @@ and so do the five news of a search.
   its tab. While one searches the others say why they cannot (`ScanPanel.busy`), and `isSearching` asks about all of them. One question for rows is
   open at a time, for the tab on screen; its answer goes to the tab that asked. A tab that goes sends `dropSet`, never `forget`, and any refusal
   of that ends the tool.
+- **The life of a tab (#3602):** eight at most, and the last one is not closed. Nothing in the app makes a second one yet. A new one has the usual
+  fields and comes on screen. The one closed last is kept for 60 seconds (`closed`, `reopen`); it is none of `tabs`, but hears its own news. It goes
+  for good, by `dropSet`, when the time is over, when another is closed and before any search begins, and with the program. What the window shows of
+  one search is in its tab (`Desk`, `opened`, `top`): the selection, the place and the open results of the table, the note and the range of a
+  library. A press counts for the tab it was made in. Shown again, the rows held are there at once and their values are asked for. The name says the
+  number and the kind, or what the person gave it; what was typed into a search is in no name or hint (`ProcessLabTabLook`).
 - **The end of the tool:** a search holds `LabSets` until it is over. Let go of by a search that asks for the others under its own lock, the sets
   would stop that search on the same thread, which waits for the same lock.
 

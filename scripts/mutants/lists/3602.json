@@ -1,0 +1,30 @@
+{
+  "entry": 3602,
+  "filter": "ProcessLabTabLifeTests",
+  "mutants": [
+    {"name": "m1_the_closed_tab_is_never_dropped", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "if let self, let tab, closed?.tab === tab { dropClosed() }", "new": "_ = (self, tab)",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testAClosedTabGoesForGood", "note": "its results stay as long as the tool"},
+    {"name": "m2_own_types_to_the_tab_on_screen_only", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "for tab in held where tab.panel.ownTypes != types", "new": "for tab in [shown] where tab.panel.ownTypes != types",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testOwnTypesReachEveryTab", "note": "a hidden tab offers a type that is gone"},
+    {"name": "m3_only_the_tab_on_screen_is_as_last_seen", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "for tab in tabs { tab.isOld = tab.count > 0 }", "new": "shown.isOld = shown.count > 0",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testWhatIsShownAgainIsThereAtOnceAndItsValuesAreAskedFor", "note": "the rows of the others go with the program"},
+    {"name": "m4_a_hidden_tab_keeps_its_places_on_screen", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "        shown.seen = 0..<0\n        shown.publish()\n", "new": "        shown.publish()\n",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testWhatIsShownAgainIsThereAtOnceAndItsValuesAreAskedFor", "note": "rows that nobody sees count as seen"},
+    {"name": "m5_keep_takes_the_tab_when_its_task_starts", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+     "old": "await session.take(part, in: tab), !hits.isEmpty else { return }\n            let lines", "new": "await session.take(part, in: session.shown), !hits.isEmpty else { return }\n            let lines",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testAPressCountsForTheTabItWasMadeIn", "note": "results of another search are kept"},
+    {"name": "m6_what_was_typed_is_in_the_hint", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTabLook.swift",
+     "old": "isShort: false)). \\(rule). ", "new": "isShort: false)). \\(rule) \\(fields.typed). ",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testANameSaysTheKindAndNeverWhatWasTyped", "note": "a password on the screen, and spoken"},
+    {"name": "m7_the_ninth_tab_is_taken", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "if let why = whyNotAddTab {", "new": "if let why = whyNotAddTab, tabs.count > Self.mostTabs {",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testEightTabsAreTheMostAndTheLastOneStays", "note": "more sets than the tool has places for"},
+    {"name": "m8_a_search_leaves_the_closed_tab", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+     "old": "        dropClosed()        // #3602: before it, so that a closed tab never takes room from a search\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabTabLifeTests/testAClosedTabGoesForGood", "note": "it takes disk from a search, and nobody sees it"}
+  ]
+}

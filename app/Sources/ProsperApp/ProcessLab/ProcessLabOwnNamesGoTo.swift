@@ -205,14 +205,14 @@ extension ProcessLabModel {
 
     /// #3443: the row of this address, in the results or the list; else its bytes can be seen, and the list can take it.
     func show(address: UInt64) {
-        let turn = session.listTurn
+        let turn = session.listTurn, tab = session.shown
         if let hit = session.hits.first(where: { $0.at == address }) { return show(hit: hit.id, address) }
         if let row = row(at: address) {
             let isThere = kept.showRow?(row) ?? false
             return own.goTo.say(isThere ? "Selected \(PlaceText.hex(address)) in the list." : "The list has \(PlaceText.hex(address)), but its filter hides it.")
         }
         Task { [weak self] in
-            let place = await self?.place(ofResult: address)
+            let place = await self?.place(ofResult: address, in: tab)
             guard let self, session.listTurn == turn else { return }
             if let place { show(hit: place, address) } else { own.goTo.offer(address) }
         }
@@ -233,12 +233,12 @@ extension ProcessLabModel {
     }
 
     /// The results stand in order of address, and only those on screen are here: a few questions find any other.
-    private func place(ofResult address: UInt64) async -> Int? {
-        guard session.whyNotTake == nil, session.state == .open else { return nil }
-        var low = 0, high = min(session.count, ProcessLabHitsPane.most)
+    private func place(ofResult address: UInt64, in tab: ProcessLabTab) async -> Int? {
+        guard session.whyNotTake(tab) == nil, session.state == .open else { return nil }
+        var low = 0, high = min(tab.count, ProcessLabHitsPane.most)
         while low < high {
             let middle = low + (high - low) / 2
-            guard let hit = await session.take([middle])?.first else { return nil }
+            guard let hit = await session.take([middle], in: tab)?.first else { return nil }
             if hit.at == address { return middle }
             if hit.at < address { low = middle + 1 } else { high = middle }
         }

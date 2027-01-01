@@ -96,7 +96,7 @@ final class PracticeStepsSolvedTests: XCTestCase {
         }
         /// The first of them, with their values of now.
         func hits() async throws -> [ProcessLabHit] {
-            guard let hits = await session.take(IndexSet(integersIn: 0..<min(session.count, 2000))) else { throw Trouble(description: "step \(step): the results are others by now") }
+            guard let hits = await session.take(IndexSet(integersIn: 0..<min(session.count, 2000)), in: session.shown) else { throw Trouble(description: "step \(step): the results are others by now") }
             return hits
         }
         func first(_ shape: ValueShape, _ rule: RuleKind = .exact, _ value: String = "", _ second: String = "", hex: Bool = false) async throws -> [ProcessLabHit] {

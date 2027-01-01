@@ -664,7 +664,7 @@ final class ProcessLabHotkeysTests: XCTestCase {
         let asked = lab.tool.asked.count
         s.down()
         XCTAssertEqual(lab.tool.asked.count, asked)
-        XCTAssertEqual(session.words, "Search 2 is searching. Wait until it ends, or cancel it there.")
+        XCTAssertEqual(session.words, "\u{201C}Search 2: 4 bytes\u{201D} is searching. Wait until it ends, or cancel it there.")
         XCTAssertEqual(s.world.sounds, [ProcessLabHotkeys.sounds.refused])
     }
 

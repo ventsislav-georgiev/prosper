@@ -116,21 +116,21 @@ extension ProcessLabMore: SizesOnly { var sizes: String { "\(parts.count) parts"
 
 extension ProcessLabModel {
     /// Rows that one result takes: several values are a group.
-    var rowsOfOne: Int { session.subject == .together ? 1 + (session.sought?.count ?? 0) : 1 }
+    func rowsOfOne(_ tab: ProcessLabTab) -> Int { tab.subject == .together ? 1 + (tab.sought?.count ?? 0) : 1 }
 
     /// Why none of some results became a row.
-    var whyNone: String {
-        guard session.subject == .text || session.subject == .bytes else { return "None was kept: another type is at these places now." }
+    func whyNone(_ tab: ProcessLabTab) -> String {
+        guard tab.subject == .text || tab.subject == .bytes else { return "None was kept: another type is at these places now." }
         return "None was kept: a row of the list has \(KeptLength.limit.formatted(.number.locale(session.locale))) bytes at most, and this is longer."
     }
 
     /// One result as rows of the kept list; nil: the chosen type does not fit at its place.
-    func lines(_ hit: ProcessLabHit, as chosen: ValueType?, isHex: Bool) -> [KeptLine]? {
+    func lines(_ hit: ProcessLabHit, as chosen: ValueType?, isHex: Bool, in tab: ProcessLabTab) -> [KeptLine]? {
         func row(_ at: UInt64, _ kind: KeptKind, depth: Int = 0) -> KeptLine {
             let data = KeptData(place: libraries?.place(of: at) ?? .address(at), kind: kind, show: isHex && kind.isNumber ? .hex : .usual)
             return KeptLine(depth: depth, content: KeptContent(data: data))
         }
-        switch session.subject {
+        switch tab.subject {
         case .number(let kind): return [row(hit.at, hit.more.own.map { .ownType($0.type) } ?? .number(kind))]
         case .allNumbers: return hit.more.type(chosen).map { [row(hit.at, .number($0))] }
         case .together:
@@ -139,7 +139,7 @@ extension ProcessLabModel {
             guard !rows.isEmpty, rows.count == hit.more.parts.count else { return nil }
             return [KeptLine(depth: 0, content: KeptContent(data: nil))] + rows
         case .bits:
-            guard let first = hit.more.bit, let bits = KeptBits(first: first, count: session.sought?.bits ?? 0) else { return nil }
+            guard let first = hit.more.bit, let bits = KeptBits(first: first, count: tab.sought?.bits ?? 0) else { return nil }
             return [row(hit.at, .bits(bits))]
         case .text, .bytes: return hit.more.found.map { [row(hit.at, $0)] }
         }

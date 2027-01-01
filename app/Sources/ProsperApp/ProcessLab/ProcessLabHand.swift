@@ -1035,9 +1035,11 @@ final class ProcessLabHand {
     // MARK: results
 
     /// The places are those that the person saw when the value was typed, not what a later search finds.
-    func change(results addresses: [UInt64], _ kind: ValueType, as own: OwnType? = nil, isHex: Bool, to text: String) {
+    /// #3602: `say`: to the tab they are of, also later and by its undo; nil: to the one on screen.
+    func change(results addresses: [UInt64], _ kind: ValueType, as own: OwnType? = nil, isHex: Bool, to text: String, say: ((String?) -> Void)? = nil) {
         guard !addresses.isEmpty else { return }
         let box = ProcessLabResultValues(self, session, kept)
+        box.sayIt = say
         // #3589: a value of a type of one's own goes its way back.
         let rows = own.map { own in addresses.map { KeptContent(data: KeptData(place: .address($0), kind: .ownType(own))) } }
             ?? addresses.map { KeptContent(data: KeptData(place: .address($0), kind: kind, isHex: isHex)) }
@@ -1475,7 +1477,8 @@ final class ProcessLabResultValues: ProcessLabWritten {
         steps.manager = { [weak kept] in kept?.undoManager() }
     }
     func edit<T>(_ body: (inout KeptList) -> T) -> T { body(&list) }
-    func say(_ text: String?) { hand?.sayOfResults(text) }
+    var sayIt: ((String?) -> Void)?
+    func say(_ text: String?) { if let sayIt { sayIt(text) } else { hand?.sayOfResults(text) } }
     func show() { hand?.onResults() }
     func wrote(_ values: [UInt64: [UInt8]]) { session?.wrote(values) }
     var from: ProcessLabChangeFrom { .results }

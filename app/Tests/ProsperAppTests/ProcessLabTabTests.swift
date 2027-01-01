@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class ProcessLabTabTests: XCTestCase {
     private typealias Rig = LabSessionRig
-    private static let busy = "Search 1 is searching. Wait until it ends, or cancel it there."
+    private static let busy = "\u{201C}Search 1: 4 bytes\u{201D} is searching. Wait until it ends, or cancel it there."
 
     /// Two tabs with three results each, in sets 1 and 2. The first is shown.
     private func two() async -> (rig: Rig, a: ProcessLabTab, b: ProcessLabTab) {
@@ -216,7 +216,7 @@ final class ProcessLabTabTests: XCTestCase {
         XCTAssertNotNil(session.whyNotTake)
         session.show(tab: b)
         XCTAssertNil(session.whyNotTake, "its results stand still")
-        let taking = Task { await session.take([0, 1, 2]) }
+        let taking = Task { await session.take([0, 1, 2], in: b) }
         await rig.settle()
         XCTAssertEqual(rig.tool.open.last?.ask, .rows(from: 0, count: 3, set: 2))
         session.show(tab: session.tabs[0])
@@ -313,7 +313,7 @@ final class ProcessLabTabTests: XCTestCase {
             if hasStarted { await rig.answer(.success(.started)) }
             session.end(tab: a)
             XCTAssertEqual(drops(rig), [1])
-            XCTAssertEqual(b.panel.busy, "Search 1 is being stopped. Try again in a moment.")
+            XCTAssertEqual(b.panel.busy, "\u{201C}Search 1: 4 bytes\u{201D} is being stopped. Try again in a moment.")
             XCTAssertTrue(session.isSearching)
             if !hasStarted { await rig.answer(.success(.started)) }
             await rig.answer(.success(.forgotten))
@@ -443,19 +443,16 @@ final class ProcessLabTabTests: XCTestCase {
     /// The end of a hidden search takes the keys from nobody; that of the one on screen gives them to its field.
     func testOnlyTheEndOfTheSearchOnScreenMovesTheKeys() async {
         let (rig, _, b) = await two(), session = rig.session
-        var turns: [Int] = [], lists: [Int] = []
-        let keys = ProcessLabModel.ends(session).sink { turns.append($0) }, list = ProcessLabModel.lists(session).sink { lists.append($0) }
-        defer { (keys.cancel(), list.cancel()) }
+        var turns: [Int] = []
+        let keys = ProcessLabModel.ends(session).sink { turns.append($0) }
+        defer { keys.cancel() }
         await next(rig)
         session.show(tab: b)
-        XCTAssertEqual(lists, [b.listTurn], "another list, by the switch")
         await rig.say(.done(found: 1, set: 1))
         XCTAssertEqual(turns, [])
-        XCTAssertEqual(lists.count, 1)
         await next(rig)
         await rig.say(.done(found: 1, set: 2))
         XCTAssertEqual(turns, [b.panel.focusTurn])
-        XCTAssertEqual(lists, [lists[0], b.listTurn])
     }
 
     // MARK: T8
@@ -500,9 +497,12 @@ final class ProcessLabTabTests: XCTestCase {
         let session = try String(contentsOf: sources.appendingPathComponent("ProsperApp/ProcessLab/ProcessLabSession.swift"), encoding: .utf8)
         XCTAssertEqual(session.components(separatedBy: "tool?.cancel(set: running.set)").count, 2)
         XCTAssertEqual(session.components(separatedBy: "tool?.cancel()").count, 4, "the opening, the map and the paths, which have no set")
-        // Nobody makes a second tab yet (#3601).
+        // Nobody makes a second tab yet (#3601, #3602).
         let lab = try FileManager.default.contentsOfDirectory(at: sources.appendingPathComponent("ProsperApp/ProcessLab"), includingPropertiesForKeys: nil)
         XCTAssertGreaterThan(lab.count, 20)
-        for file in lab where file.pathExtension == "swift" { XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(".newTab("), file.lastPathComponent) }
+        for file in lab where file.pathExtension == "swift" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for call in [".newTab(", ".addTab(", ".reopen("] { XCTAssertFalse(text.contains(call), "\(file.lastPathComponent): \(call)") }
+        }
     }
 }
