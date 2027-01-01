@@ -10,6 +10,9 @@ final class ServiceFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var _loaded: [LaunchDomain: [LaunchLoaded]] = [:], _disabled: [LaunchDomain: [String: Bool]] = [.user: [:], .system: [:]]
     private var _asked = 0, _files = 0, _held = false, _isOld = false, _waits: [Duration] = [], _going = 0
+    /// #3651: the login items, which most rows do without; and how often System Settings was asked for.
+    var items: LoginItemReader?
+    var opened = 0
     let folders: [LaunchFolder]
 
     init(_ dir: URL) {
@@ -79,6 +82,7 @@ final class ProcessServicesTabTests: XCTestCase {
             w.makeModel = {
                 let model = processes.model(signals: signals, totals: mac.book())
                 model.frame.services.reader = LaunchJobReader(feed.source)
+                (model.frame.services.itemReader, model.frame.services.openSettings) = (feed.items, { feed.opened += 1 })       // #3651
                 model.frame.services.pause = { try await feed.wait($0) }
                 model.frame.change { $0.tab = tab }
                 if paused { model.togglePause() }
@@ -344,7 +348,7 @@ final class ProcessServicesTabTests: XCTestCase {
         for item in menu.items where item.title.hasPrefix("Show") { (item as? ProcessMenuItem)?.press() }
         XCTAssertEqual(s.shown.map(\.lastPathComponent), ["com.example.sync.plist", "ls"])
         let view = try XCTUnwrap(ProcessMenu.all.first { $0.name == "View" })
-        XCTAssertEqual(ProcessMenu.menu(view.entries(in: s.model), in: s.model).items.prefix(4).map(\.title), ["Hide Apple's Services", "Hide Arguments That May Be Secret", "Group by", ""])
+        XCTAssertEqual(ProcessMenu.menu(view.entries(in: s.model), in: s.model).items.prefix(4).map(\.title), ["Hide Apple's Services", "Hide Arguments That May Be Secret", "Hide Login Items of Apps", "Group by"])
         await s.open(.processes)
         XCTAssertEqual(ProcessMenu.menu(view.entries(in: s.model), in: s.model).items.first?.title, "System Information")
     }
@@ -459,7 +463,7 @@ final class ProcessServicesTabTests: XCTestCase {
                 XCTAssertLessThanOrEqual(title, (sz(column.width) - sz(12)).rounded(.down), "\(column.title) \(size)")
             }
             let look = PlainListLook(generation: 1, isMain: true)
-            for (column, text) in [("start", "Always kept running"), ("status", "Not loaded"), ("status", "Restarting"), ("type", "Daemon (all)"), ("pid", "99999")] {
+            for (column, text) in [("start", "Always kept running"), ("status", "Not loaded"), ("status", "Restarting"), ("type", "Daemon (all)"), ("type", "App in the background"), ("start", "Needs your approval"), ("pid", "99999")] {
                 let width = ServiceColumn.all.first { $0.id == column }?.width ?? 0
                 XCTAssertLessThanOrEqual(wide(text, look.digits) + 4, sz(width) - 2 * look.gap, "\(text) \(size)")     // a label has 2 points at each side
             }

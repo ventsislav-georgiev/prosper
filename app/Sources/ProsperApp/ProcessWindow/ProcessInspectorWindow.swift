@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import ProsperEngineKernel
 import ProsperShortcuts
+import ServiceManagement
 import StatsCore
 import SwiftUI
 
@@ -14,6 +15,8 @@ final class ProcessInspectorWindow {
         let shared = ProcessInspectorWindow()
         shared.history = .shared
         shared.details.services.book.make = { (ProcessServicesLive.newReader(), ProcessServicesLive.live().doer) }
+        shared.details.services.book.makeItems = { LoginItemReader(.live) }
+        shared.details.services.book.openSettings = { SMAppService.openSystemSettingsLoginItems() }
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.details.stuck.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         shared.details.sessions.tools = .live()
@@ -352,6 +355,7 @@ final class ProcessInspectorWindow {
         model.backgroundRefusal = { [weak self] row in self.flatMap { $0.background.refusal(row) } }        // #3183
         model.frame.services.onAnswer = { [weak self] in self?.details.services.book.take($0, began: $1, at: $2) }
         model.frame.services.openProperties = { [weak self] in self?.details.services.open($0) }
+        model.frame.services.openItem = { [weak self] in self?.details.services.open($0) }     // #3651
         model.frame.services.onUnseen = { [weak self] in self?.details.services.book.changed() }
         model.frame.services.known = { [weak self] id in self?.details.services.book.last?.jobs.first { $0.id == id } }
         model.leaders = leaders

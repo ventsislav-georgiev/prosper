@@ -27,7 +27,13 @@ struct ServiceContent: Equatable {
     /// The files that Finder can be asked for.
     let program: String?, file: String?
 
-    init(_ job: LaunchJob, gone: Date? = nil) {
+    /// #3651
+    init(name: String, sentence: String, groups: [Group], arguments: [String], program: String?, file: String?) {
+        (self.name, self.sentence, self.groups, self.arguments, self.program, self.file) = (name, sentence, groups, arguments, program, file)
+    }
+
+    /// `login`: what the list of login items says of it.
+    init(_ job: LaunchJob, gone: Date? = nil, login: Line? = nil) {
         name = job.shownLabel
         sentence = Self.sentence(job, gone)
         let plist = job.plist, isRead = plist.map { $0.problem == nil || $0.problem == .noLabel } ?? false
@@ -48,6 +54,7 @@ struct ServiceContent: Equatable {
         add("Kind", job.type.text, hint: job.type.hint)
         if let written, let app = ProcessBundle.app(around: found ?? written) { add("Belongs to", ((app as NSString).lastPathComponent as NSString).deletingPathExtension) }
         add("Starts", job.startCell)
+        if let login { about.append(login) }
         if let written {
             let words = plist?.isInBundle == true ? "\(written) (inside its app)" : written
             add("Program", words, .program)
@@ -90,8 +97,10 @@ struct ServiceContent: Equatable {
         return path
     }
 
+    static func goneWords(_ gone: Date) -> String { "No longer there, seen at \(gone.formatted(date: .omitted, time: .standard)). This is what was known last." }
+
     static func sentence(_ job: LaunchJob, _ gone: Date?) -> String {
-        if let gone { return "No longer there, seen at \(gone.formatted(date: .omitted, time: .standard)). This is what was known last." }
+        if let gone { return goneWords(gone) }
         let isOff = job.isDisabled == true
         switch job.state {
         case .running(let pid): return isOff ? "Running as \(pid). Disabled: macOS does not start it again." : "Running as \(pid)"
@@ -215,6 +224,14 @@ final class ServiceBook {
     private(set) var last: Reading?
     /// A reader of its own, so that no call of the tab or of an action is in its way; the doer is the one of the tab.
     var make: () -> (reader: LaunchJobReader, doer: LaunchDoer)? = { nil }
+    /// #3651: likewise for the login items; nil: they are not read.
+    var makeItems: () -> LoginItemReader? = { nil }
+    var openSettings: () -> Void = {}
+    private var ownItems: LoginItemReader?
+    func loginItems() async -> LoginItemReading? {
+        if ownItems == nil { ownItems = makeItems() }
+        return await ownItems?.read()
+    }
     var rules = ServiceGuard.live
     var pause: ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }
     var reveal: (URL) -> Void = { _ in }
@@ -250,7 +267,7 @@ final class ServiceBook {
     /// Nothing is kept for nobody.
     func rest() {
         guard followers.isEmpty else { return }
-        own = nil
+        (own, ownItems) = (nil, nil)
         if tab() == nil { (last, made, turn, isDue) = (nil, nil, turn + 1, false) }
     }
 
@@ -379,6 +396,10 @@ extension LaunchJob {
 @MainActor
 final class ServiceWindowModel: ObservableObject {
     private(set) var job: LaunchJob
+    /// #3651: what this window is about when it is no job of launchd; `job` only has its id then.
+    private(set) var item: LoginItem?
+    @Published private var items: LoginItemReading?
+    private var isAskingItems = false, isItemsWanted = false
     let actions = ServiceActions()
     @Published private(set) var content: ServiceContent
     /// When it was seen that there is no such service any more.
@@ -396,9 +417,9 @@ final class ServiceWindowModel: ObservableObject {
     /// When what is shown was asked for: an older answer that comes late is dropped.
     private var seen: ContinuousClock.Instant?
 
-    init(_ job: LaunchJob, book: ServiceBook) {
-        (self.job, self.book) = (job, book)
-        content = ServiceContent(job)
+    init(_ job: LaunchJob, item: LoginItem? = nil, book: ServiceBook) {
+        (self.job, self.item, self.book) = (job, item, book)
+        content = item.map { ServiceContent($0) } ?? ServiceContent(job)
         book.dress(actions) { ServiceBook.say($0) }
         actions.onChange = { [weak self] in
             guard let self else { return }
@@ -407,7 +428,7 @@ final class ServiceWindowModel: ObservableObject {
         }
     }
 
-    var title: String { "Service: \(content.name)" + (gone == nil ? "" : ", No Longer There") }
+    var title: String { "\(item == nil ? "Service" : "Login Item"): \(content.name)" + (gone == nil ? "" : ", No Longer There") }
 
     func start() {
         book.follow(self) { [weak self] in self?.take($0) }
@@ -425,6 +446,8 @@ final class ServiceWindowModel: ObservableObject {
     /// Command-R, and when it opens: this one service, with its file.
     func refresh() {
         guard !isStopped else { return }
+        askItems()
+        guard item == nil else { return }
         guard !isLooking else { return isWanted = true }
         isLooking = true
         let asked = job, book = book
@@ -446,7 +469,39 @@ final class ServiceWindowModel: ObservableObject {
         }
     }
 
+    /// #3651: the list of login items, if it has changed. Asked for meanwhile, it is asked once more.
+    private func askItems() {
+        guard !isStopped else { return }
+        guard !isAskingItems else { return isItemsWanted = true }
+        isAskingItems = true
+        let book = book
+        Task { [weak self] in
+            let found = await book.loginItems()
+            guard let self else { return }
+            isAskingItems = false
+            guard !isStopped else { return }
+            if isItemsWanted {
+                isItemsWanted = false
+                askItems()
+            }
+            guard let found, found != items else { return }
+            items = found
+            guard let item else { return draw(gone: gone) }
+            if let new = found.items.first(where: { $0.id == item.id }) {
+                self.item = new
+                draw(gone: nil)
+            } else if found.problem == nil {            // a list that was not read whole does not say that it is gone
+                draw(gone: gone ?? Date())
+            }
+        }
+    }
+
+    func openSettings() { book.openSettings() }
+    var hasItem: Bool { item != nil || items?.joined([job]).ofJobs[job.id] != nil }
+
     private func take(_ reading: ServiceBook.Reading) {
+        askItems()
+        guard item == nil else { return }
         guard !isStopped, seen.map({ $0 <= reading.at }) ?? true else { return }
         if let new = reading.jobs.first(where: { $0.id == job.id }) ?? reading.jobs.first(where: job.isSame) { return show(new, reading.at) }
         // Left out because something was not told is not gone.
@@ -456,29 +511,30 @@ final class ServiceWindowModel: ObservableObject {
 
     private func show(_ new: LaunchJob, _ at: ContinuousClock.Instant) {
         (job, seen) = (new, at)
+        if isLate { isLate = false }
         draw(gone: nil)
     }
 
     private func vanish(_ at: ContinuousClock.Instant) {
         seen = at
+        if isLate { isLate = false }
         guard gone == nil else { return draw(gone: gone) }
         draw(gone: Date())
         actions.announce("\(content.name) is no longer there")
     }
 
     private func draw(gone now: Date?) {
-        let new = ServiceContent(job, gone: now), wasGone = gone != nil, old = content.name
+        let new = item.map { ServiceContent($0, gone: now) } ?? ServiceContent(job, gone: now, login: items.flatMap { $0.line($0.joined([job]).ofJobs[job.id]) }), wasGone = gone != nil, old = content.name
         if gone != now { gone = now }
         if new != content { content = new }
-        if isLate { isLate = false }
         if wasGone != (now != nil) || old != new.name { onTitle?(title) }
     }
 
     // MARK: the person's clicks
 
     /// nil: it can be done.
-    func obstacle(_ action: LaunchAction) -> String? { gone != nil ? "it is no longer there" : actions.obstacle(action, job) }
-    func ask(_ action: LaunchAction) { if gone == nil { actions.ask(action, [job]) } }
+    func obstacle(_ action: LaunchAction) -> String? { item != nil ? "it is no service of launchd" : gone != nil ? "it is no longer there" : actions.obstacle(action, job) }
+    func ask(_ action: LaunchAction) { if gone == nil, item == nil { actions.ask(action, [job]) } }
     func goToProgram() { if gone == nil { actions.go(job) } }
     func copyAll() { copy(content.text) }
 

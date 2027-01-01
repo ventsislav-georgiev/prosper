@@ -1,0 +1,30 @@
+{
+  "entry": 3651,
+  "filter": "LoginItemsTests|ProcessLoginItemsTests",
+  "mutants": [
+    {"name": "m1_an_unknown_bit_counts_as_known", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "guard let bits, bits & ~0xF == 0 else { return .notKnown }", "new": "guard let bits else { return .notKnown }",
+     "expect": "killed", "filter": "LoginItemsTests/testABitThatIsNotKnownIsNeverOff", "note": "on or off is said where nobody knows it"},
+    {"name": "m2_the_second_who_asks_is_told_late", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "if let asking { return await asking.value }", "new": "",
+     "expect": "killed", "filter": "LoginItemsTests/testTwoWhoAskAtOnceHaveTheSameAnswer", "note": "of two open windows one says that the list was not read in time"},
+    {"name": "m3_the_oldest_version_is_read", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "all.keys.max()", "new": "all.keys.min()",
+     "expect": "killed", "filter": "LoginItemsTests/testOnlyTheNewestFilesOfThisPersonAndOfAll", "note": "a file that macOS left behind is believed"},
+    {"name": "m4_a_part_has_no_way_to_its_app", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "files[owner].flatMap { Self.path(part, in: $0) }", "new": "Self.path(part, in: \"\")",
+     "expect": "killed", "filter": "LoginItemsTests/testEachFieldOfARecord", "note": "Finder is asked for /Contents"},
+    {"name": "m5_it_is_read_at_each_turn", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "if stamps == old, !stamps.isEmpty { return nil }", "new": "",
+     "expect": "killed", "filter": "LoginItemsTests/testItIsReadAgainOnlyWhenAFileChanged", "note": "the whole list every two seconds"},
+    {"name": "m6_a_job_has_a_second_row", "file": "app/Sources/StatsCore/LoginItems.swift",
+     "old": "if isJob, let id = labels[", "new": "if !isJob, let id = labels[",
+     "expect": "killed", "filter": "LoginItemsTests/testAnItemThatIsAJobHasNoPlaceOfItsOwn", "note": "one service stands in the list twice"},
+    {"name": "m7_a_new_list_is_not_shown", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+     "old": "(itemReading, isOwed) = (found, true)", "new": "itemReading = found",
+     "expect": "killed", "filter": "ProcessLoginItemsTests/testAListThatCannotBeReadBreaksNothingElse", "note": "a change waits for one of launchd"},
+    {"name": "m8_the_choice_hides_nothing", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLoginItems.swift",
+     "old": "row.option = ServiceOption.hideItems.rawValue", "new": "row.option = nil",
+     "expect": "killed", "filter": "ProcessLoginItemsTests/testTheirRowsStandBesideTheServices", "note": "Hide Login Items of Apps does nothing"}
+  ]
+}

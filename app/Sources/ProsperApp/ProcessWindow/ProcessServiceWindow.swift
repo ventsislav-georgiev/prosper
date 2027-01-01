@@ -39,14 +39,20 @@ final class ServiceWindows {
 
     /// Opens the window of this service, or brings the open one to the front. The answer: why not, or nil.
     @discardableResult
-    func open(_ job: LaunchJob) -> String? {
+    func open(_ job: LaunchJob) -> String? { open(job, item: nil) }
+
+    /// #3651: a login item that is no job. Its id stands for the label, so no window of a service is taken for it.
+    func open(_ item: LoginItem) -> String? { open(Self.standIn(item), item: item) }
+    static func standIn(_ item: LoginItem) -> LaunchJob { item.standIn }
+
+    private func open(_ job: LaunchJob, item: LoginItem?) -> String? {
         guard extLive else { return "The Process Inspector is off." }
         if let window = window(job) {
             present(window)
             return nil
         }
         guard entries.count < Self.most else { return Self.full }
-        let model = ServiceWindowModel(job, book: book), window = Self.build(model)
+        let model = ServiceWindowModel(job, item: item, book: book), window = Self.build(model)
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
         window.clampToContentMinSize()
@@ -134,7 +140,7 @@ struct ServiceWindowView: View {
             words(model.content.name, 14, isStrong: true, lines: 1)
             words(model.content.sentence, 12, isStrong: false, lines: 3)
             if model.isLate { words("macOS did not answer in time. This is what was known before; \u{2318}R tries again.", 12, isStrong: false, lines: 2) }
-            ServiceWindowButtons(model: model, actions: actions)
+            if model.item == nil { ServiceWindowButtons(model: model, actions: actions) }
         }
         .padding(.horizontal, sz(10)).padding(.vertical, sz(8))
         .overlay(alignment: .bottom) { Rectangle().fill(Neon.stroke).frame(height: 1) }
@@ -196,8 +202,9 @@ struct ServiceWindowBar: View {
     var body: some View {
         let isRunning = model.gone == nil && model.job.pid != nil
         HStack(spacing: sz(8)) {
+            if model.hasItem { ProcessButton(title: LoginItemWords.settings) { model.openSettings() }.help(LoginItemWords.settingsHint) }
             ProcessButton(title: "Go to Program", isOn: isRunning) { model.goToProgram() }
-                .help(isRunning ? "Show its program in the main window" : "Go to Program is not possible: it does not run")
+                .help(isRunning ? "Show its program in the main window" : "Go to Program is not possible: \(model.item == nil ? "it does not run" : "it is no service of launchd")")
             ProcessButton(title: "Copy All") { model.copyAll() }.help("Copy what this window says, without the arguments")
             Spacer(minLength: 0)
             ProcessButton(title: "Close") { place.view?.window?.performClose(nil) }.help("Close this window (Escape)")
