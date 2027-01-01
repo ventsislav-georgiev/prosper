@@ -76,7 +76,6 @@ final class ProcessLabScriptLab: ProcessLabScriptWorld {
 extension ProcessLabScriptRunner {
     /// For the program that is open in this window, with all calls.
     static func live(_ lab: ProcessLabModel) -> ProcessLabScriptRunner {
-        if lab.scripts.asker == nil { lab.scripts.asker = ProcessLabScriptSheet { [weak saved = lab.saved] in saved?.window() } }
         let world = ProcessLabScriptLab(lab)
         return ProcessLabScriptRunner(calls: ProcessLabScriptCall.basic + ProcessLabScriptCall.reading(world), world: world)
     }

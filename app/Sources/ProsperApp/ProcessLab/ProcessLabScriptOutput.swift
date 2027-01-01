@@ -10,6 +10,8 @@ struct ProcessLabScriptOutput: Sendable {
     private(set) var bytes = 0
     /// Older lines went to make room.
     private(set) var isCut = false
+    /// How many lines went, so that those on screen can stay where they are.
+    private(set) var gone = 0
 
     var lines: ArraySlice<String> { all[first...] }
     /// To be shown above the lines.
@@ -33,6 +35,7 @@ struct ProcessLabScriptOutput: Sendable {
             bytes -= all[first].utf8.count + 1
             all[first] = ""
             first += 1
+            gone += 1
             isCut = true
         }
         if first > Self.mostLines {

@@ -55,6 +55,12 @@ final class ProcessLabScriptRunner: ObservableObject {
         return nil
     }
 
+    /// Forgets what was printed until now.
+    func clearOutput() {
+        objectWillChange.send()
+        output = ProcessLabScriptOutput()
+    }
+
     func stop() { end(.stopped) }
 
     /// The program the script works on is gone, or another one is opened.

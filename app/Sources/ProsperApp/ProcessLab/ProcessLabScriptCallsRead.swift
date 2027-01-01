@@ -446,6 +446,9 @@ extension ProcessLabScriptCall {
                     return await world.desk.ask(question) { turn.isMine }
                 }
                 switch reply ?? .not(ProcessLabScriptWords.gone) {
+                case .stop:
+                    run.halt()
+                    throw ProcessLabScriptFail(sentence: ProcessLabScriptWords.gone)
                 case .yes: return [.flag(true)]
                 case .no: return [.flag(false)]
                 case .text(let typed): return [.text(typed)]

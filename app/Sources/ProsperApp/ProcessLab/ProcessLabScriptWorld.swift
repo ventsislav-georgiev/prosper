@@ -167,8 +167,8 @@ struct ProcessLabScriptTurn {
 enum ProcessLabScriptWords {
     static let gone = KeptTableWords.gone
     static let noProgram = "Open a program first: a script works on the program that is open."
-    static let noWindow = "The question cannot be shown: the window of Process Lab is not open."
-    static let otherSheet = "The question cannot be shown: something else is asked in the window of Process Lab."
+    static let noWindow = "The question cannot be shown: the window Scripts is not open."
+    static let otherSheet = "The question cannot be shown: something else is asked in the window Scripts."
     static let otherQuestion = "Another script is asking something. Ask again later."
     static let noAnswer = "No answer was given."
     static let noBytes = "The window Bytes is not open."

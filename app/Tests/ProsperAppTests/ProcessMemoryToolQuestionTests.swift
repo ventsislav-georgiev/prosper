@@ -1,6 +1,7 @@
 import AppKit
 import LocalAuthentication
 import notify
+@testable import ProcessMemoryCore
 @testable import ProcessMemoryToolCore
 @testable import ProcessMemoryToolQuestion
 import ProtectedPrograms

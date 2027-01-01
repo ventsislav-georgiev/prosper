@@ -49,26 +49,5 @@ package protocol LabAsking: Sendable {
     func withdraw()
 }
 
-package enum LabText {
-    package static func clean(_ text: String, most: Int) -> String {
-        var scalars = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars.prefix(4096) {
-            switch scalar.properties.generalCategory {
-            case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator: scalars.append(" ")
-            case .format, .privateUse, .surrogate, .unassigned: continue
-            // Heaps of marks on one letter would paint over what stands beside it.
-            case .nonspacingMark, .enclosingMark: if scalars.suffix(2).contains(where: { !$0.properties.isDiacriticOrMark }) { scalars.append(scalar) }
-            default: scalars.append(scalar)
-            }
-        }
-        let line = String(scalars).split(separator: " ").joined(separator: " ")
-        return line.count <= most ? line : String(line.prefix(max(0, most - 1))) + "…"
-    }
-}
-
-private extension Unicode.Scalar.Properties {
-    var isDiacriticOrMark: Bool { [.nonspacingMark, .enclosingMark].contains(generalCategory) }
-}
-
 // #3410: the question carries names and a path of another program.
 extension LabQuestion: SizesOnly { package var sizes: String { "path of \(path.count) characters, asker of \(asker.count), \(lines.count) lines" } }

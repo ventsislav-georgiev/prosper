@@ -60,6 +60,8 @@ final class ProcessLabModel: ObservableObject {
     var showHotkeys: () -> Void = {}
     /// #3503: opens the window of the own changes.
     var showChanges: () -> Void = {}
+    /// #3546: opens the window for scripts.
+    var showScripts: () -> Void = {}
     /// #3530: the window of the texts in the memory.
     var showTexts: () -> Void = {}
     /// #3531

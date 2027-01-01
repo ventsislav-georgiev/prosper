@@ -491,7 +491,7 @@ final class ProcessLabScriptReadTests: XCTestCase {
         XCTAssertEqual(long.buttons.take, "Answer")
         XCTAssertEqual([question.reply(takes: true, typed: "x"), question.reply(takes: false, typed: "x"), long.reply(takes: true, typed: "x"), long.reply(takes: false, typed: "x")],
                        [.yes, .no, .text("x"), .not("No answer was given.")])
-        XCTAssertEqual(ProcessLabScriptSheet { nil }.show(question) { _ in }, "The question cannot be shown: the window of Process Lab is not open.")
+        XCTAssertEqual(ProcessLabScriptSheet { nil }.show(question) { _ in }, "The question cannot be shown: the window Scripts is not open.")
         let rig = Rig()
         rig.start("print(ask('Go on?'))")
         await until("the question") { !rig.person.asked.isEmpty }
@@ -501,7 +501,26 @@ final class ProcessLabScriptReadTests: XCTestCase {
         XCTAssertEqual(rig.lines, ["nil\tNo answer was given."])
         rig.world.desk.asker = nil
         let none = await rig.play("print(ask('Go on?'))")
-        XCTAssertEqual(none, ["nil\tThe question cannot be shown: the window of Process Lab is not open."])
+        XCTAssertEqual(none, ["nil\tThe question cannot be shown: the window Scripts is not open."])
+    }
+
+    /// What cannot be seen, or turns the line round, would let a name or a text look like words of Prosper.
+    func testAQuestionIsCleanedLikeEverythingFromOutside() {
+        let question = ProcessLabScriptQuestion(script: "Co\u{202E}ins\u{200B}\tone", text: "a\u{2066}b\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{2028}c", usual: "1\u{202E}0")
+        XCTAssertEqual([question.script, question.usual], ["Coins one", "10"])
+        XCTAssertEqual(question.text.unicodeScalars.filter { $0 == "\u{0301}" }.count, 2)
+        XCTAssertTrue(question.text.hasSuffix(" c") && question.text.hasPrefix("ab"))
+    }
+
+    func testStopInAQuestionEndsTheScript() async {
+        let rig = Rig()
+        rig.start("while true do pcall(ask, 'Go on?') print('on') end")
+        await until("the question") { !rig.person.asked.isEmpty }
+        rig.person.answers.first?(.stop)
+        await rig.end()
+        XCTAssertEqual(rig.state, .stopped, rig.fault)
+        XCTAssertEqual(rig.lines, [])
+        XCTAssertEqual(rig.person.asked.count, 1)
     }
 
     func testAFloodOfQuestionsIsOneEachSecond() async {
@@ -568,8 +587,31 @@ final class ProcessLabScriptReadTests: XCTestCase {
         model.showInOpenBytes = { shown.append($0); return nil }
         XCTAssertNil(runner.start("print(show(5), ask('Go on?'))"))
         await until("the end") { !runner.state.isActive }
-        XCTAssertEqual(Array(runner.output.lines), ["true\tnil\tThe question cannot be shown: the window of Process Lab is not open."])
+        XCTAssertEqual(Array(runner.output.lines), ["true\tnil\tThe question cannot be shown: the window Scripts is not open."])
         XCTAssertEqual(shown, [5])
+    }
+
+    /// The window for scripts as the lab makes it, over a folder of the row's own.
+    func testAScriptOfTheWindowReadsTheProgramOfTheLab() async throws {
+        let (rig, model, _, _) = lab(), scripts = ProcessLabScripts.live(model, folder: .init(url: tempDir().appendingPathComponent("Scripts")))
+        let held = ProcessLabScriptsWindow(scripts, model)
+        defer { scripts.close(); withExtendedLifetime((held, model)) {} }
+        XCTAssertTrue(model.scripts.asker is ProcessLabScriptSheet, "asked in this window")
+        XCTAssertTrue(scripts.helpCalls.map(\.name).contains("read"))
+        scripts.add()
+        let item = try XCTUnwrap(scripts.chosen)
+        item.text.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "print(read(0x1000, 'uint8'), ask('Go on?'))")
+        scripts.run()
+        XCTAssertEqual(item.whyNot, "Open a program first: a script works on the program that is open.")
+        await rig.open()
+        scripts.run()
+        XCTAssertNil(item.whyNot)
+        await until("the question") { rig.tool.open.count == 1 }
+        await rig.answer(.success(.values([[9]])))
+        await until("the end") { !item.state.isActive }
+        XCTAssertEqual(Array(item.runner.output.lines), ["9\tnil\tThe question cannot be shown: the window Scripts is not open."])
+        scripts.add()
+        XCTAssertFalse(scripts.chosen?.runner === item.runner, "each has its own")
     }
 
     func testAnotherProgramOrTheEndOfThisOneEndsTheScript() async {

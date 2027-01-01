@@ -526,6 +526,8 @@ final class ProcessLabScriptTests: XCTestCase {
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             for word in ["Logger", "os_log", "NSLog", "UserDefaults", "fatalError", "precondition", "FileManager", "stop.clear", ".reset()"] {
+                // #3546: the one place that keeps the scripts of the person.
+                if word == "FileManager", file.lastPathComponent == "ProcessLabScriptsFolder.swift" { continue }
                 XCTAssertFalse(text.contains(word), "\(file.lastPathComponent): \(word)")
             }
         }

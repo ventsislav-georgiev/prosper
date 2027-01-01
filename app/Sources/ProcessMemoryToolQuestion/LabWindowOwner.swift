@@ -1,4 +1,5 @@
 import Foundation
+import ProcessMemoryCore
 import ProcessMemoryToolCore
 
 /// #3407 (sec-1, L1): whose a window over the question is. The kernel says it for the number of the program; what the program

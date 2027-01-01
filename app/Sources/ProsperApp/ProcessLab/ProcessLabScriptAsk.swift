@@ -1,10 +1,13 @@
 import AppKit
+import ProcessMemoryCore
 import ProsperEngineKernel
 
 /// #3545: a question of a script to the person. All of its fixed words say that it is the script's: neither its name nor its text can make
 /// it look like a question of Prosper or macOS.
 struct ProcessLabScriptQuestion: Equatable, Sendable {
     static let mostName = 60, mostText = 500, noName = "Without a name"
+    /// A script that asks again and again must not keep the person from its Stop.
+    static let stop = "Stop Script"
     static let note = "This question comes from the script, not from Prosper or macOS. Never type a password here."
 
     /// Both cleaned and cut.
@@ -16,7 +19,7 @@ struct ProcessLabScriptQuestion: Equatable, Sendable {
         // With a quotation mark of its own it could seem to end, and to go on as Prosper.
         func quoted(_ text: String) -> String { text.replacing(/[\u{201C}-\u{201F}]/, with: "\"") }
         func clean(_ text: String, _ most: Int) -> String {
-            OutsideText.shown(String(text.prefix(4 * most)).replacing(/\s/, with: " "), max: most).trimmingCharacters(in: .whitespaces)
+            OutsideText.shown(LabText.clean(text, most: most), max: most)
         }
         let name = quoted(clean(script, Self.mostName))
         (self.script, self.text, self.usual) = (name.isEmpty ? Self.noName : name, quoted(clean(text, Self.mostText)), usual.map { clean($0, Self.mostText) })
@@ -40,6 +43,8 @@ extension ProcessLabScriptQuestion: CustomStringConvertible, CustomReflectable {
 
 enum ProcessLabScriptReply: Equatable, Sendable {
     case yes, no, text(String)
+    /// The script ends here.
+    case stop
     /// No answer, and why.
     case not(String)
 }
@@ -52,7 +57,7 @@ protocol ProcessLabScriptAsker: AnyObject {
     func takeAway()
 }
 
-/// A sheet on the window of Process Lab. It opens no window and brings none to the front.
+/// A sheet on the window for scripts. It opens no window and brings none to the front.
 @MainActor
 final class ProcessLabScriptSheet: ProcessLabScriptAsker {
     private let window: () -> NSWindow?
@@ -72,6 +77,7 @@ final class ProcessLabScriptSheet: ProcessLabScriptAsker {
         alert.addButton(withTitle: buttons.take).keyEquivalent = question.usual == nil ? "" : "\r"
         let leave = alert.addButton(withTitle: buttons.leave)
         leave.keyEquivalent = "\u{1B}"
+        alert.addButton(withTitle: ProcessLabScriptQuestion.stop).keyEquivalent = ""
         // Nor does Space, where the keyboard goes through the buttons.
         alert.window.initialFirstResponder = leave
         var field: NSTextField?
@@ -85,7 +91,7 @@ final class ProcessLabScriptSheet: ProcessLabScriptAsker {
         self.alert = alert
         alert.beginSheetModal(for: window) { [weak self, weak alert] response in
             if let self, self.alert === alert { self.alert = nil }
-            answer(question.reply(takes: response == .alertFirstButtonReturn, typed: field?.stringValue ?? ""))
+            answer(response == .alertThirdButtonReturn ? .stop : question.reply(takes: response == .alertFirstButtonReturn, typed: field?.stringValue ?? ""))
         }
         return nil
     }

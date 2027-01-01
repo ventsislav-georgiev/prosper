@@ -240,6 +240,7 @@ enum Preferences {
         static let processInspectorInterval = "processInspectorInterval"
         static let processLabKeptHeight = "processLabKeptHeight"
         static let processLabCodeWidths = "processLabCodeWidths"
+        static let processLabScripts = "processLabScripts"
         // #3444: paths of this Mac, so not in SyncedKeys.
         static let processLabRecentLists = "processLabRecentLists"
         static let processInspectorColumns = "processInspectorColumns"
@@ -2023,6 +2024,12 @@ enum Preferences {
     static var processLabCodeWidths: [String: Double] {
         get { (defaults.dictionary(forKey: Keys.processLabCodeWidths) as? [String: Double] ?? [:]).filter { $0.value.isFinite && $0.value > 0 } }
         set { defaults.set(newValue, forKey: Keys.processLabCodeWidths) }
+    }
+
+    /// #3546: the window for scripts: its divider, the help, the size of its text, and the file name of the chosen script. No Settings pane has it.
+    static var processLabScripts: [String: Any] {
+        get { defaults.dictionary(forKey: Keys.processLabScripts) ?? [:] }
+        set { defaults.set(newValue, forKey: Keys.processLabScripts) }
     }
 
     /// #3444: the paths of the lists of Process Lab opened or saved last, the newest first. Of this Mac only; no Settings pane has it.

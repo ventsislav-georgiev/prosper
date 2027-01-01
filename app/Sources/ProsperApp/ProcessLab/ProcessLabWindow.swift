@@ -34,6 +34,9 @@ final class ProcessLabWindow {
     /// #3503: the window of the own changes, one at a time.
     private(set) var changes: ProcessLabChangesWindow?
     var makeChanges: (ProcessLabModel) -> ProcessLabChangesWindow = { ProcessLabChangesWindow(ProcessLabChangesList($0)) }
+    /// #3546: the window for scripts, one at a time.
+    private(set) var scripts: ProcessLabScriptsWindow?
+    var makeScripts: (ProcessLabModel) -> ProcessLabScriptsWindow = { .live($0) }
     /// #3468: the small panel, one at a time.
     private(set) var small: ProcessLabSmallPanel?
     var makeSmall: (ProcessLabModel) -> ProcessLabSmallPanel = { ProcessLabSmallPanel(ProcessLabSmallPanelModel($0.session, $0.kept, $0.hotkeys)) }
@@ -99,6 +102,7 @@ final class ProcessLabWindow {
         model.showRegions = { [weak self] in self?.showRegions() }
         model.showTexts = { [weak self] in self?.showTexts() }      // #3530
         model.showChanges = { [weak self] in self?.showChanges() }
+        model.showScripts = { [weak self] in self?.showScripts() }      // #3546
         model.showSmallPanel = { [weak self] in self?.showSmallPanel() }
         model.showBytes = { [weak self] in self?.showBytes($0) }
         model.showInOpenBytes = { [weak self] in      // #3545
@@ -121,6 +125,7 @@ final class ProcessLabWindow {
             // #3532: also in its last step, when all was read: nothing of an unfinished file stays.
             self?.saving?.sheet.leave()
             self?.writing?.sheet.leave()
+            self?.scripts?.scripts.close()      // #3546: what was typed is saved first
             self?.model?.close()
         }
         present(window)
@@ -149,6 +154,7 @@ final class ProcessLabWindow {
         picture?.close()
         small?.close()
         changes?.close()
+        scripts?.close()
         fileBytes.close()
         structures?.end()
         structures = nil
@@ -169,7 +175,7 @@ final class ProcessLabWindow {
             if window.title != title { window.title = title }
             window.isDocumentEdited = saved.isEdited
         }
-        (window as? ProcessLabNSWindow)?.mayClose = { [weak saved] in saved?.mayClose() ?? true }
+        (window as? ProcessLabNSWindow)?.mayClose = { [weak self, weak saved] in self?.mayCloseScripts() != false && saved?.mayClose() ?? true }
     }
 
     private func showFiles() {
@@ -362,6 +368,22 @@ final class ProcessLabWindow {
         new.onClose = { [weak self] in self?.changes = nil }
         changes = new
         new.show()
+    }
+
+    /// #3546
+    private func showScripts() {
+        guard let model else { return }
+        if let scripts { return scripts.show() }
+        let new = makeScripts(model)
+        new.onClose = { [weak self] in self?.scripts = nil }
+        scripts = new
+        new.show()
+    }
+    /// A script that could not be saved: its window comes to the front and says so, once.
+    private func mayCloseScripts() -> Bool {
+        guard let scripts, !scripts.scripts.mayClose() else { return true }
+        scripts.show()
+        return false
     }
 
     /// #3453: none: the window alone.

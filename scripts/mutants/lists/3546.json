@@ -1,0 +1,33 @@
+{
+  "entry": 3546,
+  "filter": "ProcessLabScriptsTests|ProcessLabScriptsViewTests",
+  "mutants": [
+    {"name": "m1_a_save_cut_in_the_middle_replaces_the_file", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptsFolder.swift",
+     "old": "                guard n > 0 else { why = Self.reason(n < 0 ? errno : EIO); return }\n", "new": "                guard n > 0 else { return }\n",
+     "expect": "killed", "filter": "ProcessLabScriptsTests/testASaveIsWholeOrNotAtAll"},
+    {"name": "m2_a_name_leaves_the_folder", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptsFolder.swift",
+     "old": "            case _ where scalar == \"/\" || scalar == \":\" || scalar == \"\\\\\": scalars.append(\"-\")\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptsTests/testANameIsOneFileInTheFolder"},
+    {"name": "m3_closing_leaves_a_script_running", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "            item.breakOff()\n            item.runner.stop()\n", "new": "            item.breakOff()\n",
+     "expect": "killed", "filter": "ProcessLabScriptsTests/testWhatEndsTheRuns"},
+    {"name": "m4_a_changed_text_counts_as_the_one_that_runs", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "state.isActive && text.version != ranVersion }", "new": "false }",
+     "expect": "killed", "filter": "ProcessLabScriptsTests/testARunKeepsTheTextItBeganWith"},
+    {"name": "m5_output_counts_as_seen_behind_other_windows", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "if item === chosen, isVisible, isInFront { item.hasNews = false }", "new": "if item === chosen { item.hasNews = false }",
+     "expect": "killed", "filter": "ProcessLabScriptsTests/testEachHasItsOwnRunAndOneOutOfSightHasADot"},
+    {"name": "m6_the_mark_is_one_line_off", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptsText.swift",
+     "old": "min($0, lineCount) - 1 : nil }", "new": "min($0, lineCount - 1) : nil }",
+     "expect": "killed", "filter": "ProcessLabScriptsTests/testTheMarkIsOnTheLineOfTheErrorAndGoesWithIt"},
+    {"name": "m7_the_output_follows_although_the_person_scrolled_up", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptsOutputPane.swift",
+     "old": "        item.outputFollows = seen.maxY >= table.frame.maxY - table.rowHeight / 2\n", "new": "        item.outputFollows = true\n",
+     "expect": "killed", "filter": "ProcessLabScriptsViewTests/testTenThousandLinesMakeOnlyThoseOnScreenAndStayWhereThePersonIs"},
+    {"name": "m8_a_failed_save_is_silent", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "            (item.isEdited, item.problem) = (false, nil)\n        } catch { item.problem = error }\n", "new": "            (item.isEdited, item.problem) = (false, nil)\n        } catch {}\n",
+     "expect": "killed", "filter": "ProcessLabScriptsTests/testASaveIsWholeOrNotAtAll"},
+    {"name": "m9_all_of_the_text_is_read_at_each_letter", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptsText.swift",
+     "old": "        while at < starts.count, open != was {\n", "new": "        while at < starts.count {\n",
+     "expect": "killed", "filter": "ProcessLabScriptsViewTests/testOneLetterInAMegabyteReadsItsLineAlone"}
+  ]
+}
