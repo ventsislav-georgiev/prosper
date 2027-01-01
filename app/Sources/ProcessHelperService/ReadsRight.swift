@@ -22,7 +22,7 @@ enum HelperRight: String, Sendable, CaseIterable {
 /// #3310: our rights in macOS' authorization database and the question for it. macOS lets every program add a right that is not
 /// there yet, so ours may be somebody else's with "always yes": it is set before each question and then read back.
 enum ReadsRight {
-    /// For the reads; an action's text is HelperPrompt's. #3666: its last sentence stands in the app's panel too, word for word.
+    /// For the reads; an action has a text of its own. #3666: its last sentence stands in the app's panel too, word for word.
     static let prompt = "Prosper wants to read facts of all programs on this Mac, also those of other users and of macOS. These facts include the files that are read and written by programs."
 
     /// An administrator, asked each time: no yes given for something else counts (shared), none is kept (timeout), and the

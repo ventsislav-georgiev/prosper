@@ -52,7 +52,7 @@ final class ProcessConnectionCloseTests: XCTestCase {
         try s.run(Self.title, try s.menu("50001"))
         helper.answer = .results([HelperActDone(program: Self.syncer, what: .done)])
         s.feed.flows.removeFirst()
-        await eventually("said") { s.notes == ["The connection of syncer (1) was closed. The other side hears of it only when it sends something."] }
+        await eventually("said") { s.notes == ["The connection of \u{2068}syncer\u{2069} (1) was closed. The other side hears of it only when it sends something."] }
         // Nobody let the time between two readings go by.
         await eventually("the list is read again") { s.feed.reads > reads && !s.live.isReading }
         await eventually("the row goes") { (try? self.item(s, "50001"))?.isEnabled != true }
@@ -63,7 +63,7 @@ final class ProcessConnectionCloseTests: XCTestCase {
         await s.next()
         await eventually("it is there again") { (try? self.item(s, "50001"))?.isEnabled == true }
         try s.run(Self.title, try s.menu("50001"))
-        await eventually("said again") { s.notes == ["The connection of syncer (1) was closed."] }
+        await eventually("said again") { s.notes == ["The connection of \u{2068}syncer\u{2069} (1) was closed."] }
     }
 
     func testWhyItIsGrey() async throws {
@@ -131,13 +131,13 @@ final class ProcessConnectionCloseTests: XCTestCase {
 
     func testEachEndHasItsWords() {
         func said(_ what: HelperActDone.What) -> String? { ConnectionClosing.words(.results([HelperActDone(program: Self.syncer, what: what)]), isFirst: true) }
-        XCTAssertEqual(said(.stillThere), "The connection of syncer (1) is still there: macOS did not close it.")
-        XCTAssertEqual(said(.gone), "Nothing was done: this connection of syncer (1) is not there any more, or it is not as it was.")
-        XCTAssertEqual(said(.notKnown), "It is not known what was done to syncer (1). Look at the list again.")
+        XCTAssertEqual(said(.stillThere), "The connection of \u{2068}syncer\u{2069} (1) is still there: macOS did not close it.")
+        XCTAssertEqual(said(.gone), "Nothing was done: this connection of \u{2068}syncer\u{2069} (1) is not there any more, or it is not as it was.")
+        XCTAssertEqual(said(.notKnown), "It is not known what was done to \u{2068}syncer\u{2069} (1). Look at the list again.")
         func refused(_ why: HelperResult) -> String? { ConnectionClosing.words(.nothing(.program(Self.syncer, why)), isFirst: true) }
-        XCTAssertEqual(refused(.gone), "This connection of syncer (1) is not there any more. Nothing was done.")
-        XCTAssertTrue(refused(.notAllowed)?.hasPrefix("Prosper leaves the connections of syncer (1) alone: ") == true)
-        XCTAssertEqual(refused(.unreadable), "This connection of syncer (1) could not be checked. Nothing was done.")
+        XCTAssertEqual(refused(.gone), "This connection of \u{2068}syncer\u{2069} (1) is not there any more. Nothing was done.")
+        XCTAssertTrue(refused(.notAllowed)?.hasPrefix("Prosper leaves the connections of \u{2068}syncer\u{2069} (1) alone: ") == true)
+        XCTAssertEqual(refused(.unreadable), "This connection of \u{2068}syncer\u{2069} (1) could not be checked. Nothing was done.")
         XCTAssertEqual(ConnectionClosing.words(.nothing(.helper(.notThisWay)), isFirst: true), "macOS lets Prosper close IPv4 connections only. Nothing was done.")
         XCTAssertTrue(ConnectionClosing.words(.nothing(.helper(.declined)), isFirst: true) == nil)
     }

@@ -148,6 +148,7 @@ final class LaunchJobsTests: XCTestCase {
             XCTAssertEqual(reading.untold, [.user, .system])
             XCTAssertTrue(reading.isRefused)
         }
+        for _ in 0..<400 where calls.count < 1 { try? await Task.sleep(for: .milliseconds(5)) }   // a busy Mac begins it late
         XCTAssertEqual(calls.count, 1, "one call is still out")
         gate.signal()
         for _ in 0..<400 where calls.count < 2 { try? await Task.sleep(for: .milliseconds(5)) }

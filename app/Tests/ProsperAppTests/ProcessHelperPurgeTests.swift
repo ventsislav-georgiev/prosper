@@ -326,10 +326,12 @@ final class ProcessHelperPurgeTests: XCTestCase {
 
     func testATrueChildThatDoesNotListen() {
         let mac = Mac(), server = server(mac), id = server.connect(user: 501) ?? 0, number = approved(server, id), answers = Answers()
-        // It fills the pipe first: what nobody reads would hold it up.
-        mac.use("trap '' INT; /usr/bin/head -c 200000 /dev/zero; exec /bin/sleep 120")
+        let listens = FileManager.default.temporaryDirectory.appendingPathComponent("purge-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: listens) }
+        // It fills the pipe first: what nobody reads would hold it up. The file says that the shell is past its `trap`.
+        mac.use("trap '' INT; : > '\(listens.path)'; /usr/bin/head -c 200000 /dev/zero; exec /bin/sleep 120")
         server.act(.perform(number), from: id) { answers.take($0, $1) }
-        wait("its start") { mac.child > 1 }
+        wait("its start") { mac.child > 1 && FileManager.default.fileExists(atPath: listens.path) }
         mac.pass(20)
         wait("the first signal") { mac.signals == [SIGINT] }
         mac.pass(2)
