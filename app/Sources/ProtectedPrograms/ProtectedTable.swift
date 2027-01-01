@@ -37,21 +37,31 @@ package enum ProtectedTable {
 
     package static let entries: [Entry] = [
         Entry(nil, .team("234QNB7GCA"), .passwords),   // Keeper
+        Entry(nil, .team("24W52P9M7W"), .security),   // without a name here: #3638, its report has the source of each
         Entry(nil, .team("2DC432GLL2"), .agentMaker),   // OpenAI
+        Entry(nil, .team("2H5GFH3774"), .security),
         Entry(nil, .team("483DWKW443"), .security),     // Jamf
         Entry(nil, .team("4AYE5J54KN"), .security),     // SentinelOne
         Entry(nil, .team("55SM4L4Z97"), .passwords),   // MacPass
         Entry(nil, .team("7ADB8CC6TF"), .passwords),   // Enpass
+        Entry(nil, .team("7AGZNQ2S2T"), .security),
+        Entry(nil, .team("8VBZ3948LU"), .security),
+        Entry(nil, .team("E8P47U2H32"), .security),
         Entry(nil, .team("G2S7P7J672"), .passwords),   // KeePassXC
+        Entry(nil, .team("GUNFMW623Y"), .security),
         Entry(nil, .team("GVZRY6KDKR"), .security),   // Malwarebytes
         Entry(nil, .team("LQA3CS5MM7"), .authenticator),   // Yubico
         Entry(nil, .team("N24REP3BMN"), .passwords),   // LastPass
         Entry(nil, .team("N985MXSH85"), .security),   // JumpCloud
         Entry(nil, .team("P3FGV63VK7"), .security),   // Kandji, Iru
+        Entry(nil, .team("P8DQRXPVLP"), .security),
+        Entry(nil, .team("PCBCQZJ7S7"), .security),
         Entry(nil, .team("PXPZ95SK77"), .security),   // Palo Alto Networks
         Entry(nil, .team("Q6L2SF6YDW"), .agentMaker),   // Anthropic
         Entry(nil, .team("R5LEJ8Y242"), .security),   // Addigy
         Entry(nil, .team("RNDLY9ZML8"), .passwords),   // LastPass
+        Entry(nil, .team("S2ZMFGQM93"), .security),
+        Entry(nil, .team("TZTPM3VTUU"), .security),
         Entry(nil, .team("VBG97UB4TA"), .security),   // Objective-See: LuLu and others
         Entry(nil, .team("X6LFS5BQKN"), .wallet),   // Ledger
         Entry(nil, .team("X9E956P446"), .security),     // CrowdStrike
@@ -71,8 +81,13 @@ package enum ProtectedTable {
         Entry("com.authy.authy-mac", .notKnown, .authenticator),
         Entry("com.bitwarden.desktop", .team("LTZ2PFU5D6"), .passwords, noCompletion: true),
         Entry("com.callpod.keepermac", .notKnown, .passwords),   // Keeper from the App Store
+        Entry("com.cisco.anyconnect", .notKnown, .security),   // the team makes programs for meetings too
+        Entry("com.cisco.endpoint", .notKnown, .security),
+        Entry("com.cisco.secureclient", .notKnown, .security),
         Entry("com.dashlane.dashlanephoenix", .notKnown, .passwords, noCompletion: true),
         Entry("com.google.authenticator", .notKnown, .authenticator),   // an iPad app
+        Entry("com.googlecode.munki", .notKnown, .security),
+        Entry("com.hexnode", .notKnown, .security),
         Entry("com.hicknhacksoftware.macpass", .notKnown, .passwords),
         Entry("com.keepassium", .notKnown, .passwords),
         Entry("com.keepersecurity.passwordmanager", .notKnown, .passwords),
@@ -83,6 +98,7 @@ package enum ProtectedTable {
         Entry("com.microsoft.azureauthenticator", .notKnown, .authenticator),   // an iPad app
         Entry("com.microsoft.companyportalmac", .notKnown, .security),   // Intune
         Entry("com.microsoft.wdav", .notKnown, .security),   // Defender; the team makes Office too
+        Entry("com.mosyle", .notKnown, .security),
         Entry("com.neilsardesai.step-two-mac", .notKnown, .authenticator),
         Entry("com.nordsec.nordpass", .notKnown, .passwords),
         Entry("com.outercorner.secrets", .notKnown, .passwords),

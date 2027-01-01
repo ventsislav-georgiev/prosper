@@ -18,7 +18,7 @@ final class ProtectedProgramsTargetTests: XCTestCase {
     func testTheSourcesImportFoundationAndSecurityAndOnlyRead() throws {
         let dir = Self.appDir.appendingPathComponent("Sources/ProtectedPrograms", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
-        XCTAssertEqual(files.count, 3)
+        XCTAssertEqual(files.count, 5)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(["Foundation", "Security"]), [], file.lastPathComponent)

@@ -1,0 +1,30 @@
+{
+  "entry": 3638,
+  "filter": "ActionVerdictTests|ExtensionTeamsTests",
+  "mutants": [
+    {"name": "m1_a_maker_falls_out", "file": "app/Sources/ProtectedPrograms/ProtectedTable.swift",
+     "old": "        Entry(nil, .team(\"PCBCQZJ7S7\"), .security),\n", "new": "",
+     "expect": "killed", "filter": "ActionVerdictTests/testTheMakersOfSecurityAndManagementPrograms", "note": "made-up facts: a security program may be ended"},
+    {"name": "m2_the_extensions_teams_do_not_count", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
+     "old": "extensionTeams.contains(team) {", "new": "extensionTeams.contains(team), false {",
+     "expect": "killed", "filter": "ActionVerdictTests/testProgramsThatWatchOrFilterAndTheTeamsOfExtensions", "note": "a security maker nobody listed"},
+    {"name": "m3_a_broken_extension_is_passed_over", "file": "app/Sources/ProtectedPrograms/ExtensionTeams.swift",
+     "old": "facts.signature == .development else { return nil }", "new": "facts.signature == .development else { continue }",
+     "expect": "killed", "filter": "ExtensionTeamsTests/testOneThatDoesNotHoldMakesAllUnknown", "note": "its maker's programs are then as any others"},
+    {"name": "m4_a_closed_folder_is_an_empty_one", "file": "app/Sources/ProtectedPrograms/ExtensionTeams.swift",
+     "old": "guard let folders = Self.items(in: folder) else { return nil }", "new": "guard let folders = Self.items(in: folder) else { return [] }",
+     "expect": "killed", "filter": "ExtensionTeamsTests/testAFolderThatCannotBeReadIsNotAnEmptyOne", "note": "not known looks like none installed"},
+    {"name": "m5_an_unreadable_one_goes_on", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
+     "old": "case .unreadable: return .never(facts.isReplaced ? .replaced : .unreadable)", "new": "case .unreadable: break",
+     "expect": "killed", "filter": "ActionVerdictTests/testWithoutASignatureThatHoldsNothingIsDone", "note": "another user's unreadable program may be ended"},
+    {"name": "m6_the_path_without_the_flag", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
+     "old": "guard facts.isPlatform, facts.signature == .valid, let path", "new": "guard facts.signature == .valid, let path",
+     "expect": "killed", "filter": "ActionVerdictTests/testTheShortListOfMacOS", "note": "a place is enough"},
+    {"name": "m7_passwords_are_ended_by_force", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
+     "old": "action == .end ? nil : .keys", "new": "action == .end || action == .forceEnd ? nil : .keys",
+     "expect": "killed", "filter": "ActionVerdictTests/testEveryEntryOfTheTable", "note": "in the middle of writing"},
+    {"name": "m8_the_lists_before_the_signature", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
+     "old": "        // Before all that is read from it: from here on a team is the one that signed.\n", "new": "        if let team = facts.team, let group = ProtectedTable.group(team: team) { return refusal(group, action).map { .never($0) } ?? .may }\n",
+     "expect": "killed", "filter": "ActionVerdictTests/testWithoutASignatureThatHoldsNothingIsDone", "note": "the order: a claimed password maker's team opens an unreadable program"}
+  ]
+}
