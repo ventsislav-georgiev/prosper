@@ -145,6 +145,9 @@ public struct ControlCommand: Sendable {
     /// #3070: true: the same, and stricter: also refused are a call that comes without a socket, whose session is only what it
     /// says, and a caller below a Codex that several sessions share. Needs no `provesSession` beside it.
     package var provesUnsharedSession = false
+    /// #3632: true: it is told who calls, and nobody is refused for it. `from`, `fromFolder` and `fromMaster` are those of the
+    /// session the caller was found in, as with `provesUnsharedSession`, or nil, whatever the request says; `process` is the caller.
+    package var namesCaller = false
 
     public init(name: String, summary: String, args: [String: ControlArg], mutates: Bool,
                 run: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON,
@@ -217,6 +220,8 @@ public struct ControlRegistry: Sendable {
     package var fromFolder: String?
     /// #3070: who that session is, for what must not pass to a later one of the same name; nil when nobody looked.
     package var fromMaster: CallerSession.Master?
+    /// #3632: the process at the other end of the socket, for a command with `namesCaller`; nil: there is no socket, or it has gone.
+    package var process: CallerSession.Caller?
     /// #3046: the folders in which the host's sessions have their sockets: a command with `provesSession` serves no session
     /// of another folder. Read off the main thread, once per such command. None by default, so all of them are refused.
     public var sessionFolders: @Sendable () -> [String] = { [] }
@@ -301,6 +306,15 @@ public struct ControlRegistry: Sendable {
             } else if cmd.provesUnsharedSession {
                 registry.from = nil
                 refusal = CallerSession.Refusal.noSocket.error
+            } else if cmd.namesCaller {
+                registry.from = nil
+                if let caller {
+                    registry.process = callerSession.caller(caller)
+                    if case .success(let found) = callerSession.session(of: caller, in: sessionFolders(), unshared: true) {
+                        (registry.from, registry.fromFolder) = (found.name, found.folder)
+                        registry.fromMaster = found.master
+                    }
+                }
             }
             let asked = registry, refused = refusal
             let result = if cmd.endsWithCaller, let caller {

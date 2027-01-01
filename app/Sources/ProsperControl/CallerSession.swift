@@ -55,6 +55,12 @@ package struct CallerSession: Sendable {
     package struct Caller: Equatable, Sendable {
         package let pid: pid_t, token: Data
         package init(pid: pid_t, token: Data) { (self.pid, self.token) = (pid, token) }
+        /// #3632: the login session it belongs to (audit_token_to_asid): one for all that the person started at this Mac,
+        /// another for who came in over the network. nil: no whole token.
+        package var login: UInt32? {
+            guard token.count == MemoryLayout<audit_token_t>.size else { return nil }
+            return token.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 6 * MemoryLayout<UInt32>.size, as: UInt32.self) }
+        }
     }
 
     /// One process. Its start tells it from a later one with the same number.

@@ -427,5 +427,6 @@ extension ControlRegistry {
             run: { _, _ in throw ControlError("procs.list awaits its answer: send it through the control channel") },
             runAsync: { reg, args in try await ControlProcesses.list(args, folders: reg.sessionFolders) }))
         registerProcessReads(&r)
+        registerProcessActs(&r)
     }
 }

@@ -36,8 +36,9 @@ enum AppAskWords {
     static func name(_ app: String) -> String { "“\(app)”" }
 
     /// The title with a session's name of two lines at most, and the app's of four.
-    static func title(_ question: AppAsk, width: CGFloat, _ font: NSFont) -> String {
-        question.titleParts.enumerated().map { $0 == 1 ? fit($1, width, font, lines: 2) : $0 == 3 ? fit($1, width, font, lines: 4) : $1 }.joined()
+    static func title(_ question: AppAsk, width: CGFloat, _ font: NSFont) -> String { title(question.titleParts, width: width, font) }
+    static func title(_ parts: [String], width: CGFloat, _ font: NSFont) -> String {
+        parts.enumerated().map { $0 == 1 ? fit($1, width, font, lines: 2) : $0 == 3 ? fit($1, width, font, lines: 4) : $1 }.joined()
     }
 
     /// As much of a name as so many lines hold when it is drawn: 80 signs can be one line or fourteen.

@@ -118,37 +118,25 @@ import Combine
     }
 }
 
+/// What the windows that ask about an agent have in common (#3632): the keyboard, the ground and the place.
 /// Takes the keyboard only after the person clicked into it, and never makes Prosper the active program.
-final class AppAskPanel: NSPanel {
-    let question: AppAsk
-    var onAnswer: (AppAsk.Answer) -> Void = { _ in }
+class AskPanel: NSPanel {
     var takeKeyboard: () -> Void = {}
-
-    var isCovered = false { didSet { if isCovered != oldValue { paint() } } }
-    var hasStood = false { didSet { if hasStood != oldValue { paint() } } }
-    var isAnswering = false { didSet { paint() } }
-    var isBoxTicked: Bool { box.map { $0.state == .on } ?? true }
-    var mayAllow: Bool { hasStood && !isAnswering && isBoxTicked }
-
-    private(set) var no = AppAskButton(), session = AppAskButton(), always: AppAskButton?, box: AppAskBox?
-    /// Its line is kept free, so that nothing jumps under the person's hand.
-    private(set) var cover = NSTextField(labelWithString: "")
-    private(set) var texts: [NSTextField] = []
-    /// The general picture until the app's own has come; it takes the same room.
-    var icon = AppAskIcon.general { didSet { picture.image = icon } }
-    private(set) var picture = NSImageView()
     private var isClicked = false
     /// Only while a Tab moves the focus: no click and no window gives it to a button.
     fileprivate var isTabbing = false
+    /// All that `label` made, in the order of reading.
+    var texts: [NSTextField] = []
 
     /// In the order of reading, for Tab and VoiceOver.
-    var controls: [NSButton] { [box, no, session, always].compactMap { $0 } }
+    var controls: [NSButton] { [] }
+    /// Escape.
+    func refuse() {}
 
-    init(_ question: AppAsk) {
-        self.question = question
+    init(title: String) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
                    styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: true)
-        title = "Prosper asks: \(AppAskWords.name(question.app))"
+        self.title = title
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isReleasedWhenClosed = false
@@ -160,7 +148,6 @@ final class AppAskPanel: NSPanel {
         level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
         isMovableByWindowBackground = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        build()
     }
 
     // MARK: the keyboard
@@ -172,7 +159,7 @@ final class AppAskPanel: NSPanel {
         isClicked = false
         makeFirstResponder(nil)
     }
-    override func cancelOperation(_: Any?) { onAnswer(.no) }
+    override func cancelOperation(_: Any?) { refuse() }
 
     override func sendEvent(_ event: NSEvent) {
         if !take(event) { super.sendEvent(event) }
@@ -188,7 +175,7 @@ final class AppAskPanel: NSPanel {
         case .keyDown:
             switch event.keyCode {
             case 36, 76: return true   // Return and Enter answer nothing, wherever the focus is
-            case 53: onAnswer(.no)
+            case 53: refuse()
             case 48: tab(back: event.modifierFlags.contains(.shift))
             case 49: if !event.isARepeat { (firstResponder as? AppAskControl)?.performClick(nil) }   // one held down since before the focus came is none
             default: return false
@@ -210,10 +197,86 @@ final class AppAskPanel: NSPanel {
 
     // MARK: the look
 
+    func column(_ views: [NSView], _ spacing: CGFloat) -> NSStackView {
+        let stack = NSStackView(views: views)
+        (stack.orientation, stack.alignment, stack.spacing) = (.vertical, .leading, spacing)
+        return stack
+    }
+
+    /// Names in it are not ours: they start at the left, break anywhere and take so many lines at most.
+    func label(_ text: String, _ width: CGFloat, _ size: CGFloat, _ weight: NSFont.Weight = .regular, quiet: Bool = false) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: size * ThemeRuntime.scale, weight: weight)
+        label.textColor = NSColor(quiet ? Neon.textSecondary : Neon.textPrimary)
+        label.isSelectable = false
+        label.baseWritingDirection = .leftToRight
+        label.alignment = .left
+        label.maximumNumberOfLines = 6
+        label.cell?.truncatesLastVisibleLine = true
+        label.toolTip = text
+        label.preferredMaxLayoutWidth = width
+        label.setContentCompressionResistancePriority(.required, for: .vertical)
+        label.widthAnchor.constraint(equalToConstant: width).isActive = true
+        texts.append(label)
+        return label
+    }
+
+    /// The whole window; its upper left corner stays where it is.
+    func fill(_ all: NSStackView, room: CGFloat) {
+        let scale = ThemeRuntime.scale, margin = 20 * scale
+        all.edgeInsets = NSEdgeInsets(top: 34 * scale, left: margin, bottom: margin, right: margin)
+        all.translatesAutoresizingMaskIntoConstraints = false
+        let ground = AppAskGround()
+        ground.addSubview(all)
+        NSLayoutConstraint.activate([
+            all.leadingAnchor.constraint(equalTo: ground.leadingAnchor), all.trailingAnchor.constraint(equalTo: ground.trailingAnchor),
+            all.topAnchor.constraint(equalTo: ground.topAnchor), all.bottomAnchor.constraint(equalTo: ground.bottomAnchor),
+            all.widthAnchor.constraint(equalToConstant: room + 2 * margin),
+        ])
+        let corner = NSPoint(x: frame.minX, y: frame.maxY)
+        contentView = ground
+        setContentSize(all.fittingSize)
+        setFrameTopLeftPoint(corner)
+        backgroundColor = NSColor(Neon.bgTop)
+    }
+
+    /// In the middle, somewhat above it, and with its buttons on the screen.
+    func place(in room: NSRect) {
+        let y = room.minY + (room.height - frame.height) * 2 / 3
+        setFrameOrigin(NSPoint(x: (room.midX - frame.width / 2).rounded(), y: max(room.minY, y).rounded()))
+    }
+}
+
+final class AppAskPanel: AskPanel {
+    let question: AppAsk
+    var onAnswer: (AppAsk.Answer) -> Void = { _ in }
+
+    var isCovered = false { didSet { if isCovered != oldValue { paint() } } }
+    var hasStood = false { didSet { if hasStood != oldValue { paint() } } }
+    var isAnswering = false { didSet { paint() } }
+    var isBoxTicked: Bool { box.map { $0.state == .on } ?? true }
+    var mayAllow: Bool { hasStood && !isAnswering && isBoxTicked }
+
+    private(set) var no = AppAskButton(), session = AppAskButton(), always: AppAskButton?, box: AppAskBox?
+    /// Its line is kept free, so that nothing jumps under the person's hand.
+    private(set) var cover = NSTextField(labelWithString: "")
+    /// The general picture until the app's own has come; it takes the same room.
+    var icon = AppAskIcon.general { didSet { picture.image = icon } }
+    private(set) var picture = NSImageView()
+
+    override var controls: [NSButton] { [box, no, session, always].compactMap { $0 } }
+    override func refuse() { onAnswer(.no) }
+
+    init(_ question: AppAsk) {
+        self.question = question
+        super.init(title: "Prosper asks: \(AppAskWords.name(question.app))")
+        build()
+    }
+
     /// Again for a new theme or size; what was ticked stays.
     func build() {
         let wasTicked = box?.state == .on, scale = ThemeRuntime.scale
-        let margin = 20 * scale, room = 460 * scale, side = 48 * scale
+        let room = 460 * scale, side = 48 * scale
         texts = []
         picture = NSImageView(image: icon)
         picture.imageScaling = .scaleProportionallyUpOrDown
@@ -255,24 +318,13 @@ final class AppAskPanel: NSPanel {
         bottom.addView(buttons, in: .trailing)
 
         let all = column([top] + lines + [box, cover, bottom].compactMap { $0 }, 9 * scale)
-        all.edgeInsets = NSEdgeInsets(top: 34 * scale, left: margin, bottom: margin, right: margin)
         all.setCustomSpacing(16 * scale, after: top)
-        all.translatesAutoresizingMaskIntoConstraints = false
-        let ground = AppAskGround()
-        ground.addSubview(all)
         NSLayoutConstraint.activate([
-            all.leadingAnchor.constraint(equalTo: ground.leadingAnchor), all.trailingAnchor.constraint(equalTo: ground.trailingAnchor),
-            all.topAnchor.constraint(equalTo: ground.topAnchor), all.bottomAnchor.constraint(equalTo: ground.bottomAnchor),
-            all.widthAnchor.constraint(equalToConstant: room + 2 * margin),
             picture.widthAnchor.constraint(equalToConstant: side), picture.heightAnchor.constraint(equalToConstant: side),
             cover.widthAnchor.constraint(equalToConstant: room), cover.heightAnchor.constraint(equalToConstant: 17 * scale),
             bottom.widthAnchor.constraint(equalToConstant: room),
         ])
-        let corner = NSPoint(x: frame.minX, y: frame.maxY)
-        contentView = ground
-        setContentSize(all.fittingSize)
-        setFrameTopLeftPoint(corner)
-        backgroundColor = NSColor(Neon.bgTop)
+        fill(all, room: room)
         paint()
     }
 
@@ -282,36 +334,6 @@ final class AppAskPanel: NSPanel {
         cover.setAccessibilityElement(isCovered)
         cover.cell?.setAccessibilityElement(isCovered)
         contentView?.setAccessibilityChildrenInNavigationOrder(texts + [box, isCovered ? cover : nil].compactMap { $0 } + [no, session, always].compactMap { $0 })
-    }
-
-    private func column(_ views: [NSView], _ spacing: CGFloat) -> NSStackView {
-        let stack = NSStackView(views: views)
-        (stack.orientation, stack.alignment, stack.spacing) = (.vertical, .leading, spacing)
-        return stack
-    }
-
-    /// Names in it are not ours: they start at the left, break anywhere and take so many lines at most.
-    private func label(_ text: String, _ width: CGFloat, _ size: CGFloat, _ weight: NSFont.Weight = .regular, quiet: Bool = false) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: size * ThemeRuntime.scale, weight: weight)
-        label.textColor = NSColor(quiet ? Neon.textSecondary : Neon.textPrimary)
-        label.isSelectable = false
-        label.baseWritingDirection = .leftToRight
-        label.alignment = .left
-        label.maximumNumberOfLines = 6
-        label.cell?.truncatesLastVisibleLine = true
-        label.toolTip = text
-        label.preferredMaxLayoutWidth = width
-        label.setContentCompressionResistancePriority(.required, for: .vertical)
-        label.widthAnchor.constraint(equalToConstant: width).isActive = true
-        texts.append(label)
-        return label
-    }
-
-    /// In the middle, somewhat above it, and with its buttons on the screen.
-    func place(in room: NSRect) {
-        let y = room.minY + (room.height - frame.height) * 2 / 3
-        setFrameOrigin(NSPoint(x: (room.midX - frame.width / 2).rounded(), y: max(room.minY, y).rounded()))
     }
 }
 
@@ -324,7 +346,7 @@ private final class AppAskGround: NSView {
 /// Takes the focus by a Tab alone, whatever macOS' setting for that is: Space after a click must not press it.
 class AppAskControl: NSButton {
     var onPress: () -> Void = {}
-    private var mayFocus: Bool { isEnabled && (window as? AppAskPanel)?.isTabbing == true }
+    private var mayFocus: Bool { isEnabled && (window as? AskPanel)?.isTabbing == true }
     override var acceptsFirstResponder: Bool { mayFocus }
     override var canBecomeKeyView: Bool { mayFocus }
     override func becomeFirstResponder() -> Bool { mayFocus && super.becomeFirstResponder() }

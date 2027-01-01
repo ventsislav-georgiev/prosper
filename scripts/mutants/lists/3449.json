@@ -3,7 +3,7 @@
   "filter": "AppAskWindowTests|AppLeavesTests",
   "mutants": [
     {"name": "m1_return_allows", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
-     "old": "            case 36, 76: return true   // Return", "new": "            case 36, 76: onAnswer(.thisSession)   // Return",
+     "old": "            case 36, 76: return true   // Return", "new": "            case 36, 76: (self as? AppAskPanel)?.onAnswer(.thisSession)   // Return",
      "filter": "AppAskWindowTests/testReturnNeverAllows", "expect": "killed"},
     {"name": "m2_it_may_take_the_keyboard_when_it_comes", "file": "app/Sources/ProsperApp/AppAsk/AppAskWindow.swift",
      "old": "    override var canBecomeKey: Bool { isClicked }", "new": "    override var canBecomeKey: Bool { true }",

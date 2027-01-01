@@ -291,6 +291,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: “Try Again” repeats an action only for the programs where it failed. (#3639)
 - Process Inspector: “Facts of All Programs” stays on when Prosper updates itself. (#3637)
 - On a page where you signed in, an agent asks once before it presses or types there. (#3622)
+- An agent can ask to end, pause, resume or slow down one of your programs; you see which agent and which program, and
+  decide. (#3632)
 
 ## v2.215.0
 

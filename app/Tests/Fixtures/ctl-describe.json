@@ -912,6 +912,59 @@
     {
       "args" : {
         "properties" : {
+          "on" : {
+            "description" : "true: slow it down; false: full speed again",
+            "type" : "boolean"
+          },
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: another program that has the number by now is refused",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "on",
+          "pid",
+          "started"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "procs.background",
+      "summary" : "Ask the person to slow one program down, so that other programs go first, or to let it run at full speed again. The person is asked each time and has 60 seconds; your session and the program stand in the question. Answers {pid, started, done, outcome (done, unchanged, refused (by macOS), gone, denied, unanswered), seen (what was seen, in words)}. If the answer does not come in time, look with procs.list before you ask again. An error means that nothing was done: a program that is protected, another user's, Prosper's or holds agent sessions; a locked screen; a call from another device; another question that is open; or two denials within ten minutes. After a denial do not ask again: tell the person why you need it. Only the person's own programs, while Process Inspector is on."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "force" : {
+            "description" : "true: it ends at once and cannot save anything; the question says so. First try without it",
+            "type" : "boolean"
+          },
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: another program that has the number by now is refused",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid",
+          "started"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "procs.end",
+      "summary" : "Ask the person to end one program: it is asked to quit, and up to 5 seconds later you are told whether it has ended. The person is asked each time and has 60 seconds; your session and the program stand in the question. Answers {pid, started, done, outcome (done, unchanged, refused (by macOS), gone, denied, unanswered), seen (what was seen, in words)}. If the answer does not come in time, look with procs.list before you ask again. An error means that nothing was done: a program that is protected, another user's, Prosper's or holds agent sessions; a locked screen; a call from another device; another question that is open; or two denials within ten minutes. After a denial do not ask again: tell the person why you need it. Only the person's own programs, while Process Inspector is on."
+    },
+    {
+      "args" : {
+        "properties" : {
           "kinds" : {
             "description" : "started, ended, replaced: one or more with commas between; default all",
             "type" : "string"
@@ -1063,6 +1116,28 @@
     {
       "args" : {
         "properties" : {
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: another program that has the number by now is refused",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid",
+          "started"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "procs.resume",
+      "summary" : "Ask the person to let a paused program go on. The person is asked each time and has 60 seconds; your session and the program stand in the question. Answers {pid, started, done, outcome (done, unchanged, refused (by macOS), gone, denied, unanswered), seen (what was seen, in words)}. If the answer does not come in time, look with procs.list before you ask again. An error means that nothing was done: a program that is protected, another user's, Prosper's or holds agent sessions; a locked screen; a call from another device; another question that is open; or two denials within ten minutes. After a denial do not ask again: tell the person why you need it. Only the person's own programs, while Process Inspector is on."
+    },
+    {
+      "args" : {
+        "properties" : {
 
         },
         "required" : [
@@ -1073,6 +1148,28 @@
       "mutates" : false,
       "name" : "procs.status",
       "summary" : "What the commands about programs can tell now: {isOn (Process Inspector; with why when it is off), history {isRunning, programs, since}: what its window has kept for procs.history, programs, own, readable (the person's own programs, and those of them that macOS tells everything of), helper}. Answers also while Process Inspector is off."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "pid" : {
+            "description" : "the program's number, from procs.list",
+            "type" : "number"
+          },
+          "started" : {
+            "description" : "its started from procs.list: another program that has the number by now is refused",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "pid",
+          "started"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "procs.suspend",
+      "summary" : "Ask the person to pause one program: it stands still until it is resumed. The person is asked each time and has 60 seconds; your session and the program stand in the question. Answers {pid, started, done, outcome (done, unchanged, refused (by macOS), gone, denied, unanswered), seen (what was seen, in words)}. If the answer does not come in time, look with procs.list before you ask again. An error means that nothing was done: a program that is protected, another user's, Prosper's or holds agent sessions; a locked screen; a call from another device; another question that is open; or two denials within ten minutes. After a denial do not ask again: tell the person why you need it. Only the person's own programs, while Process Inspector is on."
     },
     {
       "args" : {

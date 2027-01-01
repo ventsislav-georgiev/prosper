@@ -588,12 +588,13 @@ final class CallerMasterTests: XCTestCase {
     /// "any" proves nothing, "mine" is as web.*, "own" is the stricter kind.
     private func registry(_ t: Tree) -> ControlRegistry {
         var r = ControlRegistry()
-        for name in ["any", "mine", "own"] {
+        for name in ["any", "mine", "own", "told"] {
             var c = ControlCommand(name: name, summary: "", args: [:], mutates: false) { reg, _ in
                 .string("\(reg.from ?? "-") \(reg.fromFolder ?? "-") \(reg.fromMaster.map { "\($0.pid) \($0.start)" } ?? "-")")
             }
             c.provesSession = name == "mine"
             c.provesUnsharedSession = name == "own"
+            c.namesCaller = name == "told"
             r.register(c)
         }
         r.sessionFolders = { [Tree.folder] }
@@ -612,6 +613,19 @@ final class CallerMasterTests: XCTestCase {
         }
         let any = await ask(Tree(), "any")
         XCTAssertEqual(any.result, .string("api-qa - -"))
+    }
+
+    /// #3632: told who calls; what the request says of itself is never it, and nobody is refused.
+    func testToldWhoCalls() async {
+        let found = await ask(Tree(), "told"), none = await ask(Tree(), "told", socket: nil)
+        XCTAssertEqual(found.result, .string("api \(Tree.folder) 20 1800000000000002"))
+        XCTAssertEqual(none.result, .string("- - -"))
+        for arguments in [["zsh"], ["codex", "app-server"]] {
+            let t = Tree()
+            t.rows[arguments == ["zsh"] ? 20 : 30]?.arguments = arguments
+            let unproven = await ask(t, "told")
+            XCTAssertEqual(unproven.result, .string("- - -"), "\(arguments)")
+        }
     }
 
     func testTheStricterKindNeedsASocket() async {
