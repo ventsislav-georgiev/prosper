@@ -1,0 +1,30 @@
+{
+  "entry": 3607,
+  "filter": "ExtensionActionsTests/(testEveryOpAboutSessionsRefusesAHost|testAnOldGrantNeverActsForAnotherMac|testAHostIsRefusedBeforeTheGrants)",
+  "mutants": [
+    {"name": "m1_the_check_is_gone", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": "let host = request.args[\"host\"], host != .null {", "new": "let host = request.args[\"host\"], host != .null, false {",
+     "expect": "killed", "filter": "ExtensionActionsTests/testAnOldGrantNeverActsForAnotherMac"},
+    {"name": "m2_start_and_stop_are_not_in_the_list", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": ".questionsAnswer, .sessionsStart, .sessionsStop, .sessionsRevive, .sessionsRead,", "new": ".questionsAnswer, .sessionsRevive, .sessionsRead,",
+     "expect": "killed", "filter": "ExtensionActionsTests/testAnOldGrantNeverActsForAnotherMac"},
+    {"name": "m3_subscribe_drops_the_host", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": ".subscribe, .sessionsList, .sessionsHistory, .questionsList,", "new": ".sessionsList, .sessionsHistory, .questionsList,",
+     "expect": "killed", "filter": "ExtensionActionsTests/testEveryOpAboutSessionsRefusesAHost"},
+    {"name": "m4_null_is_a_host", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": "let host = request.args[\"host\"], host != .null {", "new": "request.args[\"host\"] != nil {",
+     "expect": "killed", "filter": "ExtensionActionsTests/testEveryOpAboutSessionsRefusesAHost"},
+    {"name": "m5_the_grants_are_asked_first", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": "let host = request.args[\"host\"], host != .null {", "new": "let host = request.args[\"host\"], host != .null, needed.allSatisfy({ grants.isGranted(holder, $0) }) {",
+     "expect": "killed", "filter": "ExtensionActionsTests/testAHostIsRefusedBeforeTheGrants"},
+    {"name": "m6_a_bundled_extension_passes", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": "let host = request.args[\"host\"], host != .null {", "new": "let host = request.args[\"host\"], host != .null, !holder.isSystem {",
+     "expect": "killed", "filter": "ExtensionActionsTests/testEveryOpAboutSessionsRefusesAHost"},
+    {"name": "m7_the_refusal_writes_no_line", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+     "old": "if let g = needed.first(where: { $0.isAction }) ?? needed.first {", "new": "if let g = needed.first(where: { $0.isAction }) ?? needed.first, false {",
+     "expect": "killed", "filter": "ExtensionActionsTests/testAnOldGrantNeverActsForAnotherMac"},
+    {"name": "m8_lua_drops_the_host", "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
+     "old": "return type(opts) == \"table\" and opts.host ~= nil end", "new": "return false end",
+     "expect": "killed", "filter": "ExtensionLuaFeedsHostTests/testAHostInTheOptionsIsUnsupported"}
+  ]
+}

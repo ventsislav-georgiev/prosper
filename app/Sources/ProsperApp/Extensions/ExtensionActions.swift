@@ -10,7 +10,7 @@ import ProsperExtensionKit
 // first-use strip (section 6, ExtensionFirstUseModel), then the qid must be Open in the latest read, and only then does
 // X-ray's own answer path run (XrayAnswerRoutes). Each call writes one audit line with its session; the answer's text
 // is logged as its length only (section 6, Audit log).
-// #2629 3b: `sessions.start {name, cwd, harness, group?, host?}` behind `act.sessions.start` (the path `ctl sessions.new`
+// #2629 3b: `sessions.start {name, cwd, harness, group?}` behind `act.sessions.start` (the path `ctl sessions.new`
 // takes, ControlSessions.new) and `sessions.stop {name}` behind `act.sessions.stop` (one named session, the island's
 // single-session stop through ControlSessions.run(.stop)). Same order as questions.answer: arguments, scope, rate, the
 // first-use strip, the grant at that moment, then the effect in its own task; one audit line per call.
@@ -36,7 +36,7 @@ protocol ExtensionActionSinks: Sendable {
     /// X-ray's answer path: `dch --xray <session> --answer <qid> - --json --notify <asker>`, `text` on stdin.
     func answer(session: String, qid: String, text: String) async -> ExtensionAnswerResult
     /// #2629 3b: `ctl sessions.new`'s path (ControlSessions.new) with `agent` = `harness`; `cwd` already checked.
-    func start(name: String, cwd: String, harness: String, group: String?, host: String?) async -> ExtensionSessionResult
+    func start(name: String, cwd: String, harness: String, group: String?) async -> ExtensionSessionResult
     /// #2629 3b: the island's stop of the one live session named exactly `name` (never all).
     func stop(name: String) async -> ExtensionSessionResult
     /// #2670: the scope subject of the ended session of this host named `name` (in the island's History read, not
@@ -84,10 +84,10 @@ struct LiveExtensionActionSinks: ExtensionActionSinks {
     }
 
     /// The `ctl sessions.new` path: the New session form filled and started (ControlSessions.new); no notice is shown.
-    func start(name: String, cwd: String, harness: String, group: String?, host: String?) async -> ExtensionSessionResult {
+    /// #3607: on this Mac only, so nothing here takes a `host`: an old grant was given for the sessions of this Mac.
+    func start(name: String, cwd: String, harness: String, group: String?) async -> ExtensionSessionResult {
         await MainActor.run {
-            var args: [String: ControlJSON] = ["agent": .string(harness), "name": .string(name), "cwd": .string(cwd)]
-            if let host { args["host"] = .string(host) }
+            let args: [String: ControlJSON] = ["agent": .string(harness), "name": .string(name), "cwd": .string(cwd)]
             do {
                 let change = try ControlSessions.new(args, group: group)
                 if case .string(let started) = change.result { return .done(started) }
@@ -333,7 +333,7 @@ struct ExtensionActions: Sendable {
 
     // MARK: sessions.start (#2629 3b)
 
-    static let startArgsMessage = "sessions.start needs {name, cwd, harness} as strings, group and host strings when given"
+    static let startArgsMessage = "sessions.start needs {name, cwd, harness} as strings, group a string when given"
     static let harnessMessage = "harness is claude, codex or shell"
     /// One message for a missing, non-folder or secret cwd: a secret path is refused exactly like a missing one
     /// (SecretPaths' rule), so the reply never says that it exists.
@@ -357,7 +357,7 @@ struct ExtensionActions: Sendable {
         return real
     }
 
-    /// `sessions.start {name, cwd, harness, group?, host?}` -> `{name}` or a typed error, in this order: the arguments
+    /// `sessions.start {name, cwd, harness, group?}` -> `{name}` or a typed error, in this order: the arguments
     /// and the harness (failed), the folder (failed), the new session's scope (out_of_scope: a group scope needs a
     /// group it names), the rate (rate_limited), the first-use strip and the grant at that moment (not_granted), then
     /// `ctl sessions.new`'s path. One audit line per call.
@@ -366,8 +366,7 @@ struct ExtensionActions: Sendable {
         guard let name = a["name"]?.stringValue, !name.isEmpty,
               let cwd = a["cwd"]?.stringValue, !cwd.isEmpty,
               let harness = a["harness"]?.stringValue,
-              case .some(let group) = Self.optional(a["group"]),
-              case .some(let host) = Self.optional(a["host"]) else {
+              case .some(let group) = Self.optional(a["group"]) else {
             return refuse(holder, grant, op, session: a["name"]?.stringValue, .failed, Self.startArgsMessage)
         }
         func refused(_ code: ErrorCode, _ message: String, reason: String? = nil) -> Reply.Outcome {
@@ -384,7 +383,7 @@ struct ExtensionActions: Sendable {
         if let no = await gate(holder, grant, subject) { return refused(.notGranted, no.message, reason: no.reason) }
         // Its own task: the caller's cancel (its connection ended) never stops a start half way.
         let sinks = self.sinks
-        let result = await Task { await sinks.start(name: name, cwd: folder, harness: harness, group: group, host: host) }.value
+        let result = await Task { await sinks.start(name: name, cwd: folder, harness: harness, group: group) }.value
         return finish(holder, grant, op, session: name, result) { .object(["name": .string($0)]) }
     }
 

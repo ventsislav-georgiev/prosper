@@ -142,9 +142,14 @@ public actor ProsperExtensionClient {
     public func questionsAnswer(session: String, qid: String, text: String) async throws -> AnswerDelivered {
         try await call(.questionsAnswer, AnswerArgs(session: session, qid: qid, text: text))
     }
-    /// #2672: starts a session (`act.sessions.start`, ≤ 6/min with revives); the result is the name it started as.
+    /// #2672: starts a session on this Mac (`act.sessions.start`, ≤ 6/min with revives); the result is the name it started as.
+    public func sessionsStart(name: String, cwd: String, harness: String, group: String? = nil) async throws -> SessionName {
+        try await call(.sessionsStart, SessionStartArgs(name: name, cwd: cwd, harness: harness, group: group))
+    }
+    /// #3607: kept so that code compiles. A host that is not nil is refused as `unsupported`.
+    @available(*, deprecated, message: "host is not served: a session starts on this Mac only. Leave host out.")
     public func sessionsStart(name: String, cwd: String, harness: String, group: String? = nil,
-                              host: String? = nil) async throws -> SessionName {
+                              host: String?) async throws -> SessionName {
         try await call(.sessionsStart, SessionStartArgs(name: name, cwd: cwd, harness: harness, group: group, host: host))
     }
     /// #2672: stops the live session `name` (`act.sessions.stop`, ≤ 6/min). No undo.

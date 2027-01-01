@@ -27,7 +27,7 @@ public struct SessionRow: Codable, Sendable, Equatable {
     public var passiveClients: JSONValue?
     public var cols: Int?
     public var rows: Int?
-    /// The host of a remote session; nil for a local one.
+    /// Always nil today: every row is a session of this Mac (#3607). Kept so that code which reads it compiles.
     public var host: String?
     /// Every other key, as sent.
     public var extra: [String: JSONValue]
@@ -291,6 +291,7 @@ public struct SessionStartArgs: Codable, Sendable, Equatable {
     public var cwd: String
     public var harness: String
     public var group: String?
+    /// Not served (#3607): a start with a host is refused as `unsupported`. Leave it nil.
     public var host: String?
     public init(name: String, cwd: String, harness: String, group: String? = nil, host: String? = nil) {
         self.name = name; self.cwd = cwd; self.harness = harness; self.group = group; self.host = host

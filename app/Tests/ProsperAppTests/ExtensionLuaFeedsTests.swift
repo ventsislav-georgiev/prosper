@@ -333,6 +333,24 @@ final class ExtensionLuaFeedsHostTests: XCTestCase {
         XCTAssertEqual(try both(rt, "host.feed.prs(7)"), "nil|failed")
     }
 
+    /// #3607: a host in the options is refused, whatever its type and before the grant; without one, each call is as it was.
+    func testAHostInTheOptionsIsUnsupported() throws {
+        let r = rig()
+        r.src.questionsBy = ["api": [Question(qid: "q1", text: "ship?", state: "OPEN")]]
+        let rt = try lua(r)
+        XCTAssertEqual(try both(rt, #"host.feed.questions{ session = "api", host = "studio" }"#), "nil|unsupported")
+        r.store.grantFeeds(holder)
+        for op in ["sessions", "questions", "prs"] {
+            for host in [#""studio""#, #""""#, "1", "false", "{}"] {
+                XCTAssertEqual(try both(rt, "host.feed.\(op){ session = \"api\", host = \(host) }"), "nil|unsupported", "\(op) \(host)")
+                XCTAssertEqual(try both(rt, "host.feed.\(op){ host = \(host) }"), "nil|unsupported", "\(op) \(host)")
+            }
+            XCTAssertEqual(try both(rt, "host.feed.\(op){ session = \"api\", host = nil }"), "table", op)
+            XCTAssertEqual(try both(rt, "host.feed.\(op)()"), "table", op)
+        }
+        XCTAssertEqual(try both(rt, "host.feed.sessions(5)"), "table", "it never looked at its arguments")
+    }
+
     /// The call path itself: an op host.feed does not serve is unsupported, whatever is granted.
     func testAnUnservedOpIsUnsupported() {
         let r = rig()

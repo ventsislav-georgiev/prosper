@@ -38,7 +38,7 @@ final class ExtensionActionsTests: XCTestCase {
         }
 
         // #2629 3b
-        struct Start: Equatable { let name, cwd, harness: String; let group, host: String? }
+        struct Start: Equatable { let name, cwd, harness: String; let group: String? }
         private var _starts: [Start] = []
         private var _stops: [String] = []
         var startResult: ExtensionSessionResult?
@@ -46,9 +46,9 @@ final class ExtensionActionsTests: XCTestCase {
         var starts: [Start] { lock.withLock { _starts } }
         var stops: [String] { lock.withLock { _stops } }
 
-        func start(name: String, cwd: String, harness: String, group: String?, host: String?) async -> ExtensionSessionResult {
+        func start(name: String, cwd: String, harness: String, group: String?) async -> ExtensionSessionResult {
             lock.withLock {
-                _starts.append(Start(name: name, cwd: cwd, harness: harness, group: group, host: host))
+                _starts.append(Start(name: name, cwd: cwd, harness: harness, group: group))
                 return startResult ?? .done(name)
             }
         }
@@ -531,10 +531,9 @@ final class ExtensionActionsTests: XCTestCase {
     }
 
     private func startArgs(_ name: String = "api-new", cwd: String, harness: JSONValue = .string("claude"),
-                           group: String? = nil, host: String? = nil) -> JSONValue {
+                           group: String? = nil) -> JSONValue {
         var o: [String: JSONValue] = ["name": .string(name), "cwd": .string(cwd), "harness": harness]
         if let group { o["group"] = .string(group) }
-        if let host { o["host"] = .string(host) }
         return .object(o)
     }
 
@@ -691,18 +690,18 @@ final class ExtensionActionsTests: XCTestCase {
         while m.current != nil { m.answer(allow: false) }
     }
 
-    /// Granted: the start goes through the sink once with its name, the resolved folder, the harness, group and host;
+    /// Granted: the start goes through the sink once with its name, the resolved folder, the harness and the group;
     /// the reply is {name}; one audit line, the dispatch writing none of its own.
     func testGrantedStartRunsTheCtlPathWithOneAuditLine() async {
         let f = fixture()
         XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
         let dir = tempDir().path
         let before = f.audit.read(ext: ext, limit: 10).count
-        let o = await start(f, startArgs(cwd: dir, harness: .string("codex"), group: "web", host: "example-host"))
+        let o = await start(f, startArgs(cwd: dir, harness: .string("codex"), group: "web"))
         XCTAssertEqual(o, Self.started())
         XCTAssertEqual(f.sinks.starts.count, 1)
         XCTAssertEqual(f.sinks.starts.last, FakeSinks.Start(name: "api-new", cwd: SecretPaths.resolve(dir) ?? "", harness: "codex",
-                                                             group: "web", host: "example-host"))
+                                                             group: "web"))
         let lines = f.audit.read(ext: ext, limit: 10)
         XCTAssertEqual(lines.count, before + 1, "one line per start")
         XCTAssertEqual(lines.last?.op, "sessions.start")
@@ -786,7 +785,7 @@ final class ExtensionActionsTests: XCTestCase {
     }
 
     /// The harness is one of three values: anything else (a command, an argv, a number, missing) is `failed`, before
-    /// the strip; so are a missing name or cwd and a group or host that is not a string.
+    /// the strip; so are a missing name or cwd and a group that is not a string.
     func testABadHarnessOrArgumentFails() async {
         let f = fixture()
         let dir = tempDir().path
@@ -803,9 +802,6 @@ final class ExtensionActionsTests: XCTestCase {
         let numGroup = await start(f, .object(["name": .string("api-new"), "cwd": .string(dir), "harness": .string("claude"),
                                                "group": .int(2)]))
         XCTAssertEqual(code(numGroup), .failed)
-        let emptyHost = await start(f, .object(["name": .string("api-new"), "cwd": .string(dir), "harness": .string("claude"),
-                                                "host": .string("")]))
-        XCTAssertEqual(code(emptyHost), .failed)
         XCTAssertTrue(f.sinks.starts.isEmpty)
         XCTAssertTrue(f.store.entry(ext, .actSessionsStart)?.answer == nil, "nothing was asked")
         XCTAssertEqual(ExtensionActions.harnesses, ["claude", "codex", "shell"])
@@ -814,7 +810,93 @@ final class ExtensionActionsTests: XCTestCase {
         let nulls = await start(f, .object(["name": .string("api-new"), "cwd": .string(dir), "harness": .string("shell"),
                                             "group": .null, "host": .null]))
         XCTAssertEqual(nulls, Self.started())
-        XCTAssertTrue(f.sinks.starts.last?.group == nil && f.sinks.starts.last?.host == nil)
+        XCTAssertTrue(f.sinks.starts.count == 1 && f.sinks.starts.last?.group == nil)
+    }
+
+    // MARK: a host is refused (#3607)
+
+    /// Every known op is in one of two lists, so a new one has to be placed: about the sessions of this Mac (a `host` is
+    /// refused), or about something else.
+    private static let notAboutSessions: Set<Op> = [
+        .filesClose, .ledgerQuestions, .ledgerProjects, .ccpoolStatus, .panelOpen, .panelClose, .helperSend,
+    ]
+    /// Everything a caller may put into `host` that is not null.
+    private static let hosts: [JSONValue] = [.string("studio"), .string(""), .int(1), .bool(false), .array([]), .object([:])]
+
+    /// Over all ops, with a handler for each: with a host, one about sessions is refused before its handler, also for a
+    /// bundled extension; without one, and with null, its handler runs. The other ops do not look at it.
+    func testEveryOpAboutSessionsRefusesAHost() async {
+        let about = ExtensionXPCDispatch.aboutSessions
+        XCTAssertEqual(about.union(Self.notAboutSessions), Set(Op.known), "a new op goes into one of the two lists")
+        XCTAssertTrue(about.isDisjoint(with: Self.notAboutSessions))
+        let store = ExtensionGrantStore(defaults: scratchDefaults("ext-host"), center: NotificationCenter())
+        let ran: Reply.Outcome = .success(.string("ran"))
+        var d = ExtensionXPCDispatch(grants: store, audit: nil)
+        for op in Op.known { d.handlers[op] = { _, _ in ran } }
+        d.connectionHandlers = [.subscribe: { _, _, _ in ran }, .terminalAttach: { _, _, _ in ran }]
+        let system = holder(system: true)
+        for op in Op.known {
+            var o: [String: JSONValue] = ["session": .string("api"), "name": .string("api"),
+                                          "events": .array([.string("sessions.changed")])]
+            let without = await d.outcome(Request(id: "1", op: op, args: .object(o)), holder: system, connection: 1)
+            XCTAssertEqual(without, ran, "\(op) without a host")
+            o["host"] = .null
+            let null = await d.outcome(Request(id: "1", op: op, args: .object(o)), holder: system, connection: 1)
+            XCTAssertEqual(null, ran, "\(op) with null")
+            for host in Self.hosts {
+                o["host"] = host
+                let got = await d.outcome(Request(id: "1", op: op, args: .object(o)), holder: system, connection: 1)
+                let refused: Reply.Outcome = .failure(ReplyError(code: .unsupported, message: ExtensionXPCDispatch.hostMessage))
+                XCTAssertEqual(got, about.contains(op) ? refused : ran, "\(op) with \(host)")
+            }
+        }
+    }
+
+    /// Whatever an old grant covers (all, the group, the name), a start, stop, revive or answer with a host reaches no
+    /// sink and not the namesake here, and writes one refused line. The same call with null does what it did.
+    func testAnOldGrantNeverActsForAnotherMac() async {
+        let dir = tempDir().path
+        let calls: [(Op, Grant, [String: JSONValue])] = [
+            (.sessionsStart, .actSessionsStart, ["name": .string("api"), "cwd": .string(dir), "harness": .string("claude"),
+                                                 "group": .string("web")]),
+            (.sessionsStop, .actSessionsStop, ["name": .string("api")]),
+            (.sessionsRevive, .actSessionsStart, ["name": .string("api-web-old")]),
+            (.questionsAnswer, .actAnswer, ["session": .string("api"), "qid": .string("OQ-7"), "text": .string("9090")]),
+        ]
+        for scope in [GrantScope.all, .groups(["web"]), .names(["api", "api-web-old"])] {
+            for (op, grant, plain) in calls {
+                let f = fixture(), who = sessionHolder()
+                XCTAssertTrue(f.store.answerFirstUse(who, grant, allow: true))
+                XCTAssertTrue(f.store.setScope(who, grant, scope))
+                func acted() -> Int { f.sinks.starts.count + f.sinks.stops.count + f.sinks.revives.count + f.sinks.answers.count }
+                let before = f.audit.read(ext: ext, limit: 20).count
+                var a = plain
+                a["host"] = .string("studio")
+                let no = await askNoStrip(f, .object(a), holder: who, op: op)
+                XCTAssertEqual(code(no), .unsupported, "\(op) \(scope)")
+                XCTAssertEqual(acted(), 0, "\(op) \(scope)")
+                let lines = f.audit.read(ext: ext, limit: 20)
+                XCTAssertEqual(lines.count, before + 1, "\(op): one line")
+                XCTAssertEqual(lines.last?.op, op.rawValue)
+                XCTAssertEqual(lines.last?.grant, grant.rawValue)
+                XCTAssertEqual(lines.last?.session, (plain["name"] ?? plain["session"])?.stringValue)
+                XCTAssertEqual(lines.last?.outcome, "refused")
+                XCTAssertEqual(lines.last?.detail, "unsupported")
+                a["host"] = .null
+                let yes = await askNoStrip(f, .object(a), holder: who, op: op)
+                XCTAssertTrue(code(yes) == nil && yes != nil, "\(op) \(scope) with null")
+                XCTAssertEqual(acted(), 1, "\(op) \(scope) with null")
+            }
+        }
+    }
+
+    /// The check comes before the grants: a call that holds none hears of the host, and no first use is asked.
+    func testAHostIsRefusedBeforeTheGrants() async {
+        let f = fixture()
+        let o = await askNoStrip(f, .object(["name": .string("api"), "host": .string("studio")]),
+                                 holder: sessionHolder(trusted: false), op: .sessionsStop)
+        XCTAssertEqual(code(o), .unsupported)
+        XCTAssertFalse(f.asked.value)
     }
 
     /// cwd: a missing path, a file, a relative path, a secret folder (SecretPaths' list under a temp home), a folder

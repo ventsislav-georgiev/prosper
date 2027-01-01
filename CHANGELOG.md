@@ -270,6 +270,8 @@ tag from the now-released section and put it on the new top draft.
   keeps moving within itself; Prosper asks for the address once more, and says so when it still does not come. (#3604)
 - The agents map: a right-click on a session shows the same menu as its row in the sidebar. An entry that asks
   something, or opens a field, closes the map first, so that you see it at that session. (#3226)
+- An extension that was allowed to start sessions can start them on this Mac only, and a call that names another Mac
+  is refused instead of acting on the session of the same name here. (#3607)
 
 ## v2.215.0
 

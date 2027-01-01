@@ -506,6 +506,7 @@ final class ProsperExtensionKitTests: XCTestCase {
 
     /// #2672: each new wrapper sends its op with the keys the host handler reads, and decodes the host's reply shape
     /// (captured from ExtensionActions, ExtensionLedger, ExtensionHelperSupervisor and ExtensionTerminalStreams).
+    @available(*, deprecated, message: "calls sessionsStart with its deprecated host (#3607)")
     func testEachWrapperSendsTheHostsArgsAndDecodesItsReply() async throws {
         let replies: [String: String] = [
             "ledger.questions": #"{"questions":[{"id":"q1","project":"api","text":"Ship it?","body":"details","asked_at":"2026-12-01T10:00:00Z","state":"open","session":"api"}]}"#,

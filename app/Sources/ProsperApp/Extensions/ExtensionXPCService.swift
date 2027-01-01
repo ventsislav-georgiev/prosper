@@ -224,6 +224,16 @@ struct ExtensionXPCDispatch: Sendable {
     /// is its handler's one line).
     static let selfAudited: Set<Op> = [.terminalInput, .terminalAttach]
 
+    /// #3607: every op that takes a session, lists sessions or works on a stream of one. Names and grants are of this Mac
+    /// only, so a `host` beside one is refused here, before the grants and any handler, never dropped: "api" on another
+    /// Mac is not the "api" here. A new op goes into this list or into the other one in ExtensionActionsTests.
+    static let aboutSessions: Set<Op> = [
+        .subscribe, .sessionsList, .sessionsHistory, .questionsList, .prsList, .refsList, .filesOpen,
+        .questionsAnswer, .sessionsStart, .sessionsStop, .sessionsRevive, .sessionsRead,
+        .terminalAttach, .terminalFocus, .terminalInput, .terminalResize, .terminalAck, .terminalDetach,
+    ]
+    static let hostMessage = "host is not served: this call is for the sessions of this Mac only"
+
     /// The grant a push event needs (section 4 feeds, section 5 terminal). nil: an event this host does not know.
     static func grant(for event: Event) -> Grant? {
         switch event {
@@ -299,6 +309,15 @@ struct ExtensionXPCDispatch: Sendable {
         switch Self.requiredGrants(request) {
         case .failure(let e): return .failure(e)
         case .success(let g): needed = g
+        }
+        // #3607: null is absent; every other value, of any type, is a host. One line for each refusal, as an action's own.
+        if Self.aboutSessions.contains(request.op), let host = request.args["host"], host != .null {
+            if let g = needed.first(where: { $0.isAction }) ?? needed.first {
+                audit?.append(ext: holder.id, grant: g.rawValue, op: request.op.rawValue,
+                              session: (request.args["session"] ?? request.args["name"])?.stringValue, outcome: "refused",
+                              detail: .reason(ErrorCode.unsupported.rawValue))
+            }
+            return .failure(ReplyError(code: .unsupported, message: Self.hostMessage))
         }
         for g in needed where !grants.isGranted(holder, g) {
             // #2629: a first use the op's own handler asks for (selfGated) is not a refusal yet

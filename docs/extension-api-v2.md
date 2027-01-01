@@ -137,7 +137,7 @@ ledger file and stored trust are reset, so the record waits for Trust and each g
   depends on the same message types. Built in-repo as app/ExtensionKit (#2623, #2667); its typed calls (#2672):
   - `ProsperExtensionClient`: one wrapper per op the host serves. Feeds: `sessionsList`, `sessionsHistory`,
     `questionsList`, `prsList`, `refsList`, `ledgerQuestions(project:state:)`, `ledgerProjects`, `ccpoolStatus`.
-    Actions: `questionsAnswer(session:qid:text:)`, `sessionsStart(name:cwd:harness:group:host:)`,
+    Actions: `questionsAnswer(session:qid:text:)`, `sessionsStart(name:cwd:harness:group:)`,
     `sessionsStop(name:)`, `sessionsRevive(name:)`, `sessionsRead(name:recent:)`, `helperSend(_:)`. Files:
     `filesClose(handle:)`. Terminal: `terminalAttach`, `terminalAck`, `terminalInput`, `terminalFocus`,
     `terminalResize`, `terminalDetach`. Each takes and returns the section 4 and 5 shapes as Codable types
@@ -356,7 +356,7 @@ of a revoke restores the grant but not the file, so the user picks it again (#26
 
 `SessionRow` is the full `--ls-json` row as Atrium decodes it (A:plugins/built-in/AtriumDchFeed/SessionRow.swift:33-57,
 83-86): `name, alias, state, state_reason, activity_epoch, agents, cwd, group, harness, shells, subagents, meta,
-clients, passive_clients, cols, rows`, plus `host` for a remote session. Two fields are always **removed**:
+clients, passive_clients, cols, rows`. Every row is a session of this Mac, so none has a `host`. Two fields are always **removed**:
 `transcript_path` and every `*_session_id`. They point into `~/.claude`, which is never exposed (section 6).
 `meta` passes through as dch sends it, so a new dch field reaches extensions without a Prosper release.
 dch's `usage` (what a session used, in tokens) is removed too (#3227).
@@ -402,7 +402,7 @@ both, and is read again if it comes back.
 | Op | Args | Result | Grant | Limits and checks |
 | --- | --- | --- | --- | --- |
 | `questions.answer` | `{session, qid, text}` | `{delivered:true}` or an error | `act.answer` | runs X-ray's own answer path, `dch --xray <n> --answer <qid> - --json --notify <asker>` with the text on stdin (PA:AgentWindow/XrayAnswer.swift:9-12); text ≤ 4000 bytes (X-ray's own cap); ≤ 10/min; the qid must be open in the latest `questions.list`; when it is not, Prosper reads that live session's questions once more before it answers `not_found` (#2669) |
-| `sessions.start` | `{name, cwd, harness: claude\|codex\|shell, group?, host?}` | `{name}` | `act.sessions.start` | the same path as `ctl sessions.new` (PA:Control/ControlSessions.swift:424); `cwd` must be an existing directory and not a secret path; ≤ 6/min. No free-form command: an arbitrary argv would be the System Access tier under another name |
+| `sessions.start` | `{name, cwd, harness: claude\|codex\|shell, group?}` | `{name}` | `act.sessions.start` | the same path as `ctl sessions.new` (PA:Control/ControlSessions.swift:424), on this Mac only; `cwd` must be an existing directory and not a secret path; ≤ 6/min. No free-form command: an arbitrary argv would be the System Access tier under another name |
 | `sessions.stop` | `{name}` | `{stopped:true}` | `act.sessions.stop` | named sessions only, never all (PA:AgentIsland/AgentIslandActions.swift:1110-1111); ≤ 6/min; no undo, which the enable sheet says |
 | `sessions.revive` | `{name}` | `{name}`, the name it revived as (a name taken meanwhile revives as the next free `<name>-N`, as the island's Resume does) | `act.sessions.start` | built, #2670 (PA:Extensions/ExtensionActions.swift `revive`): a revive is a start, so it has the same grant, the same once-per-extension first-use answer (answered for one, the other asks nothing) and the same ≤ 6/min bucket, starts and revives counted together. `name` must be an ended session of this Mac: a row of `sessions.history` now (in the island's last History read and not live); a live or unknown name is `not_found`, before the scope, the rate and the strip. Then the scope (`out_of_scope`, judged on the row's name and group; a name taken between that check and the revive comes back as `<name>-N`, which a names scope may not cover, and the extension still gets it as the result), the rate (`rate_limited`), the first-use strip and the grant (`not_granted`), then the History row's Resume through `ctl sessions.resume`'s path (PA:Control/ControlSessions.swift `resume`, the History menu's gate, then the island controller's `resume`, `dch --revive`). A Resume the island refuses (busy, a dch too old) is `failed` with its reason. One audit line per call. No undo |
 | `terminal.attach` | section 5 | a stream id | `terminal.read`, plus `terminal.write` for active | section 5 |
@@ -411,6 +411,15 @@ both, and is read again if it comes back.
 
 Every action is checked again on the host at call time: the grant, the session scope, the rate, and the size.
 Nothing about an action is trusted from the client.
+
+**This Mac only (#3607).** Names and grants are about the sessions of this Mac. Each op that takes a session, lists
+sessions or works on a stream of one refuses a `host` that is not null, of any type, with `unsupported`: "host is not
+served: this call is for the sessions of this Mac only". So does `subscribe` with a `host` beside its `events`: its
+pushes are about this Mac. The check comes before the grants (PA:Extensions/ExtensionXPCService.swift
+`aboutSessions`), holds for bundled extensions too, and a refusal writes one audit line. `host: null` is the same as no `host`.
+In Lua, `host.feed.sessions`, `host.feed.questions` and `host.feed.prs` with a `host` in their options return
+`nil, "unsupported"`. An older Prosper started a session on the `host` given to `sessions.start` and dropped it
+everywhere else, so leave `host` out. Other Macs come later, with a grant of their own.
 
 ## 5. Terminal attach
 

@@ -1926,9 +1926,12 @@ package struct ExtensionHost: Sendable {
     --   host.feed.prs{session?}         -> { session=, prs = {...} } | { prs }                (feed.prs)
     --   host.feed.ccpool()              -> { running=, port=, current=, accounts = {...} }     (feed.ccpool)
     -- Without the grant: nil, "not_granted"; a session outside the grant's scope: nil, "out_of_scope".
+    -- #3607: the feeds are about the sessions of this Mac; with a host in the options: nil, "unsupported".
     local raw_feed = __h_feed
+    local function names_host(opts) return type(opts) == "table" and opts.host ~= nil end
     local function feed(op, opts)
         local session
+        if names_host(opts) then return nil, "unsupported" end
         if opts ~= nil then
             if type(opts) ~= "table" then return nil, "failed" end
             session = opts.session
@@ -1939,7 +1942,10 @@ package struct ExtensionHost: Sendable {
         return json_decode(raw)
     end
     host.feed = {
-        sessions  = function() return feed("sessions.list") end,
+        sessions  = function(opts)   -- takes no options; only a host is looked for
+            if names_host(opts) then return nil, "unsupported" end
+            return feed("sessions.list")
+        end,
         questions = function(opts) return feed("questions.list", opts) end,
         prs       = function(opts) return feed("prs.list", opts) end,
         ccpool    = function() return feed("ccpool.status") end,
