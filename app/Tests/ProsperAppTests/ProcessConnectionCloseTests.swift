@@ -161,19 +161,31 @@ final class ProcessConnectionCloseTests: XCTestCase {
 
     /// In the light and the dark; with a folder for it the pictures are kept.
     func testTheLookOfTheLine() async throws {
-        let helper = Helper(), s = try await stage(helper)
-        helper.answer = .results([HelperActDone(program: Self.syncer, what: .done)])
-        try s.run(Self.title, try s.menu("50001"))
-        await eventually("said") { s.notes.count == 1 }
-        for isDark in [true, false] {
-            s.window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        _ = ThemeStore.shared
+        let saved = (ThemeRuntime.palette, NSApp?.appearance)
+        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1 }
+        let themes = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/ProsperApp/Resources/extensions").standardized
+        let store = ThemeStore(defaults: scratchDefaults("3678"), cacheDir: tempDir("3678-themes"))
+        store.setAvailable([("dark", "theme-default", ThemeAppearance.dark), ("light", "theme-daylight", .light)].map {
+            ThemeDescriptor(id: $0.0, title: $0.0, appearance: $0.2, extensionID: "test", jsonPath: themes.appendingPathComponent("\($0.1)/theme.json"))
+        })
+        var pictures: [Data] = []
+        for theme in ["dark", "light"] {
+            store.select(id: theme)
+            NSApplication.shared.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+            let helper = Helper(), s = try await stage(helper)
+            s.window.appearance = NSApp?.appearance
+            helper.answer = .results([HelperActDone(program: Self.syncer, what: .done)])
+            try s.run(Self.title, try s.menu("50001"))
+            await eventually("said") { s.notes.count == 1 }
             await s.settle()
             let page = try XCTUnwrap(s.window.contentView), picture = try XCTUnwrap(page.bitmapImageRepForCachingDisplay(in: page.bounds))
             page.cacheDisplay(in: page.bounds, to: picture)
             XCTAssertGreaterThan(picture.pixelsWide, 900)
-            if let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] {
-                try XCTUnwrap(picture.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: dir).appendingPathComponent("close-\(isDark ? "dark" : "light").png"))
-            }
+            let png = try XCTUnwrap(picture.representation(using: .png, properties: [:]))
+            pictures.append(png)
+            if let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] { try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("close-\(theme).png")) }
         }
+        XCTAssertNotEqual(pictures[0], pictures[1], "both in one theme")
     }
 }

@@ -132,7 +132,7 @@ final class MenuBarLiveBarGuardTests: XCTestCase {
             line.contains(sys) || Self.namesAController(line)
         }
         // Today's lines: assertions that an item is NOT on the system bar, its thickness (no item), a doc
-        // comment, the calendar's hotkey seams (never reload()), and one bare manager never reconciled.
+        // comment, the calendar's hotkey seams (never reload()), one bare manager never reconciled, and a switch that is read and put back.
         let allowed = [
             "ExtensionMenuBarThreadingTests.swift: XCTAssertFalse(item.statusBar === \(sys), \"extension item landed on the system bar\")",
             "ExtensionMenuBarStayTests.swift: /// the private bar installed, so a late job can never reach \(sys).",
@@ -144,6 +144,7 @@ final class MenuBarLiveBarGuardTests: XCTestCase {
             "WindowShortcutToggleMoreTests.swift: let cal = \(cal).shared",
             "WindowShortcutToggleMoreTests.swift: let cal = \(cal).shared",
             "MenuBarGapTests.swift: let system = \(sys)",
+            "ProtectionNoticeOwnerTests.swift: let was = \(mgr).shared.menubarExtLive",
         ]
         XCTAssertEqual(hits, allowed.sorted(), "a test line names the system bar or a controller that creates an item there")
     }

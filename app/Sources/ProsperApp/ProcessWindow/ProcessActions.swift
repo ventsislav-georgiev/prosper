@@ -501,7 +501,8 @@ final class ProcessActions: ObservableObject {
         }
         var new = EndQuestion(action: action, targets: targets, refused: stay, below: below)
         new.others = asked
-        if case .lower = action { new.canRaise = others?.raises(to: 0) == true }
+        // The helper raises no program of macOS.
+        if case .lower = action { new.canRaise = others?.raises(to: 0) == true && !rows.contains { ids.contains($0.id) && ProcessRowTraits.isOfMacOS($0) } }
         if let root { (new.root, new.known) = (root, Set(rows.map(\.id))) }
         if action == .end { new.apps = targets.filter { isAskedAsApp($0, root) }.count }
         if asked.ones.isEmpty, whyAsked(action, tree: tree, ids, in: reading) == nil { return readsBelow ? decide(new, ids) : atOnce(new) }      // #3543

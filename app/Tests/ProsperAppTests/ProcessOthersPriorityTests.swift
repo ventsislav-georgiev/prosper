@@ -82,6 +82,16 @@ final class ProcessOthersPriorityTests: XCTestCase {
         XCTAssertTrue(r.actions.othersCard == nil)
     }
 
+    /// The helper raises none of these, so the question does not say that an administrator could.
+    func testOwnDownOfAProgramOfMacOSStays() {
+        let r = Rig([ProcessRow(id: ProcessIdentity(pid: 13, startSeconds: 10, startMicroseconds: 0), parentPID: 1, userID: getuid(), user: "example", state: .running, nice: 0,
+                                name: "app", path: "/System/Applications/Example.app/Contents/MacOS/app", numbers: nil, rates: nil)], roots: [], isNeeded: false)
+        r.ask(.lower(10), [13])
+        XCTAssertEqual(r.actions.question?.warning,
+                       "It gives way to other programs. macOS allows only an administrator to raise it again, so it stays until the program is started again.")
+        r.actions.stop()
+    }
+
     func testOthersUpAndDown() async {
         let r = rig([16: 20])
         r.ask(.lower(10), [16])
@@ -268,7 +278,7 @@ final class ProcessOthersPriorityTests: XCTestCase {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/ProcessWindow")
         for file in ["ProcessBackgroundKeeper", "ProcessNoteMenu", "ProcessNoteList", "ProcessTryAgain"] {
             let text = try String(contentsOf: dir.appendingPathComponent(file + ".swift"), encoding: .utf8)
-            XCTAssertFalse(text.contains(/ProcessOthersEnd|\bothers[?!]?\./), file)
+            XCTAssertFalse(text.contains(/ProcessOthersEnd|\bothers[?!]?\./.wordBoundaryKind(.simple)), file)
         }
     }
 }

@@ -323,11 +323,12 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the question of macOS for "Show Facts of All Programs" and its panel now also say that these
   facts include the files that are read and written by programs. (#3666)
 - Known issue in the browser pane: a sign-in that goes over your company's own sign-in page, such as ADFS or Ping, can fail and ask again. (#3675)
-- Process Inspector: End and Force End now also work for programs of macOS and of other users while "Show Facts of All
-  Programs" is on, with one administrator's password for all the programs you chose. (#3670)
+- Process Inspector: End and Force End now also work for programs of other users and for a few of macOS, such as
+  Spotlight and the sound service, while "Show Facts of All Programs" is on, with one administrator's password for all
+  the programs you chose. It needs macOS 15.4. (#3670)
 - Process Inspector: with "Show Facts of All Programs" on, the menu Priority can raise a program's priority again, and
-  Priority and Background work for programs of macOS and other users too, after a question and an administrator's
-  password. (#3671)
+  Priority and Background work for programs of other users too, after a question and an administrator's password.
+  Programs of macOS itself are left alone. It needs macOS 15.4. (#3671)
 - Process Inspector, tab Network: "Close Connection…" ends one chosen TCP connection over IPv4, of your own programs
   and of others, with an administrator's password. It needs "Show Facts of All Programs". The other side hears of it
   only when it sends something. (#3678)
@@ -339,7 +340,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector has a new tab, Disk: which program reads and writes which file, how fast, and how long the disk
   takes, also for programs of other users. It needs "Show Facts of All Programs" in the menu Tools. These facts
   include the files that programs read and write. If you have that switch on already, you find the tab without a new
-  question. macOS leaves out some activity when there is a lot of it, so the sums are not complete. (#3676)
+  question. macOS leaves out some activity when there is a lot of it, so the sums are not
+  complete, and it pauses its own background recording of such activity while the tab is in front. (#3676)
 
 ## v2.215.0
 

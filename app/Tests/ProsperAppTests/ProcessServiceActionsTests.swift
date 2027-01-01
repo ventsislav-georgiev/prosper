@@ -153,7 +153,7 @@ final class ProcessServiceActionsTests: XCTestCase {
     func testAJobOfTheWholeMacGoesToTheHelperAlone() async throws {
         let (r, root) = try await whole(), daemon = try r.jobs("com.example.daemon")
         r.acts.ask(.stop, daemon)
-        XCTAssertEqual(r.acts.question?.warning, "macOS keeps it running, so it stays away only until this Mac starts again or you choose Start. Disable keeps it away for longer. It works for the whole Mac. macOS asks for an administrator's password.")
+        XCTAssertEqual(r.acts.question?.warning, "macOS keeps it running, so it stays away only until this Mac starts again or you choose Start. Disable keeps it away for longer. Prosper may not be able to start it again; then an administrator can, with launchctl in Terminal. It works for the whole Mac. macOS asks for an administrator's password.")
         XCTAssertEqual(root.asked, [], "not before the yes")
         root.isHeld = true
         r.acts.answer(true)
@@ -177,6 +177,7 @@ final class ProcessServiceActionsTests: XCTestCase {
         XCTAssertEqual(r.acts.notes.count, 1, "nothing is said of it")
         r.acts.ask(.disable, daemon)
         XCTAssertTrue(r.acts.question?.also == nil, "that would be a second password")
+        XCTAssertTrue(r.acts.question?.warning.contains("until you enable it. Prosper may not be able to enable it again; then an administrator can") == true)
         r.acts.answer(true, stopsToo: true)
         await eventually("disabled") { r.acts.work == nil && root.asked.last == "switchOff com.example.daemon" }
         XCTAssertEqual(r.launchctl.calls, [], "never by this person's own way")

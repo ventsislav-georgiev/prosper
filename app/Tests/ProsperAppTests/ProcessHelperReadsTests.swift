@@ -208,7 +208,7 @@ final class ProcessHelperReadsTests: XCTestCase {
             .appendingPathComponent("Sources/ProcessHelperService/ProcessHelperReads.swift")
         let text = try String(contentsOf: file, encoding: .utf8)
         XCTAssertEqual(text.matches(of: /proc_pidinfo\(pid, 28, 0,/).count, 1)
-        XCTAssertFalse(text.contains(/\bPROC_PIDLISTTHREADS\b/))
+        XCTAssertFalse(text.contains(/\bPROC_PIDLISTTHREADS\b/.wordBoundaryKind(.simple)))
         let after = try XCTUnwrap(text.range(of: "static func threadOwners(")?.upperBound)
         let rest = text[after...], end = try XCTUnwrap(rest.range(of: "\n    }\n")?.lowerBound)
         XCTAssertEqual(rest[..<end].matches(of: /PROC_\w+/).map { String($0.output) }, ["PROC_PIDTBSDINFO"], "nothing more of a thread")

@@ -15,7 +15,8 @@ final class HelperJobRunTests: XCTestCase {
     /// Everything only under the lock.
     private final class Mac: @unchecked Sendable {
         struct State {
-            var clock: UInt64 = 5_000_000_000, user: uid_t? = 501
+            /// `asked`: what the run itself read last. A thread that it leaves behind moves the clock on.
+            var clock: UInt64 = 5_000_000_000, asked: UInt64 = 0, user: uid_t? = 501
             /// nil: not loaded.
             var pid: Int32? = 100, isLoaded = true, keeps = HelperJobFile.KeepAlive.no, isOff = false, isPlatform = false
             var spawned: [[String]] = [], killed: [Int32] = [], texts: [String] = [], lines: [String] = [], closed = 0
@@ -112,7 +113,7 @@ final class HelperJobRunTests: XCTestCase {
         try HelperJobAsk.find(key, act, mac.jobs.eyes(501), digest: HelperJobKey.init(label:)).get()
     }
     private func run(_ mac: Mac, _ act: HelperJobAct, stop: () -> HelperResult? = { nil }) throws -> HelperJobRun.Done {
-        HelperJobRun.run(try ask(mac, act), mac.jobs, 501, now: { mac.now.clock }, stop: stop)
+        HelperJobRun.run(try ask(mac, act), mac.jobs, 501, now: { mac.change { $0.asked = $0.clock }; return mac.now.asked }, stop: stop)
     }
 
     // MARK: the whole way
@@ -222,7 +223,7 @@ final class HelperJobRunTests: XCTestCase {
         mac.change { $0.takes = nil; $0.dies = false; $0.onSpawn = { $0.change { $0.pid = 101 } } }
         XCTAssertEqual(try run(mac, .restart), .init(result: .done, outcome: .anotherProcess))
         XCTAssertEqual(mac.now.killed, [700])
-        XCTAssertLessThan(mac.now.clock, 60_000_000_000)
+        XCTAssertLessThan(mac.now.asked, 60_000_000_000)
         mac.change { $0.dies = true }
         let end = Date() + 10
         while mac.now.closed == 0, Date() < end { usleep(1_000) }

@@ -109,6 +109,8 @@ struct ServiceQuestion: Equatable, ProcessAsking {
     var hidden: String? { nil }
     var leftOut: [String] { EndQuestion.cut(refused, EndQuestion.mostRefused) }
     var spoken: String { ([title] + names + [warning] + leftOut).joined(separator: " ") }
+    /// The helper starts and enables only what nobody but root can change, and much in /Applications others can.
+    private static func maybeNot(_ what: String) -> String { "Prosper may not be able to \(what) it again; then an administrator can, with launchctl in Terminal." }
     var warning: String {
         var all: [String] = []
         switch action {
@@ -123,9 +125,11 @@ struct ServiceQuestion: Equatable, ProcessAsking {
             } else {
                 all.append("\(isOne ? "It is" : "They are") asked to end. macOS may start \(isOne ? "it" : "them") again when something needs \(isOne ? "it" : "them").")
             }
+            if isOfMac, jobs.contains(where: { $0.isKept && $0.plist != nil }) { all.append(Self.maybeNot("start")) }
         case .restart: all.append("\(isOne ? "It ends at once and is" : "They end at once and are") started again. What \(isOne ? "it is" : "they are") doing now is lost.")
         case .disable:
             all.append("macOS does not start \(isOne ? "it" : "them") \(isOfMac ? "by itself" : "at login") any more, until you enable \(isOne ? "it" : "them").")
+            if isOfMac { all.append(Self.maybeNot("enable")) }
             if jobs.contains(where: { $0.pid != nil }) { all.append("What runs now goes on running.") }
         }
         if jobs.contains(where: \.isApple) { all.append("\(isOne ? "It is" : "Some are") part of macOS: something in macOS may stop working until \(action == .disable ? "you enable it and log in again" : "the next login").") }
