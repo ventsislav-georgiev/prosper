@@ -247,6 +247,23 @@ final class ProcessServiceActionsTests: XCTestCase {
         await eventually("uncovered") { r.status("com.example.sync") == "Not loaded" }
     }
 
+    /// Paused, an action ends on the other tab, and a reading from before it is still on its way when this one is seen again.
+    func testAnActionThatEndsDuringAnOlderReadingIsShown() async throws {
+        let r = try await rig(paused: true), asked = r.s.feed.asked
+        XCTAssertNotEqual(r.status("com.example.sync"), "Not loaded")
+        (r.s.feed.isOld, r.s.feed.held) = (true, true)
+        r.s.live.ask(isFull: true)
+        await eventually("on its way") { r.s.feed.asked == asked + 1 }
+        await r.s.open(.processes)
+        r.s.feed.loaded[.user]?.removeAll { $0.label == "com.example.sync" }
+        r.acts.onChange()
+        await r.s.open(.services)
+        XCTAssertTrue(r.s.live.isReading)
+        r.s.feed.held = false
+        await eventually("read once more") { r.status("com.example.sync") == "Not loaded" }
+        XCTAssertEqual(r.s.feed.asked, asked + 2)
+    }
+
     func testAClosedWindowBeginsNothingMore() async throws {
         let r = try await rig(), acts = r.acts
         r.launchctl.held = true

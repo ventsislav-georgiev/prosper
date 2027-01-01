@@ -9,7 +9,7 @@ import XCTest
 final class ServiceFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var _loaded: [LaunchDomain: [LaunchLoaded]] = [:], _disabled: [LaunchDomain: [String: Bool]] = [.user: [:], .system: [:]]
-    private var _asked = 0, _files = 0, _held = false, _waits: [Duration] = [], _going = 0
+    private var _asked = 0, _files = 0, _held = false, _isOld = false, _waits: [Duration] = [], _going = 0
     let folders: [LaunchFolder]
 
     init(_ dir: URL) {
@@ -19,6 +19,8 @@ final class ServiceFeed: @unchecked Sendable {
     var loaded: [LaunchDomain: [LaunchLoaded]] { get { lock.withLock { _loaded } } set { lock.withLock { _loaded = newValue } } }
     var disabled: [LaunchDomain: [String: Bool]] { get { lock.withLock { _disabled } } set { lock.withLock { _disabled = newValue } } }
     var held: Bool { get { lock.withLock { _held } } set { lock.withLock { _held = newValue } } }
+    /// A held reading gives what was there when it began.
+    var isOld: Bool { get { lock.withLock { _isOld } } set { lock.withLock { _isOld = newValue } } }
     /// Readings of what runs, and of the files.
     var asked: Int { lock.withLock { _asked } }
     var files: Int { lock.withLock { _files } }
@@ -30,8 +32,9 @@ final class ServiceFeed: @unchecked Sendable {
     var source: LaunchJobSource {
         LaunchJobSource(folders: folders, loaded: { domain in
             if domain == .user { self.lock.withLock { self._asked += 1 } }
+            let old = self.loaded[domain]
             while self.held { usleep(2_000) }
-            return self.loaded[domain]
+            return self.isOld ? old : self.loaded[domain]
         }, disabled: { domain in self.lock.withLock { if domain == .user { self._files += 1 }; return self._disabled[domain] } })
     }
     func wait(_ time: Duration) async throws {

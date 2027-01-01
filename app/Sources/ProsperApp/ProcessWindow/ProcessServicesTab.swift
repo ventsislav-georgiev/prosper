@@ -503,7 +503,8 @@ final class ProcessServicesLive: ObservableObject, ProcessTabField {
             waiting = nil
             if wasOn { list.rest() }
             if isSeen, state == .late, reading == nil { state = .paused }
-            if isSeen, owed > 0, state != .paused, reading == nil { ask(isFull: true) }
+            // Also while one from before is on its way: the next comes after it.
+            if isSeen, owed > 0, state != .paused { ask(isFull: true) }
             return
         }
         if !wasOn { ask(isFull: isOpened) } else if waiting != nil { wait() }
