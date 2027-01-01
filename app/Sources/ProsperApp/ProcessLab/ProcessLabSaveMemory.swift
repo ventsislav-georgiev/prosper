@@ -32,8 +32,6 @@ final class ProcessLabSaveMemory: ObservableObject {
     static let cancelled = "Cancelled. Nothing was saved."
     static let waits = "Waits until the search is over."
     static let fileEnding = "prospermemory", title = "Save Memory\u{2026}"
-    /// Bytes of one piece. The tool is asked for a quarter of it at a time, so that the values on screen come between.
-    nonisolated static let piece = 1 << 20
 
     let locale: Locale
     /// Cleaned.
@@ -69,16 +67,13 @@ final class ProcessLabSaveMemory: ObservableObject {
     var log: (String) -> Void = { _ in }
     var announce: (String) -> Void = { _ in }
     var version: @Sendable (_ path: String) -> String? = { _ in nil }
-    var write: @Sendable (SavedMemoryHead, URL, _ isPlain: Bool) -> Result<SavedMemoryWriter, SavedMemoryFault> = { head, url, isPlain in
-        do throws(SavedMemoryFault) { return .success(try SavedMemoryWriter(head, to: url, isPlain: isPlain)) } catch { return .failure(error) }
-    }
+    var write = SaveMemoryRun.write(passing: nil)
 
     private let session: ProcessLabSession, told: ProcessLabSaveMemoryTold, choice: ProcessLabChoice?, libraries: () -> PlaceLibraries?
     private let source: (any ProcessLabBytesMemory)?
-    private var regions: ByteRegions?, watches: Set<AnyCancellable> = []
-    /// Goes up when a work is over, however it ended: what it still finds does not count.
-    private var turn = 0
-    private var work: Task<Void, Never>?, looking: Task<Void, Never>?, writer: SavedMemoryWriter?, waiter: CheckedContinuation<Void, Never>?, saved: URL?
+    /// #3563: the reading and the writing, as the Process Inspector has it too.
+    private let run: SaveMemoryRun?
+    private var regions: ByteRegions?, watches: Set<AnyCancellable> = [], looking: Task<Void, Never>?, saved: URL?
     private var isOpen: Bool
 
     /// - Parameter ranges: what was chosen; the sheet fills in the addresses of a single one.
@@ -86,7 +81,8 @@ final class ProcessLabSaveMemory: ObservableObject {
          source: (ProcessLabSession) -> (any ProcessLabBytesMemory)? = { $0.byteSource.map(ProcessLabBytesSource.init) }) {
         (self.session, self.told, self.libraries, choice, locale) = (session, told, libraries, session.program, session.panel.locale)
         // The way to this program, held: after another one was opened it still leads to this one only, and that one is over.
-        (self.source, chosen, isOpen, isPaused) = (source(session), ranges, session.state == .open, session.pause.isPaused)
+        let memory = source(session)
+        (self.source, run, chosen, isOpen, isPaused) = (memory, memory.map(SaveMemoryRun.init), ranges, session.state == .open, session.pause.isPaused)
         let name = OutsideText.shown(session.program?.name ?? "", max: 120)
         program = name.isEmpty ? "Without a name" : name
         isFirst = session.program.map { $0.id != told.program } ?? true
@@ -94,6 +90,10 @@ final class ProcessLabSaveMemory: ObservableObject {
         session.$state.removeDuplicates().sink { [weak self] in if $0 != .open { self?.ended() } }.store(in: &watches)
         // Told a moment before it stands there.
         session.objectWillChange.sink { [weak self] in DispatchQueue.main.async { [weak self] in self?.look() } }.store(in: &watches)
+        // None while a search runs: both would wait for the same memory.
+        run?.mayGoOn = { [weak self] in self?.isSearching != true }
+        run?.onWait = { [weak self] in self?.isWaiting = $0 }
+        run?.onStep = { [weak self] in self?.done += $0 }
         check()
         looking = Task { [weak self, source = self.source] in
             let found = await ByteViewModel.away { await source?.regions() }
@@ -107,12 +107,7 @@ final class ProcessLabSaveMemory: ObservableObject {
     private var isSearching: Bool { if case .searching = session.panel.phase { true } else { false } }
     private func look() {
         if isPaused != session.pause.isPaused { isPaused = session.pause.isPaused }
-        if !isSearching { goOn() }
-    }
-    private func goOn() {
-        let one = waiter
-        waiter = nil
-        one?.resume()
+        if !isSearching { run?.goOn() }
     }
 
     // MARK: what will be written
@@ -215,102 +210,40 @@ final class ProcessLabSaveMemory: ObservableObject {
     }
 
     private func begin(_ url: URL, _ choice: ProcessLabChoice) {
-        guard canSave, let source, let regions else { return }
+        guard canSave, let source, let run, let regions else { return }
         var head = SavedMemoryHead(made: now(), parts: chosen.map { part($0, regions) })
         (head.program, head.bundleID) = (choice.name, choice.bundleID)
-        let start = libraries()?.entries.first(where: \.isProgram)?.start, plain = isPlain && isOne, mine = turn
+        let start = libraries()?.entries.first(where: \.isProgram)?.start, plain = isPlain && isOne
         (phase, done, isWaiting) = (.working, 0, false)
-        work = Task { [weak self, head, version, write] in
-            let opened = await ByteViewModel.away { () -> Result<SavedMemoryWriter, SavedMemoryFault> in
-                var head = head
-                head.programVersion = version(choice.path)
-                if let start { head.build = await source.build(at: start) }
-                return write(head, url, plain)
-            }
-            guard let self, turn == mine else {
-                if case .success(let writer) = opened { writer.drop() }
-                return
-            }
-            switch opened {
-            case .failure(let fault): fail(SavedMemoryWords.fault(fault))
-            case .success(let writer):
-                self.writer = writer
-                await run(writer, head.parts, source, url, mine)
-            }
+        run.start(head, to: url, isPlain: plain, write: write, ready: { [version] head in
+            var head = head
+            head.programVersion = version(choice.path)
+            if let start { head.build = await source.build(at: start) }
+            return head
+        }, onEnd: { [weak self] in self?.over($0, url) })
+    }
+
+    private func over(_ end: SaveMemoryRun.End, _ url: URL) {
+        switch end {
+        case .gone, .lost, .unreadable: ended()
+        case .fault(let fault): fail(SavedMemoryWords.fault(fault))
+        case .saved(let holes):
+            (saved, phase) = (url, .done)
+            result = "Saved \(size(all)).\(holes == 0 ? "" : " \(size(holes)) of it could not be read and \(isPlain && isOne ? "is" : "is marked in the file and is") zero there.")"
+            log("memory saved: \(all) bytes")
+            announce(result)
         }
     }
 
-    /// One piece after the other, and none while a search runs: both would wait for the same memory.
-    private func run(_ writer: SavedMemoryWriter, _ parts: [SavedMemoryPart], _ source: any ProcessLabBytesMemory, _ url: URL, _ mine: Int) async {
-        for part in parts {
-            var offset: UInt64 = 0
-            while offset < part.count {
-                while isSearching, turn == mine {
-                    isWaiting = true
-                    await withCheckedContinuation { waiter = $0 }
-                }
-                guard turn == mine else { return }
-                if isWaiting { isWaiting = false }
-                let count = min(part.count - offset, UInt64(Self.piece)), start = part.start + offset
-                let end = await ByteViewModel.away { await Self.copy(start...start + (count - 1), source, writer) }
-                // Another program, its end or Cancel: nothing of it is taken any more, and the file is gone already.
-                guard turn == mine else { return }
-                switch end {
-                case nil: return ended()
-                case .failure(let fault)?: return fail(SavedMemoryWords.fault(fault))
-                case .success?: break
-                }
-                offset += count
-                done += count
-            }
-        }
-        let fault = await ByteViewModel.away { () -> SavedMemoryFault? in
-            do throws(SavedMemoryFault) { try writer.finish() } catch { return error }
-            return nil
-        }
-        guard turn == mine else { return }
-        if let fault { return fail(SavedMemoryWords.fault(fault)) }
-        let holes = writer.unread
-        leave()
-        (saved, phase) = (url, .done)
-        result = "Saved \(size(all)).\(holes == 0 ? "" : " \(size(holes)) of it could not be read and \(isPlain && isOne ? "is" : "is marked in the file and is") zero there.")"
-        log("memory saved: \(all) bytes")
-        announce(result)
-    }
-
-    /// nil: the program is gone.
-    private nonisolated static func copy(_ range: ClosedRange<UInt64>, _ source: any ProcessLabBytesMemory, _ writer: SavedMemoryWriter) async -> Result<Void, SavedMemoryFault>? {
-        let spots = ProcessLabBytesSource.spots(range, page: SavedMemoryWriter.page), most = ProgramToolSource.mostBytes / Int(SavedMemoryWriter.page)
-        for start in stride(from: 0, to: spots.count, by: most) {
-            let part = Array(spots[start..<min(start + most, spots.count)])
-            guard !Task.isCancelled, let values = await source.values(part), values.count == part.count else { return nil }
-            do throws(SavedMemoryFault) {
-                for (spot, value) in zip(part, values) { try writer.add(value?.count == spot.count ? value : nil, count: spot.count) }
-            } catch { return .failure(error) }
-        }
-        return .success(())
-    }
-
-    /// The work is over, and what it has written goes with it. False: the file has its name already.
-    @discardableResult
-    private func leave() -> Bool {
-        let isGone = writer?.drop() ?? true
-        turn += 1
-        work?.cancel()
-        (work, writer) = (nil, nil)
-        goOn()
-        return isGone
-    }
     private func fail(_ words: String) {
-        leave()
+        run?.end()
         (phase, note, isWaiting) = (.form, words, false)
         announce(words)
     }
 
     func cancel() {
-        guard phase == .working else { return }
         // In its last step: the next moment says that it is saved.
-        if let writer, !writer.drop() { return }
+        guard phase == .working, run?.stop() != false else { return }
         fail(Self.cancelled)
     }
 
@@ -333,7 +266,7 @@ final class ProcessLabSaveMemory: ObservableObject {
 
     /// The sheet is gone, by whatever way.
     func end() {
-        leave()
+        run?.end()
         looking?.cancel()
         watches = []
         (isOpen, regions) = (false, nil)
@@ -352,7 +285,7 @@ final class ProcessLabSaveMemory: ObservableObject {
     }
     func showInFinder() { if let saved { reveal(saved) } }
     /// For tests.
-    var isIdle: Bool { work == nil }
+    var isIdle: Bool { run?.isIdle != false }
 }
 
 extension ProcessLabSaveMemory {
@@ -364,11 +297,7 @@ extension ProcessLabSaveMemory {
         model.log = { log.notice("\($0, privacy: .public)") }
         model.announce = { ProcessListSaver.shared.announce($0) }
         // Where the copy of a list waits too (ProcessLabSavedHands.live).
-        if let own = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("Prosper/Process Lab", isDirectory: true) {
-            model.write = { head, url, isPlain in
-                do throws(SavedMemoryFault) { return .success(try SavedMemoryWriter(head, to: url, isPlain: isPlain, passing: own)) } catch { return .failure(error) }
-            }
-        }
+        model.write = SaveMemoryRun.write(passing: SaveMemoryRun.ownFolder)
         // Not from a folder where macOS would ask the person first.
         model.version = { path in LiveProcessFacts { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.bundle(around: path).version }
         return model
@@ -377,9 +306,14 @@ extension ProcessLabSaveMemory {
     /// Only on a window that is on screen: a sheet would bring it there. The name says nothing of the program.
     static func askWhere(_ window: NSWindow?, _ isPlain: Bool, _ answer: @escaping (URL?) -> Void) {
         guard let window, window.isVisible else { return answer(nil) }
-        let panel = NSSavePanel(), ending = isPlain ? "bin" : fileEnding
-        if let type = UTType(filenameExtension: ending) { panel.allowedContentTypes = [type] }
-        (panel.nameFieldStringValue, panel.isExtensionHidden, panel.canSelectHiddenExtension) = ("Memory." + ending, false, false)
+        let panel = Self.panel(isPlain)
         panel.beginSheetModal(for: window) { result in answer(result == .OK ? panel.url : nil) }
+    }
+    static func fileName(_ isPlain: Bool) -> String { "Memory." + (isPlain ? "bin" : fileEnding) }
+    static func panel(_ isPlain: Bool) -> NSSavePanel {
+        let panel = NSSavePanel(), name = fileName(isPlain)
+        if let type = UTType(filenameExtension: (name as NSString).pathExtension) { panel.allowedContentTypes = [type] }
+        (panel.nameFieldStringValue, panel.isExtensionHidden, panel.canSelectHiddenExtension) = (name, false, false)
+        return panel
     }
 }

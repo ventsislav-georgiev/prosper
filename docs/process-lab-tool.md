@@ -46,7 +46,8 @@ In Prosper the Inspector never has the tool itself. `ProcessLabToolCalls.reader`
 functions and no word for changing. `ProcessMemoryDesk` has the one program that may be read: it opens nothing while its switch (Tools >
 Memory Contents) is off, while Process Lab has a program open, or for a second program. The lab may take the turn from it. The access
 ends with the program, the last memory window, a locked screen or another user in front, the switch, the Process Inspector, Prosper, or
-ten minutes without a call, which the tool counts. At a lock a look for texts that runs may finish, and nothing else is read.
+ten minutes without a call, which the tool counts. At a lock nothing more is read, and a look for
+texts or a save that runs ends too. A save (#3563, `ProcessBytesSave`) asks the same five functions, holds no access, and leaves no part of its file.
 
 ### It ends after ten minutes without a call (#3560)
 

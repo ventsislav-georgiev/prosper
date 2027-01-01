@@ -35,6 +35,8 @@ final class ProcessBytesWindows {
         window.cascadeTopLeft(from: window.cascadeTopLeft(from: NSPoint(x: beside.frame.minX, y: beside.frame.maxY)))
     }
     var keepFrame: (NSWindow) -> Void = { $0.saveFrame(usingName: ProcessBytesWindows.frameName) }
+    var begin: (_ sheet: NSWindow, _ over: NSWindow) -> Void = { $1.beginSheet($0) }
+    var makeSave: (ProcessBytesSave) -> ProcessBytesSaveSheet = { .live($0) }
     private static let frameName = "ProsperProcessBytesWindow"
 
     init(_ desk: ProcessMemoryDesk) {
@@ -58,6 +60,7 @@ final class ProcessBytesWindows {
         if let why = desk.open(program) { return why }
         let model = ProcessBytesModel(program, region, in: map, source: ProcessBytesSource(line: line, program: program), readMap: readMap), window = Self.build(model)
         model.onCancel = { [weak self] in self?.desk.cancel() }
+        model.onSave = { [weak self, weak model, weak window] in if let self, let model, let window { save(model, window) } }
         model.onAsk = { [weak self] in
             guard let self else { return nil }
             if let why = desk.open(program) { return why }
@@ -78,6 +81,18 @@ final class ProcessBytesWindows {
         window.makeFirstResponder(nil)
         if let bytes { model.go(to: bytes) }
         return nil
+    }
+
+    /// #3563: one for each window. It counts for nothing at the desk: the access ends with the windows, whatever is being saved.
+    private(set) var saves: [ObjectIdentifier: ProcessBytesSaveSheet] = [:]
+    private func save(_ model: ProcessBytesModel, _ window: NSWindow) {
+        let place = ObjectIdentifier(window)
+        guard saves[place] == nil, let range = model.rangeToSave else { return }
+        let sheet = makeSave(ProcessBytesSave(range, of: model))
+        sheet.onLeave = { [weak self] in self?.saves[place] = nil }
+        saves[place] = sheet
+        begin(sheet, window)
+        sheet.focusCancel()
     }
 
     /// The windows of this program have the access now; old ones of another hold nothing up. First those, or the desk would see none.
@@ -106,6 +121,8 @@ final class ProcessBytesWindows {
     private func closed(_ window: NSWindow) {
         guard let place = entries.firstIndex(where: { $0.window === window }) else { return }
         let entry = entries.remove(at: place)
+        // #3563: the sheet goes first, and what it has written with it.
+        saves[ObjectIdentifier(window)]?.leave()
         for observer in entry.observers { NotificationCenter.default.removeObserver(observer) }
         keepFrame(window)
         entry.model.stop()
@@ -181,6 +198,8 @@ struct ProcessBytesView: View {
                 .help("Hex, as in 0x1000; decimal with # in front. Return goes there (\u{2318}L)")
             ProcessButton(title: "Refresh", isOn: model.phase != .asking) { [weak model] in model?.refresh() }
                 .help(model.old == nil ? "Reads what is on screen again (\u{2318}R)" : "Asks you again, and then reads (\u{2318}R)")
+            ProcessButton(title: "Save\u{2026}", isOn: model.rangeToSave != nil) { [weak model] in model?.save() }
+                .help("Saves what you selected, or the whole region, to a file; asks you first (\u{2318}S)")
         }
     }
 

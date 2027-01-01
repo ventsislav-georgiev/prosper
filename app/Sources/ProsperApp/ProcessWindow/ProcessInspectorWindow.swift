@@ -31,6 +31,7 @@ final class ProcessInspectorWindow {
         shared.adapters.goLive()
         shared.details.allFacts.goLive()
         shared.details.memory.use(.live(), isOffered: ProcessLabGate.isOffered, isOn: Preferences.processInspectorMemory)       // #3561
+        if shared.details.memory.isOffered { Task.detached(priority: .utility) { SaveMemoryRun.sweep() } }        // #3563
         shared.lab = .shared
         return shared
     }()

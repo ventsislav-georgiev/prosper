@@ -21,11 +21,13 @@ final class ProcessBytesLine {
         let before = last
         let task = Task { [weak self] () -> Result<MemoryAnswer, MemoryNo> in
             await before?.value
+            // #3563: nobody waits for it any more: it is not asked.
+            if Task.isCancelled { return .failure(.over) }
             guard isWanted(), let reading = self?.reading(of: program) else { return .failure(.over) }
             return await withCheckedContinuation { done in question(reading) { done.resume(returning: $0) } }
         }
         last = Task { _ = await task.value }
-        return await task.value
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     /// #3565: at once, past the questions that wait: a look for texts begins and stops when the person says so.
@@ -77,7 +79,8 @@ final class ProcessBytesModel: ObservableObject {
     static let asks = "Prosper asks you in a window of its own whether it may read this program."
 
     let program: ProcessLabChoice, source: ProcessBytesSource
-    private let readMap: @Sendable () async -> MemoryMapReading?, now: () -> Date, locale: Locale
+    /// The kernel's list of now.
+    let readMap: @Sendable () async -> MemoryMapReading?, now: () -> Date, locale: Locale
 
     @Published private(set) var phase = Phase.asking
     @Published private(set) var region: Region
@@ -91,11 +94,14 @@ final class ProcessBytesModel: ObservableObject {
     @Published var typed = ""
     @Published private(set) var back: [UInt64] = []
     @Published private(set) var forward: [UInt64] = []
-    private var map: MemoryMapReading, refreshing: Task<Void, Never>?, isRefreshing = false
+    private(set) var map: MemoryMapReading
+    private var refreshing: Task<Void, Never>?, isRefreshing = false
 
     /// By the person: asks again. The answer: why not.
     var onAsk: () -> String? = { nil }
     var onCancel: () -> Void = {}
+    /// #3563: asks about a file for `rangeToSave`.
+    var onSave: () -> Void = {}
     weak var field: NSTextField?
     var say: (String) -> Void = {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -114,6 +120,13 @@ final class ProcessBytesModel: ObservableObject {
         return "Memory of \(name.isEmpty ? "a program" : name)"
     }
     func shows(_ address: UInt64) -> Bool { view?.span.contains(address) == true }
+    /// #3563: what is chosen, else the whole region. One number of the view is the place where a click or Go To led, not a piece. nil: nothing can be read now.
+    var rangeToSave: ClosedRange<UInt64>? {
+        guard phase == .open, let view else { return nil }
+        guard let chosen = view.selection, chosen.anchor != chosen.head else { return view.span }
+        return chosen.range
+    }
+    func save() { if rangeToSave != nil { onSave() } }
 
     // MARK: the states
 
@@ -319,6 +332,6 @@ final class ProcessBytesModel: ObservableObject {
             if !event.isARepeat { run() }
             return true
         }
-        return takes("l") { if let field { field.window?.makeFirstResponder(field) } } || takes("r", refresh) || takes("[", goBack) || takes("]", goForward)
+        return takes("l") { if let field { field.window?.makeFirstResponder(field) } } || takes("r", refresh) || takes("s", save) || takes("[", goBack) || takes("]", goForward)
     }
 }

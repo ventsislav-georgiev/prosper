@@ -367,6 +367,9 @@ public final class SavedMemoryWriter: @unchecked Sendable, PointerMapPrivate {  
         }
     }
 
+    /// #3563: takes away what a crash left in such a folder, older than a minute and held by nobody. It makes no folder.
+    public static func sweep(_ passing: URL) { PointerMapPassing.sweep(passing) }
+
     /// The name can be given in one step, and the chosen folder takes it: else that would be known only after all the work.
     private static func isReady(_ passing: URL, for folder: URL) -> Bool {
         guard (try? PointerMapPassing.prepare(passing)) != nil, access(folder.path, W_OK | X_OK) == 0 else { return false }

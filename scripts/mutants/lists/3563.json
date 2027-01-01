@@ -1,0 +1,78 @@
+{
+ "entry": 3563,
+ "filter": "ProcessBytesSaveTests",
+ "mutants": [
+  {
+   "name": "the-save-goes-on-after-the-access",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "            case .over(let why): self?.ended(why)\n",
+   "new": "            case .over: break\n",
+   "filter": "ProcessBytesSaveTests/testEachEndInEachStepLeavesTheOldFileAndNothingElse",
+   "expect": "killed"
+  },
+  {
+   "name": "the-panel-stays-after-the-access",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "        if phase == .choosing { closePanel = end }\n",
+   "new": "        _ = end\n",
+   "filter": "ProcessBytesSaveTests/testEachEndInEachStepLeavesTheOldFileAndNothingElse",
+   "expect": "killed"
+  },
+  {
+   "name": "return-goes-past-the-focus",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "        } else if isSpace {\n",
+   "new": "        } else if isSpace || isReturn {\n",
+   "filter": "ProcessBytesSaveTests/testReturnAndAHeldKeyNeverSave",
+   "expect": "killed"
+  },
+  {
+   "name": "a-held-key-answers",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "        if event.isARepeat { return true }\n",
+   "new": "",
+   "filter": "ProcessBytesSaveTests/testReturnAndAHeldKeyNeverSave",
+   "expect": "killed"
+  },
+  {
+   "name": "a-region-that-went-while-the-panel-stood-is-saved",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "            if Self.isLost(range, new) { return nil }\n",
+   "new": "",
+   "filter": "ProcessBytesSaveTests/testARegionThatIsGone",
+   "expect": "killed"
+  },
+  {
+   "name": "a-file-of-nothing-but-zeros-is-saved",
+   "file": "app/Sources/ProsperApp/ProcessLab/SaveMemoryRun.swift",
+   "old": "        if needsBytes, writer.unread",
+   "new": "        if !needsBytes, writer.unread",
+   "filter": "ProcessBytesSaveTests/testARegionThatIsGone",
+   "expect": "killed"
+  },
+  {
+   "name": "a-question-that-nobody-waits-for-is-asked",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "            if Task.isCancelled { return .failure(.over) }\n",
+   "new": "",
+   "filter": "ProcessBytesSaveTests/testAQuestionThatWaitsIsNotAskedAfterCancel",
+   "expect": "killed"
+  },
+  {
+   "name": "progress-is-drawn-while-covered",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "    func look() { if isSeen(), done != written",
+   "new": "    func look() { if done != written",
+   "filter": "ProcessBytesSaveTests/testCoveredItGoesOnAndDrawsNoProgress",
+   "expect": "killed"
+  },
+  {
+   "name": "quitting-leaves-the-unfinished-file",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesSave.swift",
+   "old": "NSApplication.willTerminateNotification, nil) { [weak self] in self?.leave() }",
+   "new": "NSApplication.willTerminateNotification, nil) { [weak self] in _ = self }",
+   "filter": "ProcessBytesSaveTests/testEachEndInEachStepLeavesTheOldFileAndNothingElse",
+   "expect": "killed"
+  }
+ ]
+}

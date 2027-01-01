@@ -280,7 +280,7 @@ final class ProcessMemoryToolQuestionTests: XCTestCase {
             XCTAssertEqual(panel.words.sentences, [
                 "It is signed by its maker, the team “TEAM123456”.", "It can run commands without the agent's own checks.",
                 "Memory can hold passwords, keys and messages. Whoever sees your screen sees them too. An agent that may look at your screen sees what the windows with this memory show.",
-                "Prosper can only read this program here, not change it. It keeps nothing.",
+                "Prosper can only read this program here, not change it. It keeps nothing unless you save a piece to a file.",
                 "This lasts until the program ends, you close the windows with its memory, your screen locks, or nothing was read for ten minutes.",
                 "macOS may ask for your password next. After a yes to macOS, other programs with the same right can open your unprotected programs until you log out.",
             ])

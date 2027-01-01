@@ -373,6 +373,29 @@ final class ProcessBytesWindowTests: XCTestCase {
         await eventually("each") { r.windows.windows.allSatisfy { $0.model.readAt != nil } }
     }
 
+    /// #3563: the view takes its own question back when it asks anew. That is no end of the access.
+    func testAQuestionTakenBackInALineLeavesAnOpenWindowAsItIs() async throws {
+        let (r, model) = try await opened(), tool = try XCTUnwrap(r.tools.first), view = try XCTUnwrap(model.view), before = tool.questions.count
+        tool.hold()
+        view.refresh()
+        await eventually("the first is with the tool") { tool.waiting == 1 }
+        view.refresh()
+        await r.settle()
+        view.refresh()
+        await r.settle()
+        tool.extra = 1
+        tool.go()
+        await r.idle()
+        XCTAssertEqual(tool.questions.count, before + 2, "the one between them was not asked")
+        XCTAssertEqual(byte(model, 0x10005), .value(6), "the last one is shown")
+        XCTAssertFalse(view.isGone)
+        XCTAssertEqual(model.phase, .open)
+        XCTAssertNil(model.old)
+        XCTAssertNil(model.note)
+        model.go(to: 0x20000)
+        XCTAssertNil(model.note, "another region can still be read")
+    }
+
     func testTheLastWindowEndsTheAccess() async throws {
         let (r, _) = try await opened()
         XCTAssertTrue(r.open(2) == nil)

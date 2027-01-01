@@ -117,9 +117,12 @@ struct ProcessMemoryLine {
         return nil
     }
 
+    /// "Private", "Heap"
+    var kindAndName: [String] {
+        [region.kind, region.file.map { ProcessText.shown(($0.path as NSString).lastPathComponent) } ?? (useText == region.kind ? "" : useText)].filter { !$0.isEmpty }
+    }
     var spoken: String {
-        let name = region.file.map { ProcessText.shown(($0.path as NSString).lastPathComponent) } ?? (useText == region.kind ? "" : useText)
-        return [region.kind, name, StatsFormat.bytes(Double(region.size)), Self.words(region.protection), "at \(Self.hex(region.address))"].filter { !$0.isEmpty }.joined(separator: ", ")
+        (kindAndName + [StatsFormat.bytes(Double(region.size)), Self.words(region.protection), "at \(Self.hex(region.address))"]).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     func row(_ on: Set<ProcessMemoryOption>) -> PlainListRow {
