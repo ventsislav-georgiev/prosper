@@ -77,8 +77,8 @@ import XCTest
     <textarea id=ta aria-label=Notes></textarea><input id=check type=checkbox><button id=b aria-label=Greet onclick="CLICKS++">Greet</button>
     <button id=w onclick="window.open('/two')">Window</button><input id=f type=file>
     <select id=s><option>one<option>two</select><input id=d type=date><input id=c type=color><label id=l for=s>List</label><select id=box size=2><option>one<option>two</select>
-    <iframe id=same srcdoc="<body style='margin:0'><select style='width:300px;height:24px'><option>one</select>"></iframe>
-    <iframe id=other sandbox srcdoc="<body style='margin:0'><select style='width:300px;height:24px'><option>one</select>"></iframe>
+    <iframe id=same srcdoc="<body style='margin:0;overflow:hidden'><select style='width:300px;height:24px'><option>one</select>"></iframe>
+    <iframe id=other sandbox srcdoc="<body style='margin:0;overflow:hidden'><select style='width:300px;height:24px'><option>one</select>"></iframe>
     <video id=v controls></video><div style="height:4000px"></div>
     <script>
     var LOG=[],CLICKS=0,SUB=0,WHEELS=0;
