@@ -480,6 +480,8 @@ final class AgentTerminalController: ObservableObject {
     var macName: (String) -> String = { AgentSidebar.shortHost($0) }
     /// #3295: another Mac's newest entry in the list of hosts (the window model answers).
     var remoteEntry: @MainActor (String) -> AgentRemoteList.Host? = { _ in nil }
+    /// #3346: there is none only because the window is out of sight (the window model answers); for its documents alone.
+    var remoteHidden: @MainActor () -> Bool = { false }
 
     /// #3280: a line with something to read: it stays as long as an image's last word, and VoiceOver hears it.
     func say(_ text: String) {
@@ -585,7 +587,7 @@ final class AgentTerminalController: ObservableObject {
     /// shown opens and says nothing.
     private func openFar(_ link: String, on host: String) {
         guard let was = key else { return }
-        let files = AgentFarFiles(host: host, mac: macName(host), entry: remoteEntry) { [farFileCall] in farFileCall(was) }
+        let files = AgentFarFiles(host: host, mac: macName(host), entry: remoteEntry, isHidden: remoteHidden) { [farFileCall] in farFileCall(was) }
         var line: String?
         farReader.open(AgentTerminalFileLink.farPath(link), clicked: AgentTerminalFileLink.cleaned(link) ?? link,
                        refs: AgentTerminalFileLink.farRefs(link, refs: AgentTerminalFileLink.filePaths(xrayRefs(self))), in: files, tell: .init(

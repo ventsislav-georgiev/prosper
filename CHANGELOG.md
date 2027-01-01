@@ -278,6 +278,8 @@ tag from the now-released section and put it on the new top draft.
   own menu, and grey while its Mac does not answer. (#3294)
 - An agent's request, an account answer, a marketplace or model page or a channel message that nests far too deep can
   no longer end Prosper; the account pool still passes such a request on unchanged. (#3610)
+- A localhost link in a document of another Mac now says to open the Agents window and click again when that window is
+  hidden, instead of saying the Mac is not connected. (#3346)
 
 ## v2.215.0
 

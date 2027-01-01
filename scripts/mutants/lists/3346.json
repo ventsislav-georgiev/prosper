@@ -1,0 +1,30 @@
+{
+ "entry": "3346",
+ "filter": "TextViewerFarTests|AgentRemoteSessionsTests|AgentTerminalFarFileTests",
+ "mutants": [
+  {
+   "name": "hidden-says-not-connected",
+   "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",
+   "old": "return .failure(hidden ? .hidden : .unknown(mac))",
+   "new": "return .failure(.unknown(mac))",
+   "filter": "TextViewerFarTests/testWithTheAgentsWindowHiddenTheLineSaysToOpenIt",
+   "expect": "killed"
+  },
+  {
+   "name": "closed-for-good-says-open-it",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "!visible && !closed && store != nil",
+   "new": "!visible && store != nil",
+   "filter": "AgentRemoteSessionsTests/testOnlyAWindowOutOfSightSaysItsListIsHidden",
+   "expect": "killed"
+  },
+  {
+   "name": "far-file-without-the-hidden-state",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "entry: remoteEntry, isHidden: remoteHidden)",
+   "new": "entry: remoteEntry)",
+   "filter": "AgentTerminalFarFileTests/testAFileKnowsItsMacsEntry",
+   "expect": "killed"
+  }
+ ]
+}

@@ -2443,6 +2443,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         }
         terminal.transcriptPath = { [weak self] key in self?.liveSession(key)?.transcriptPath }   // #2393
         terminal.remoteEntry = { [weak self] in self?.remoteHostNow($0) }   // #3295
+        terminal.remoteHidden = { [weak self] in self?.remoteHostsHidden ?? false }   // #3346
         terminal.farFileCall = { [weak self] key in   // #3292
             self?.farCall(XrayTarget.of(key: key), minimum: AgentFarFile.minimum) ?? .failure(.init(words: AgentWindowText.notRunning))
         }
@@ -2974,6 +2975,10 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
 
     /// #3295: the entry of `host` for a link clicked in this window; none once it is hidden or closed, whoever else wants the list.
     func remoteHostNow(_ host: String) -> AgentRemoteList.Host? { visible && !closed ? remotes.remoteHostNow(host) : nil }
+
+    /// #3346: `remoteHostNow` has none because this window is out of sight (hidden, minimized or covered), and showing it
+    /// wants the list again. Not once it is closed for good, which a new window does not undo, nor with the island off.
+    var remoteHostsHidden: Bool { !visible && !closed && store != nil }
 
     /// #1634: a remote Start waits for its row, or #3296 a notice does.
     var awaitsRemoteRow: Bool {

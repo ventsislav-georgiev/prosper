@@ -28,6 +28,8 @@ enum RemoteWebLink: Equatable {
         var mac: (String) -> String = { AgentSidebar.shortHost($0) }
         /// The host's newest entry; nil while dch says none.
         var entry: @MainActor (String) -> AgentRemoteList.Host? = { _ in nil }
+        /// #3346: no entry only because the Agents window is out of sight, so showing it helps. Chooses the words, nothing else.
+        var isHidden: @MainActor () -> Bool = { false }
         /// The pane and its window are still there.
         var isOpen: @MainActor () -> Bool = { true }
 
@@ -61,7 +63,7 @@ enum RemoteWebLink: Equatable {
             }
         }
         let addr: String
-        switch dialed(place.entry(host), mac: mac) {
+        switch dialed(place.entry(host), hidden: place.isHidden(), mac: mac) {
         case .failure(let no): return say(no.line)
         case .success(let a): addr = a
         }
@@ -76,7 +78,7 @@ enum RemoteWebLink: Equatable {
             click.ended = true
             guard place.isOpen() else { return }
             guard let found else { return say(No.late(mac).line) }
-            switch dialed(place.entry(host), mac: mac) {
+            switch dialed(place.entry(host), hidden: place.isHidden(), mac: mac) {
             case .failure(let no): say(no.line)
             case .success(let now) where now != addr: say(No.changed(mac).line)
             case .success: finish(found)
@@ -98,7 +100,7 @@ enum RemoteWebLink: Equatable {
 
     /// Why a localhost link opens nothing, with the Mac's name as shown.
     enum No: Error, Equatable {
-        case unknown(String), stale(String), missing(String), late(String), changed(String), thisMac(String), unusable(String), unchecked(String)
+        case unknown(String), stale(String), missing(String), late(String), changed(String), thisMac(String), unusable(String), unchecked(String), hidden
 
         var line: String {
             let why = switch self {
@@ -110,6 +112,7 @@ enum RemoteWebLink: Equatable {
             case .thisMac(let mac): "The address of \(mac) belongs to this Mac."
             case .unusable(let mac): "The address of \(mac) is not one that a link can open at."
             case .unchecked(let mac): "Prosper could not check the address of \(mac)."
+            case .hidden: "A link to another Mac opens only while the Agents window can be seen. Open the Agents window and click again."
             }
             return why + " Nothing was opened."
         }
@@ -117,8 +120,8 @@ enum RemoteWebLink: Equatable {
 
     /// The address dch connects to, as written. Right after a host moved its entry is stale with the new address while its
     /// rows are still the old one's.
-    private static func dialed(_ entry: AgentRemoteList.Host?, mac: String) -> Result<String, No> {
-        guard let entry else { return .failure(.unknown(mac)) }
+    private static func dialed(_ entry: AgentRemoteList.Host?, hidden: Bool, mac: String) -> Result<String, No> {
+        guard let entry else { return .failure(hidden ? .hidden : .unknown(mac)) }
         if entry.stale { return .failure(.stale(mac)) }
         return entry.addr.map { .success($0) } ?? .failure(.unknown(mac))
     }

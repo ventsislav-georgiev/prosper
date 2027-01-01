@@ -49,12 +49,15 @@ struct AgentFarFiles {
     let call: @MainActor () -> Result<AgentWindowModel.FarCall, AgentWindowModel.FarRefusal>
     /// #3340: that Mac's newest entry, for a localhost link in one of its documents (RemoteWebLink); none: refused there.
     let entry: @MainActor (String) -> AgentRemoteList.Host?
+    /// #3346: there is none only because the Agents window is out of sight.
+    let isHidden: @MainActor () -> Bool
 
     init(host: String, mac: String, entry: @escaping @MainActor (String) -> AgentRemoteList.Host? = { _ in nil },
+         isHidden: @escaping @MainActor () -> Bool = { false },
          call: @escaping @MainActor () -> Result<AgentWindowModel.FarCall, AgentWindowModel.FarRefusal>) {
         let shown = OutsideText.shown(mac, max: 60)
         (self.host, self.mac, self.call) = (host, shown.isEmpty ? "that Mac" : shown, call)
-        self.entry = entry
+        (self.entry, self.isHidden) = (entry, isHidden)
     }
 }
 

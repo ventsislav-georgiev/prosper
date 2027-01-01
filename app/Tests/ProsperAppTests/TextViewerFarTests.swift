@@ -189,10 +189,12 @@ final class TextViewerFarTests: XCTestCase {
     private static func host(_ addr: String?, stale: Bool = false) -> Host { Host(host: "studio.local", stale: stale, groups: nil, addr: addr) }
     private static let unknown = "The address of studio is not known: it is not connected right now, or dch here or on that Mac is too old. Nothing was opened."
 
-    private final class Entry { var now: Host?; var asked: [String] = []; init(_ h: Host?) { now = h } }
+    private static let hidden = "A link to another Mac opens only while the Agents window can be seen. Open the Agents window and click again. Nothing was opened."
+
+    private final class Entry { var now: Host?; var isHidden = false; var asked: [String] = []; init(_ h: Host?) { now = h } }
     /// A far document's window, shown, with its Mac's entry and the lookups as the row answers them.
     private func page(_ log: Log, _ w: TextViewerWindows, _ entry: Entry) throws -> TextViewerModel {
-        let files = AgentFarFiles(host: "studio.local", mac: "studio", entry: { entry.asked.append($0); return entry.now }) {
+        let files = AgentFarFiles(host: "studio.local", mac: "studio", entry: { entry.asked.append($0); return entry.now }, isHidden: { entry.isHidden }) {
             XCTFail("a web link reads no file")
             return .failure(.init(words: ""))
         }
@@ -268,6 +270,61 @@ final class TextViewerFarTests: XCTestCase {
         net.answer(0, "100.64.0.7")
         XCTAssertTrue(log.web.isEmpty)
         XCTAssertEqual(m.notice, Self.unknown)
+    }
+
+    /// #3346: with the Agents window out of sight the line says so; shown again the same click opens. Shown with no entry (that
+    /// Mac gone, the first list not here yet) it says what it always said.
+    func testWithTheAgentsWindowHiddenTheLineSaysToOpenIt() throws {
+        let log = Log(), w = windows(log), net = net(), entry = Entry(nil)
+        defer { closeAll(w) }
+        let m = try page(log, w, entry), link = try XCTUnwrap(URL(string: "http://localhost:3000/x"))
+        entry.isHidden = true
+        m.follow(link)
+        XCTAssertEqual(m.notice, Self.hidden)
+        entry.isHidden = false
+        m.follow(link)
+        XCTAssertEqual(m.notice, Self.unknown, "shown, no entry")
+        XCTAssertTrue(log.web.isEmpty && net.asked.isEmpty)
+        entry.now = Self.host("100.64.0.7")
+        m.follow(link)
+        XCTAssertEqual(log.web.map(\.absoluteString), ["http://100.64.0.7:3000/x"])
+        XCTAssertEqual(m.notice, "Opened http://100.64.0.7:3000/x on studio")
+    }
+
+    /// #3346: hidden while the address is looked up: refused as before, in the new words.
+    func testTheAgentsWindowHiddenDuringTheLookupOpensNothing() throws {
+        let log = Log(), w = windows(log), net = net(), entry = Entry(Self.host("studio.example"))
+        defer { closeAll(w) }
+        let m = try page(log, w, entry)
+        m.follow(try XCTUnwrap(URL(string: "http://localhost:3000/x")))
+        (entry.now, entry.isHidden) = (nil, true)
+        net.answer(0, "100.64.0.7")
+        XCTAssertTrue(log.web.isEmpty)
+        XCTAssertEqual(m.notice, Self.hidden)
+    }
+
+    /// #3346: hidden chooses words only: an entry there is judged as ever, and every other refusal keeps its own line.
+    func testHiddenChangesNoOtherLineAndNoDecision() throws {
+        let log = Log(), w = windows(log), net = net(), entry = Entry(nil)
+        defer { closeAll(w) }
+        let m = try page(log, w, entry), link = try XCTUnwrap(URL(string: "http://localhost:3000/x"))
+        entry.isHidden = true
+        for (now, line) in [(Self.host(nil), Self.unknown),
+                            (Self.host("100.64.0.7", stale: true), "studio is not connected right now. Nothing was opened."),
+                            (Self.host("127.0.0.1"), "The address of studio belongs to this Mac. Nothing was opened."),
+                            (Self.host("::1"), "The address of studio is not one that a link can open at. Nothing was opened.")] {
+            entry.now = now
+            m.follow(link)
+            XCTAssertEqual(m.notice, line)
+        }
+        entry.now = Self.host("100.64.0.7")
+        net.own = nil
+        m.follow(link)
+        XCTAssertEqual(m.notice, "Prosper could not check the address of studio. Nothing was opened.")
+        XCTAssertTrue(log.web.isEmpty && net.asked.isEmpty)
+        net.own = []
+        m.follow(link)
+        XCTAssertEqual(log.web.map(\.absoluteString), ["http://100.64.0.7:3000/x"])
     }
 
     func testEveryOtherWebLinkOpensAsWritten() throws {

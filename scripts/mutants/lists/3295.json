@@ -9,7 +9,7 @@
   {"name": "stale-not-looked-at", "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",
    "old": "        if entry.stale { return .failure(.stale(mac)) }\n", "new": "", "expect": "killed"},
   {"name": "entry-not-read-again", "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",
-   "old": "            switch dialed(place.entry(host), mac: mac) {\n            case .failure(let no): say(no.line)\n", "new": "            switch Result<String, No>.success(addr) {\n            case .failure(let no): say(no.line)\n", "expect": "killed"},
+   "old": "            switch dialed(place.entry(host), hidden: place.isHidden(), mac: mac) {\n            case .failure(let no): say(no.line)\n", "new": "            switch Result<String, No>.success(addr) {\n            case .failure(let no): say(no.line)\n", "expect": "killed"},
   {"name": "changed-address-opened", "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",
    "old": "            case .success(let now) where now != addr: say(No.changed(mac).line)\n", "new": "", "expect": "killed"},
   {"name": "name-opened", "file": "app/Sources/ProsperApp/AgentWindow/RemoteWebLink.swift",

@@ -140,7 +140,7 @@ final class TextViewerModel: ObservableObject {
     private func openWeb(_ url: URL) {
         guard let far else { return actions.openURL(url) }
         let files = far.files
-        let place = RemoteWebLink.Place(mac: { _ in files.mac }, entry: files.entry,
+        let place = RemoteWebLink.Place(mac: { _ in files.mac }, entry: files.entry, isHidden: files.isHidden,
                                         isOpen: { [weak self] in self.map { !$0.windowClosed } ?? false })
         RemoteWebLink.open(url, on: files.host, at: place, openURL: actions.openURL, say: { [weak self] in self?.say($0) })
     }

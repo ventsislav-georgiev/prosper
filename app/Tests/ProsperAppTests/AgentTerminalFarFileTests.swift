@@ -298,7 +298,8 @@ final class AgentTerminalFarFileTests: XCTestCase {
     /// #3340: the file carries how its Mac's entry is asked for, read anew at each click in its window.
     func testAFileKnowsItsMacsEntry() throws {
         let (r, mac, shown) = rig()
-        var addr = "100.64.0.7"
+        var addr = "100.64.0.7", hidden = false
+        r.c.remoteHidden = { hidden }
         r.c.remoteEntry = { AgentRemoteList.Host(host: $0, stale: false, groups: nil, addr: addr) }
         r.c.open("a.md")
         mac.answer(0, Mac.file("/Users/other/a.md", "x"))
@@ -306,6 +307,9 @@ final class AgentTerminalFarFileTests: XCTestCase {
         XCTAssertEqual(files.entry(files.host)?.addr, "100.64.0.7")
         addr = "100.64.0.8"
         XCTAssertEqual(files.entry(files.host)?.addr, "100.64.0.8")
+        XCTAssertFalse(files.isHidden())
+        hidden = true
+        XCTAssertTrue(files.isHidden(), "#3346: asked at each click too")
     }
 
     /// Through the window model: the session listed now, by the dch that can.

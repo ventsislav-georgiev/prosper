@@ -53,8 +53,8 @@
   {
    "name": "far-file-without-its-entry",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "mac: macName(host), entry: remoteEntry)",
-   "new": "mac: macName(host))",
+   "old": "mac: macName(host), entry: remoteEntry, isHidden: remoteHidden)",
+   "new": "mac: macName(host), isHidden: remoteHidden)",
    "filter": "AgentTerminalFarFileTests/testAFileKnowsItsMacsEntry",
    "expect": "killed"
   },

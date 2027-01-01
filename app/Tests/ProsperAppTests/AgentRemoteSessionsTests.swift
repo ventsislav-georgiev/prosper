@@ -384,6 +384,31 @@ final class AgentRemoteSessionsTests: XCTestCase {
         l.unwant(.island)
     }
 
+    /// #3346: "out of sight" is the window's own state, not "no entry", and only where showing it helps.
+    func testOnlyAWindowOutOfSightSaysItsListIsHidden() throws {
+        let (l, rig) = list([1, 305, 0])
+        let m = window(l), t = m.terminal
+        XCTAssertTrue(t.remoteEntry("studio") == nil && !t.remoteHidden(), "shown, no list yet")
+        try XCTUnwrap(rig.follows.last).send(Self.line(["api"]))
+        XCTAssertTrue(t.remoteEntry("studio") != nil && !t.remoteHidden())
+        XCTAssertTrue(t.remoteEntry("mini") == nil && !t.remoteHidden(), "shown, that Mac is gone")
+        let starts = l.remoteFollowStarts
+        m.setVisible(false)
+        XCTAssertTrue(t.remoteEntry("studio") == nil && t.remoteHidden(), "hidden")
+        XCTAssertEqual(l.remoteFollowStarts, starts, "asking starts no list")
+        m.setVisible(true)
+        XCTAssertFalse(t.remoteHidden())
+        try XCTUnwrap(rig.follows.last).send(Self.line(["api"]))
+        XCTAssertTrue(t.remoteEntry("studio") != nil, "shown again: the same closure has it")
+        m.bind(nil)
+        m.setVisible(false)
+        XCTAssertFalse(t.remoteHidden(), "the island off: showing the window lists nothing")
+        m.bind(AgentIslandStore(geometry: AgentWindowD1Tests.geometry))
+        XCTAssertTrue(t.remoteHidden(), "control")
+        m.close()
+        XCTAssertFalse(t.remoteHidden(), "closed for good: a new window is another model")
+    }
+
     /// The app's window hands its model the app's list; another AgentsWindow, as tests build, has its own.
     func testTheAppHasOneListAndEachTestItsOwn() {
         XCTAssertTrue(AgentsWindow.shared.remotes === AgentRemoteSessions.shared)
