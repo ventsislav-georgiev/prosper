@@ -1,0 +1,70 @@
+{
+ "entry": 3573,
+ "filter": "ProcessLabOwnTypesTests",
+ "mutants": [
+  {
+   "name": "m1_what_cannot_be_read_is_lost_with_a_save",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypesKept.swift",
+   "old": "OwnTypesWritten.json($0, $0.id) } + raw)",
+   "new": "OwnTypesWritten.json($0, $0.id) })",
+   "filter": "ProcessLabOwnTypesTests/testWhatCannotBeReadStaysInTheSettings",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_entries_behind_the_limit_are_lost",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypesKept.swift",
+   "old": "raw += entries[(left.number - 1)...]",
+   "new": "raw.append(entries[left.number - 1])",
+   "filter": "ProcessLabOwnTypesTests/testEntriesBehindTheLimitStay",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_a_draft_with_a_fault_is_passed_over",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTypesForm.swift",
+   "old": "first(where: { faults[$0] != nil })",
+   "new": "first(where: { faults[$0] != nil && draft.old == nil })",
+   "filter": "ProcessLabOwnTypesTests/testNothingIsSavedWhileAFieldHasAFault",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_a_changed_type_does_not_reach_the_lists",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnTypes.swift",
+   "old": "if !put.isEmpty { follow(put) }",
+   "new": "if put.isEmpty { follow(put) }",
+   "filter": "ProcessLabOwnTypesTests/testChangedTypesReachEveryOpenListAsOneActEach",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_the_types_of_the_settings_are_not_offered_once",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabOwnTypes.swift",
+   "old": ".filter { !known.contains($0) }",
+   "new": ".filter { _ in !known.isEmpty }",
+   "filter": "ProcessLabOwnTypesTests/testTheMenuHasEachTypeOnceAndOpensTheSheet",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_a_save_of_another_prosper_is_overwritten",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTypesForm.swift",
+   "old": "        follow(types.kept)",
+   "new": "        follow(kept)",
+   "filter": "ProcessLabOwnTypesTests/testWhatAnotherProsperSavedMeanwhileStays",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_turned_bytes_are_tried_as_they_are",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypesKept.swift",
+   "old": "shown = try self.text(turned(own), locale: locale)",
+   "new": "shown = try self.text(own, locale: locale)",
+   "filter": "ProcessLabOwnTypesTests/testOneNumberIsTriedThereAndBack",
+   "expect": "killed"
+  },
+  {
+   "name": "m8_names_go_by_the_bytes_in_memory",
+   "file": "app/Sources/ProcessMemoryCore/KeptShow.swift",
+   "old": "if let type = kind.asOwnType {\n            guard let seen",
+   "new": "if let type = kind.asOwnType, type.canBeWritten {\n            guard let seen",
+   "filter": "ProcessLabOwnTypesTests/testNamesForValuesGoByTheShownNumber",
+   "expect": "killed"
+  }
+ ]
+}

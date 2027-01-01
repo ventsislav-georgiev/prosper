@@ -426,6 +426,13 @@ public struct KeptList: Sendable {
 
     public mutating func setKind(_ ids: Set<KeptID>, _ kind: ValueType) throws(KeptRefusal) { try setKind(ids, .number(kind)) }
 
+    /// #3573: each of these rows takes the new version of the type it has, by its id, as one act.
+    mutating func follow(_ ids: Set<KeptID>, _ new: [UUID: OwnType]) throws(KeptRefusal) {
+        try change(ids, .kind, valuesOnly: true) { row in
+            if let own = row.data?.kind.asOwnType, let type = new[own.id] { row.data?.kind = .ownType(type) }
+        }
+    }
+
     public mutating func setHex(_ ids: Set<KeptID>, _ isHex: Bool) throws(KeptRefusal) {
         try change(ids, .hex, valuesOnly: true) { $0.data?.isHex = isHex }
     }

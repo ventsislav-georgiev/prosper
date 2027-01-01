@@ -82,7 +82,7 @@ final class ProcessLabWindow {
         return ProcessLabModel(session: session,
                         picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 }), declined: declined),
                         keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 },
-                        saved: .live(), keys: .live)
+                        saved: .live(), keys: .live, types: .live)
     }
 
     /// Opens the window, or brings the open one to the front.
@@ -100,6 +100,7 @@ final class ProcessLabWindow {
         model.showNames = { [weak self] in self?.showNames() }
         model.showHotkeys = { [weak self, weak model, weak window] in if let model, let window { self?.begin(model.hotkeys.sheet(for: .search), window) } }      // #3450
         model.own.isReadElsewhere = { [weak self] in self?.files != nil || self?.code?.model.isVisible == true }
+        model.showTypes = { [weak self, weak model, weak window] in if let model, let window { self?.begin(model.types.sheet(model.kept.locale), window) } }      // #3573
         model.showRegions = { [weak self] in self?.showRegions() }
         model.showTexts = { [weak self] in self?.showTexts() }      // #3530
         model.showChanges = { [weak self] in self?.showChanges() }

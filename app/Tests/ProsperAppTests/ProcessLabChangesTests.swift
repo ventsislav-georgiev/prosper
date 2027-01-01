@@ -843,6 +843,22 @@ final class ProcessLabChangesTests: XCTestCase {
 
     // MARK: what a row says
 
+    /// #3573: a type of one's own: the shown numbers, and in hexadecimal the bytes as they lie in memory. The way back writes those bytes.
+    func testAnOwnTypeIsListedByItsShownNumber() async throws {
+        let s = await stage(), type = try OwnType(name: "Health", type: .int32, formula: "value / 8")
+        s.rig.memory[0x2000] = [96, 0, 0, 0]
+        let id = try XCTUnwrap(s.rig.kept.add([KeptContent(name: "own", data: KeptData(place: .address(0x2000), kind: .ownType(type)))]).first)
+        s.rig.end()
+        s.rig.kept.edit { $0.take([[96, 0, 0, 0]], for: $0.reads(for: [id])) }
+        await change(s, id, "+5")
+        XCTAssertEqual([s.text(0, .before), s.text(0, .written)], ["12", "17"])
+        s.list.isHex = true
+        XCTAssertEqual(s.text(0, .written).replacingOccurrences(of: " ", with: "").uppercased(), "88000000")
+        s.list.isHex = false
+        await s.back(0)
+        XCTAssertEqual(s.rig.memory[0x2000], [96, 0, 0, 0])
+    }
+
     func testARowSaysItsNameTypeAndHexadecimal() async throws {
         let s = await stage(), ids = s.rig.rows([5]), act = { s.changes.acts.last }
         s.names.all[0x1000] = "health"

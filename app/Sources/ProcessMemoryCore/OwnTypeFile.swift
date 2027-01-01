@@ -73,6 +73,15 @@ public struct OwnTypes: Codable, Equatable, Sendable, PointerMapPrivate {
 
     public mutating func remove(_ id: UUID) { all.removeAll { $0.id == id } }
 
+    /// #3573: all of it or nothing: two may change their names with each other, and one may go to make room. One that is not there is added.
+    mutating func change(delete: Set<UUID>, put: [OwnType]) throws(OwnTypeFault) {
+        var new = all.filter { !delete.contains($0.id) }
+        for type in put { if let at = new.firstIndex(where: { $0.id == type.id }) { new[at] = type } else { new.append(type) } }
+        guard Set(new.map { OwnNameRule.key($0.name) }).count == new.count else { throw .taken }
+        guard new.count <= Self.limit else { throw .tooMany(limit: Self.limit) }
+        all = new
+    }
+
     // MARK: Written down
 
     public func encode(to encoder: any Encoder) throws {

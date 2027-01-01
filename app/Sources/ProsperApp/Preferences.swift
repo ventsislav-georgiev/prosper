@@ -243,6 +243,7 @@ enum Preferences {
         static let processLabScripts = "processLabScripts"
         // #3444: paths of this Mac, so not in SyncedKeys.
         static let processLabRecentLists = "processLabRecentLists"
+        static let processLabOwnTypes = "processLabOwnTypes"
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
         static let processInspectorColumnWidths = "processInspectorColumnWidths"
@@ -2040,6 +2041,13 @@ enum Preferences {
     static var processLabRecentLists: [String] {
         get { defaults.stringArray(forKey: Keys.processLabRecentLists) ?? [] }
         set { defaults.set(newValue, forKey: Keys.processLabRecentLists) }
+    }
+
+    /// #3573: the value types a person made in Process Lab, as the text of `OwnTypesKept`, which also bounds it. Only its sheet writes it; no
+    /// Settings pane has it. What somebody else put there is given as text too, so that it is not taken for nothing.
+    static var processLabOwnTypes: String? {
+        get { defaults.string(forKey: Keys.processLabOwnTypes) ?? defaults.object(forKey: Keys.processLabOwnTypes).map { String(describing: $0) } }
+        set { defaults.set(newValue, forKey: Keys.processLabOwnTypes) }
     }
 
     /// #3025: the Process Inspector's refresh interval, chosen in its window; milliseconds. No Settings pane has it.

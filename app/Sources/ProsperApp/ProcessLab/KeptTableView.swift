@@ -617,12 +617,17 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         }
         add(KeptBitsWindow.item, to: kinds, isOn: data.allSatisfy { if case .bits = $0.kind { true } else { false } }) { $0.editBits(ids) }
         kinds.items.last?.toolTip = "Only some bits of the bytes at the address"
-        // #3568: those that rows of this list have.
-        let own = model.list.ownTypes
+        // #3568: those that rows of this list have; #3573: and those of the settings.
+        let own = model.offeredTypes
         if !own.isEmpty { kinds.addItem(.separator()) }
-        for type in own {
-            add(KeptTableWords.clean(KeptWords.kind(.ownType(type), locale: model.locale)), to: kinds, isOn: data.allSatisfy { $0.kind == .ownType(type) }) { $0.model.setKind(ids, .ownType(type)) }
+        for (type, title) in own {
+            add(title, to: kinds, isOn: data.allSatisfy { $0.kind == .ownType(type) }) { $0.model.setKind(ids, .ownType(type)) }
             kinds.items.last?.toolTip = KeptTableWords.clean(type.formula)
+        }
+        if model.types != nil {
+            kinds.addItem(.separator())
+            add(ProcessLabTypesWindow.item, to: kinds) { $0.editTypes() }
+            kinds.items.last?.toolTip = "Makes, changes and deletes value types of your own"
         }
         addMenu("Type", data.isEmpty ? nil : kinds)
         let shows = Self.menu()

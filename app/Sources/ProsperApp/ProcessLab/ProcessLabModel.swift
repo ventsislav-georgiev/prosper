@@ -62,6 +62,9 @@ final class ProcessLabModel: ObservableObject {
     var showChanges: () -> Void = {}
     /// #3546: opens the window for scripts.
     var showScripts: () -> Void = {}
+    /// #3573: the own types of the settings, and their sheet.
+    let types: ProcessLabOwnTypes
+    var showTypes: () -> Void = {}
     /// #3530: the window of the texts in the memory.
     var showTexts: () -> Void = {}
     /// #3531
@@ -80,7 +83,7 @@ final class ProcessLabModel: ObservableObject {
     init(session: ProcessLabSession, picker: ProcessLabPicker, kept: KeptTableModel? = nil, icons: ProcessIcons = ProcessIcons(),
          libraries: @escaping Libraries = ProcessLabLibraries.live, keptHeight: Double? = nil, keepHeight: @escaping (Double) -> Void = { _ in },
          saved: ProcessLabSavedHands = ProcessLabSavedHands(), own: ProcessLabOwnNames? = nil,
-         keys: ProcessLabKeyHands = .none) {
+         keys: ProcessLabKeyHands = .none, types: ProcessLabOwnTypes? = nil) {
         (self.session, self.picker, self.icons, readLibraries, self.keepHeight) = (session, picker, icons, libraries, keepHeight)
         self.kept = kept ?? KeptTableModel(locale: session.panel.locale)
         hand = ProcessLabHand(session, self.kept)
@@ -88,9 +91,11 @@ final class ProcessLabModel: ObservableObject {
         self.saved = ProcessLabSaved(self.kept, saved)
         self.own = own ?? ProcessLabOwnNames(session: session)
         amount = ProcessLabAmount(session)
+        self.types = types ?? ProcessLabOwnTypes()
         uses = ProcessLabUses(session: session)
         self.keptHeight = keptHeight ?? ProcessLabSplit.usual
         (self.kept.hand, self.kept.hotkeys, self.kept.uses) = (hand, hotkeys, uses)
+        self.types.join(self.kept)      // #3573
         self.kept.onStructure = { [weak self] in self?.showStructures($0, $1) }
         hand.onResults = { [weak self] in self?.objectWillChange.send() }
         hand.sayOfResults = { [weak self] in self?.note = $0 }

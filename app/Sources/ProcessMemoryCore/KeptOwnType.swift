@@ -146,7 +146,7 @@ struct OwnTypesWritten: PointerMapPrivate {
     }
 
     /// The fields of `OwnTypeSaved`.
-    private static func json(_ type: OwnType, _ id: UUID) -> KeptJSON {
+    static func json(_ type: OwnType, _ id: UUID) -> KeptJSON {
         let saved = OwnTypeSaved(type)
         var fields: [String: KeptJSON] = ["version": .number("\(saved.version)"), "id": .text(id.uuidString), "name": .text(saved.name),
                                           "type": .text(saved.type), "formula": .text(saved.formula)]

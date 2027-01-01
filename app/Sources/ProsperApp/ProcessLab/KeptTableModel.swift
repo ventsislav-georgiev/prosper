@@ -81,6 +81,8 @@ final class KeptTableModel {
     weak var hotkeys: ProcessLabHotkeys?
     /// #3443: the own name of an address, and the sheet that gives it one. Nil: nothing here has names.
     var ownName: ((UInt64) -> String?)?, nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
+    /// #3573: the types of the settings, and the sheet for them. Nil: nothing here has any.
+    var types: ProcessLabOwnTypes?
     /// #3485: who uses an address of a loaded file. Nil: nothing here can tell.
     weak var uses: ProcessLabUses?
     /// Selects the row. False: it is not among those shown.
@@ -458,6 +460,8 @@ final class KeptTableModel {
     func setKind(_ ids: Set<KeptID>, _ kind: ValueType) { setKind(ids, .number(kind)) }
     /// #3568: a type of one's own was changed.
     func follow(_ type: OwnType) { act { list throws(KeptRefusal) in try list.follow(type) } }
+    /// #3573: several of them.
+    func follow(_ types: [OwnType]) { act { list throws(KeptRefusal) in try list.follow(types) } }
     func setShow(_ ids: Set<KeptID>, _ show: KeptShow) { act { list throws(KeptRefusal) in try list.setShow(ids, show) } }
     /// #3488: nil for `path`: a plain row. false: the list says why.
     func setPlace(_ ids: Set<KeptID>, _ place: KeptPlace, path: KeptPath?) -> Bool { act { list throws(KeptRefusal) in try list.setPlace(ids, place, path: path) } != nil }

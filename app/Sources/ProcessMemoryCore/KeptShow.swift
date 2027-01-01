@@ -56,9 +56,16 @@ public extension KeptData {
         try? KeptValue.bytes(choice.value, kind: kind, show: show, locale: KeptChoice.locale)
     }
 
-    /// Of a text that a zero ends only that text counts, not what stands behind it.
+    /// Of a text that a zero ends only that text counts, not what stands behind it. #3573: of a type of one's own the shown number counts, so
+    /// that it works without a way back too.
     func choice(for bytes: [UInt8]) -> KeptChoice? {
-        choices.first { choice in
+        if let type = kind.asOwnType {
+            guard let seen = type.shownNumber(bytes), let own = KeptValue.number(seen.bytes, seen.type) else { return nil }
+            return choices.first { choice in
+                (try? KeptValue.bytes(choice.value, kind: type.shown, hex: false, locale: KeptChoice.locale)).flatMap { KeptValue.number($0, type.shown) }.map { OwnType.isSame($0, own) } ?? false
+            }
+        }
+        return choices.first { choice in
             guard let own = self.bytes(of: choice) else { return false }
             if case .text(_, _, true) = kind { return bytes.starts(with: own) }
             return kind.own(bytes) == own
@@ -79,7 +86,9 @@ public extension KeptData {
             guard result.count < KeptChoice.limit else { throw fault(.tooMany(limit: KeptChoice.limit)) }
             let bytes: [UInt8]
             do throws(KeptMiss) {
-                bytes = try KeptValue.bytes(value, kind: kind, show: show, locale: KeptChoice.locale)
+                // #3573: without a way back a name can be read, and never chosen.
+                if let type = kind.asOwnType, !type.canBeWritten { bytes = try KeptValue.bytes(value, kind: type.shown, hex: false, locale: KeptChoice.locale) }
+                else { bytes = try KeptValue.bytes(value, kind: kind, show: show, locale: KeptChoice.locale) }
             } catch { throw fault(.value(error)) }
             guard known.insert(bytes).inserted else { throw fault(.twice) }
             result.append(KeptChoice(value: value, name: name))
