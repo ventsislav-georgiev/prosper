@@ -6,7 +6,7 @@
      "old": " flags=0x[0-9a-f]+\\(([^)]*,)?runtime[,)]'", "new": " flags=0x'",
      "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testTheFinishedToolIsCheckedAsProsperProvesIt", "note": "sec-1, S2"},
     {"name": "m2_the_rule_without_the_team", "file": "scripts/bundle.sh",
-     "old": "certificate leaf[subject.OU] = \\\"$team\\\" and identifier", "new": "identifier",
+     "old": "certificate leaf[subject.OU] = \\\"$team\\\" and identifier \\\"ProsperMemoryTool\\\"", "new": "identifier \\\"ProsperMemoryTool\\\"",
      "expect": "killed", "filter": "ProcessMemoryToolTargetTests/testTheFinishedToolIsCheckedAsProsperProvesIt", "note": "sec-1, S2: not the rule of the app"},
     {"name": "m3_a_tool_that_is_there_is_not_looked_at", "file": "scripts/bundle.sh",
      "old": "[[ -e \"$tool\" || \"${PROSPER_MEMORY_TOOL:-}\" == 1 ]] || return 0", "new": "[[ \"${PROSPER_MEMORY_TOOL:-}\" == 1 ]] || return 0",

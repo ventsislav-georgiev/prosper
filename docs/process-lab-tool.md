@@ -4,6 +4,10 @@
 it as a child, one for each program a person opens, and talks to it over a pipe. No bundle has it yet: `bundle.sh` takes
 it along only with `PROSPER_MEMORY_TOOL=1`, and nothing sets that. Without it Process Lab is not in the list of extensions.
 
+The practice program (`Contents/MacOS/ProcessLabPractice`) goes into the bundle with the tool and never without it: hardened and with
+no right at all. Prosper never starts that file, and started from there it ends at once: it is only the source of a copy that is
+signed anew on the Mac. It is the one program of Prosper that `LabBrakes.never` leaves out, because a person practises Pause on it.
+
 ## How the two prove each other
 
 `StagePeer` has the whole order. In short:

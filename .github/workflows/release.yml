@@ -443,6 +443,23 @@ jobs:
           if [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$HELPERJOB" 2>/dev/null || true)" != "$HELPERLABEL" ]]; then
             echo "::error::$HELPERJOB is missing or its label is not $HELPERLABEL."; exit 1
           fi
+          # #3557: the practice program of Process Lab: in the bundle exactly when the memory tool is, under its own name, hardened,
+          # and without any right.
+          PRACTICE="$APP/Contents/MacOS/ProcessLabPractice"
+          if [[ -e "$APP/Contents/MacOS/ProsperMemoryTool" ]]; then
+            PRACTICEINFO=$(codesign -dv "$PRACTICE" 2>&1 || true)
+            if ! grep -qxF "Identifier=ProcessLabPractice" <<< "$PRACTICEINFO"; then
+              echo "::error::ProcessLabPractice is missing or not signed as ProcessLabPractice: $(grep '^Identifier=' <<< "$PRACTICEINFO")"; exit 1
+            fi
+            if ! grep -q "flags=.*runtime" <<< "$PRACTICEINFO"; then
+              echo "::error::ProcessLabPractice lacks the Hardened Runtime."; exit 1
+            fi
+            if ! PRACTICERIGHTS=$(codesign -d --entitlements - --xml "$PRACTICE" 2>/dev/null) || [[ -n "$PRACTICERIGHTS" ]]; then
+              echo "::error::ProcessLabPractice carries entitlements, or they cannot be read: $PRACTICERIGHTS"; exit 1
+            fi
+          elif [[ -e "$PRACTICE" ]]; then
+            echo "::error::ProcessLabPractice is in the bundle without ProsperMemoryTool."; exit 1
+          fi
           # #3363: the memory tool of Process Lab, only when it is in the bundle: under the name Prosper asks for, hardened, and
           # with the debugger right alone. The step that turns on the switch of bundle.sh in this workflow also takes away this
           # `if`, so that a bundle without the tool is an error from then on.

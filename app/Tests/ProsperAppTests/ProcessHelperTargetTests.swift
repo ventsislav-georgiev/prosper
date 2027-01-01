@@ -194,8 +194,8 @@ final class ProcessHelperServiceSourceTests: XCTestCase {
         XCTAssertTrue(ProcessHelperSignature.helper.hasPrefix("identifier \"\(ProcessHelper.label)\" and "))
         // #3322: a release is checked by the rule the app uses, and the script has its text once.
         XCTAssertTrue(bundle.contains("  PROCESS_HELPER_RULE='\(ProcessHelperSignature.helper)'\n"))
-        // The other one is the rule of ProsperMemoryTool, which is signed by itself.
-        XCTAssertEqual(bundle.components(separatedBy: "\n").filter { $0.contains("anchor apple generic") && !$0.contains(#"identifier \"ProsperMemoryTool\""#) }.count, 1)
+        // The others are the rules of ProsperMemoryTool and (#3557) of ProcessLabPractice, which are signed by themselves.
+        XCTAssertEqual(bundle.components(separatedBy: "\n").filter { $0.contains("anchor apple generic") && !$0.contains(#"identifier \"ProsperMemoryTool\""#) && !$0.contains(#"identifier \"ProcessLabPractice\""#) }.count, 1)
         XCTAssertEqual(bundle.components(separatedBy: "\n").filter { $0.contains("--deep") && $0.contains("codesign ") && $0.contains(#""$APP" "#) && !$0.contains("--preserve-metadata=identifier") }, [],
                        "a later pass over the whole app keeps it")
         let dir = Self.appDir.appendingPathComponent("Sources")

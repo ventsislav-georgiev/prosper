@@ -6,6 +6,7 @@
 #   nested-entitlements.sh check <app>                       compare every nested Mach-O with its row and the app's own
 #                                                            program with its rights, verify the seal, refuse a
 #                                                            ProsperAppStage or ProsperMemoryTool with its debug words
+#                                                            or a ProcessLabPractice with a word of the sample hosts
 #                                                            (a release)
 #   nested-entitlements.sh check-plain <app>                 the same for a build signed without any entitlements
 #
@@ -36,6 +37,10 @@ Contents/MacOS/ProsperAppStage|Contents/MacOS/ProsperAppStage|
 # disable-library-validation, no unsigned memory, no DYLD variables, no JIT (nobody else's code runs in it). Only in a bundle
 # made with PROSPER_MEMORY_TOOL=1. Answers: Prosper (its child, not disclaimed).
 Contents/MacOS/ProsperMemoryTool|Contents/MacOS/ProsperMemoryTool|$DEBUGGER
+# The practice program of Process Lab (#3557): made-up numbers in a window. None, above all no get-task-allow: it is signed by our
+# team, so others could open it and act under that name. Prosper never starts it: it is only the source of a copy that is signed
+# anew on the Mac. Only in a bundle made with PROSPER_MEMORY_TOOL=1. Answers: nobody (it does not run).
+Contents/MacOS/ProcessLabPractice|Contents/MacOS/ProcessLabPractice|
 # XPC broker, Foundation only; runs nothing. Answers: itself (launchd agent).
 Contents/MacOS/ProsperExtensionBroker|Contents/MacOS/ProsperExtensionBroker|
 # C, libSystem and libutil only. It never had any: --deep does not sign what lies in Resources, bundle.sh signs dch on
@@ -131,6 +136,12 @@ STAGE_WORDS=(--any-parent --make-a-real-display)
 # --made-up-memory-asker.
 MEMORY_TOOL_WORDS=(--any-parent --made-up-memory-asker)
 
+# #3557, ProcessLabPractice: it takes no word at all. These are of the two sample hosts of the tests, which do what a pipe tells them:
+# the words MemoryPractice is started with, the one the sample tool beside it hands on (nested_entitlements_test.py reads both sources),
+# and what each says to an order it cannot follow. The orders themselves ("set", "own", "list") are parts of names in any program.
+# The debug words of the two above are looked for in it as well.
+PRACTICE_WORDS=(--hand-port --ask-port --room --limit --break --any-memory-tool-signature "error no such command" "no clean-up process yet")
+
 # no_debug_words <file> <word>...: a file that cannot be read counts as one that has them.
 no_debug_words() {
   local word rc
@@ -156,6 +167,9 @@ check_nested() {
     case "$plain${file##*/}" in
       0ProsperAppStage) no_debug_words "$app/$file" "${STAGE_WORDS[@]}" || bad=1 ;;
       0ProsperMemoryTool) no_debug_words "$app/$file" "${MEMORY_TOOL_WORDS[@]}" || bad=1 ;;
+      0ProcessLabPractice)
+        no_debug_words "$app/$file" "${PRACTICE_WORDS[@]}" "${STAGE_WORDS[@]}" "${MEMORY_TOOL_WORDS[@]}" || {
+          echo "error: $file holds a word of a sample host of the tests or of a debug build." >&2; bad=1; } ;;
     esac
     want="${row##*|}"
     [[ "$plain" == 0 ]] || want=""

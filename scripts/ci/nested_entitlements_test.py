@@ -26,6 +26,7 @@ LLAMA = "Contents/Frameworks/llama.framework"
 HELPER = "Contents/MacOS/ProsperHelper"
 PROCESS_HELPER = "Contents/MacOS/ProsperProcessHelper"
 MEMORY_TOOL = "Contents/MacOS/ProsperMemoryTool"
+PRACTICE = "Contents/MacOS/ProcessLabPractice"
 BROKER = "Contents/MacOS/ProsperExtensionBroker"
 MAIN = "Contents/MacOS/ProsperApp"
 GROUP = "keychain-access-groups"
@@ -42,6 +43,7 @@ WANT = {
     "Contents/MacOS/CCPoolKeeper": set(),
     "Contents/MacOS/ProsperAppStage": set(),
     MEMORY_TOOL: {DEBUGGER},
+    PRACTICE: set(),
     BROKER: set(),
     "Contents/Resources/dch": set(),
     "Contents/Helpers/bun": {JIT},
@@ -280,7 +282,7 @@ class NestedEntitlementsTests(unittest.TestCase):
         bundling = text[text.index("- name: Bundle Prosper.app\n"):text.index("- name: Notarize + staple\n")]
         self.assertIn('\n          PROSPER_PROCESS_HELPER: "1"\n        run: |\n          ./scripts/bundle.sh release\n', bundling)
         self.assertEqual(text.count("scripts/bundle.sh release"), 1)
-        part = text[text.index("          # #3322: the root helper of Process Inspector"):text.index("          # #3363: the memory tool")]
+        part = text[text.index("          # #3322: the root helper of Process Inspector"):text.index("          # #3557: the practice program")]
         self.assertGreater(text.index(part), text.index("- name: Notarize + staple\n"))
         job = self.path(JOB)
 
@@ -395,9 +397,11 @@ class NestedEntitlementsTests(unittest.TestCase):
         rest = text.replace(block, "").replace(text[text.index("# #3363: the memory tool"):text.index("# Sign the app last (seals")], "")
         self.assertNotIn("ProsperMemoryTool", rest, "this block takes it along, and the check after the last signature looks at it")
         self.assertNotIn("PROSPER_MEMORY_TOOL", rest)
+        self.assertNotIn("ProcessLabPractice", rest, "#3557: the same two places")
         self.assertLess(text.index(block), text.index('if [[ "$NOTARIZE" == 1 ]]; then\n  # --- Developer ID'), "before the app is sealed")
         root = os.path.join(os.path.dirname(self.app), "checkout")
         built, there = os.path.join(root, "app/.build/release/ProsperMemoryTool"), os.path.join(root, "dist/Prosper.app", MEMORY_TOOL)
+        practice, lies = os.path.join(root, "app/.build/release/ProcessLabPracticeApp"), os.path.join(root, "dist/Prosper.app", PRACTICE)
         os.makedirs(os.path.dirname(there))
         head = "set -euo pipefail\nROOT=$1; PROFILE=release; SIGN_FLAGS=(--force --sign - --options runtime)\n"
 
@@ -416,21 +420,33 @@ class NestedEntitlementsTests(unittest.TestCase):
         os.chmod(built, 0o644)
         assertEnds(bundle("1"), f"error: {built} not found.")
         os.chmod(built, 0o755)
+        assertEnds(bundle("1"), f"error: {practice} not found.")   # #3557: the tool is there, the practice program is not
+        shutil.copy(self.exe, practice)
         for value in [None, "", "0", "01", "11", " 1", "yes", "true"]:
+            os.makedirs(os.path.dirname(there), exist_ok=True)
             shutil.copy(self.exe, there)   # from a bundle before
+            shutil.copy(self.exe, lies)
             r = bundle(value)
             self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""), value)
             self.assertEqual(os.listdir(os.path.dirname(there)), [], value)
         r = bundle("1")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""))
-        self.assertEqual(os.listdir(os.path.dirname(there)), ["ProsperMemoryTool"])
+        self.assertEqual(sorted(os.listdir(os.path.dirname(there))), ["ProcessLabPractice", "ProsperMemoryTool"])
         told = codesign("-dv", there).stderr
         self.assertIn("Identifier=ProsperMemoryTool\n", told, "MemoryToolClient asks for it")
         self.assertRegex(told, r"flags=\S*runtime")
+        told = codesign("-dv", lies).stderr
+        self.assertIn("Identifier=ProcessLabPractice\n", told, "#3557: not the name of its target")
+        self.assertRegex(told, r"flags=\S*runtime")
+        self.assertEqual(codesign("-d", "--entitlements", "-", "--xml", lies).stdout, "")
         # A signature that fails (here: rights from a file that is not there) ends it and says why.
         r = bundle("1", head.replace("runtime)", "runtime --entitlements /nonexistent/e.plist)"))
         assertEnds(r, "error: codesign ProsperMemoryTool failed.")
         self.assertIn("  codesign(memory tool): ", r.stderr)
+        failing = """codesign() { [[ "${*: -1}" != */ProcessLabPractice ]] || { echo "made up" >&2; return 1; }; /usr/bin/codesign "$@"; }\n"""
+        r = bundle("1", head + failing)
+        assertEnds(r, "error: codesign ProcessLabPractice failed.")
+        self.assertIn("  codesign(practice program): made up\n", r.stderr)
 
     def test_no_workflow_and_no_other_script_asks_for_the_memory_tool_yet(self):
         """#3419. Before release.yml sets PROSPER_MEMORY_TOOL, in this order: sec-1's yes; the planted faults of #3053 (m11, m12), #3210,
@@ -447,13 +463,13 @@ class NestedEntitlementsTests(unittest.TestCase):
         self.assertIn("release.yml", os.listdir(workflows))
         self.assertEqual(seen, ["bundle.sh", "nested-entitlements.sh"], "the block that reads it, and a comment")
 
-    def check_tool(self, how, *before, team="TEAM123456", switch=None):
-        """#3363: check_memory_tool of bundle.sh itself. `before`: lines ahead of it, as a made-up codesign."""
+    def check_tool(self, how, *before, team="TEAM123456", switch=None, name="check_memory_tool"):
+        """#3363: check_memory_tool of bundle.sh itself. `before`: lines ahead of it, as a made-up codesign. #3557: or the other one."""
         with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
             text = f.read()
-        function = text[text.index("check_memory_tool() {"):]
+        function = text[text.index(name + "() {"):]
         function = function[:function.index("\n}\n") + 3]
-        lines = ["set -euo pipefail", "APP=$1; TEAM_ID=$2", *before, function, f"check_memory_tool {how} || exit 1", "echo went on"]
+        lines = ["set -euo pipefail", "APP=$1; TEAM_ID=$2", *before, function, f"{name} {how} || exit 1", "echo went on"]
         env = {"PATH": "/usr/bin:/bin", **({} if switch is None else {"PROSPER_MEMORY_TOOL": switch})}
         return subprocess.run(["/bin/bash", "-c", "\n".join(lines), "-", self.app, team], env=env, capture_output=True, text=True)
 
@@ -544,6 +560,7 @@ class NestedEntitlementsTests(unittest.TestCase):
         with open(os.path.join(SCRIPTS, "build.sh"), encoding="utf-8") as f:
             programs = re.search(r"^for bin in (.*); do$", f.read(), re.M).group(1).split()
         self.assertIn("ProsperMemoryTool", programs)
+        self.assertIn("ProcessLabPracticeApp", programs, "#3557: by the name it is built under")
         self.assertEqual(len(programs), len(set(programs)))
 
     def test_the_memory_tool_has_the_debugger_right_and_no_other(self):
@@ -579,6 +596,136 @@ class NestedEntitlementsTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.seal_with({**{k: True for k in FOUR}, DEBUGGER: True})
         self.assertRed(f"error: {MAIN} carries entitlements [")
+
+    def name_practice(self, *flags, identifier="ProcessLabPractice", keys=None):
+        rights = [] if keys is None else ["--entitlements", os.path.join(os.path.dirname(self.app), "p.plist")]
+        if rights:
+            with open(rights[1], "wb") as f:
+                plistlib.dump(keys, f)
+        codesign("--force", "--sign", "-", "--identifier", identifier, *(flags or ("--options", "runtime")), *rights, self.path(PRACTICE))
+
+    def test_any_right_on_the_practice_program_is_red(self):
+        self.sign()
+        self.assertEqual(self.rights(PRACTICE), set())
+        for key in ["com.apple.security.get-task-allow", "com.apple.security.cs.disable-library-validation",
+                    "com.apple.security.cs.allow-dyld-environment-variables", "com.apple.security.app-sandbox", DEBUGGER, *sorted(FOUR)]:
+            self.name_practice(keys={key: True})
+            self.seal()
+            self.assertEqual(self.rights(PRACTICE), {key}, "it was really signed so")
+            self.assertRed(f"error: {PRACTICE} carries entitlements [{key}], the table says [].")
+            self.assertRed(f"error: {PRACTICE} carries entitlements [{key}], the table says [].", mode="check-plain")
+        self.name_practice()
+        self.seal()
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_a_word_of_the_sample_hosts_in_the_practice_program_is_red_for_a_release(self):
+        """#3557: also a debug word of another program. The list is held against the sources of the two sample hosts."""
+        def source(rel):
+            with open(os.path.join(os.path.dirname(SCRIPTS), "app/Sources", rel), encoding="utf-8") as f:
+                return f.read()
+        with open(SCRIPT, encoding="utf-8") as f:
+            line = re.search(r"^PRACTICE_WORDS=\(.*\)$", f.read(), re.M).group(0)
+        listed = run("/bin/bash", "-c", line + "\nprintf '%s\\n' \"${PRACTICE_WORDS[@]}\"").stdout.splitlines()
+        host, other = source("MemoryPractice/main.c"), source("MemoryPracticeTool/main.swift")
+        started = re.findall(r'argv\[i\], "([^"]*)"', host) + re.findall(r'"(--[^"]*)"', other)
+        self.assertEqual(len(started), 6)
+        says = re.findall(r'wrong = "([^"]*)";', host) + re.findall(r'"(no clean-up [^"]*)"', other)
+        self.assertEqual(sorted(listed), sorted(started + says), "every word they are started with or hand on, and what each says to a wrong order")
+        self.assertGreater(min(map(len, says)), 15, "too long for the code")
+        for word in [*listed, "--any-parent", "--made-up-memory-asker", "--make-a-real-display"]:
+            self.sign()
+            self.with_word(PRACTICE, word)
+            self.assertRed(f"{PRACTICE} contains {word}: ", f"error: {PRACTICE} holds a word of a sample host of the tests or of a debug build.")
+        self.with_word(PRACTICE, "--any-other")
+        self.assertEqual(self.check().returncode, 0)
+        self.with_word(PRACTICE, "--hand-port")
+        codesign("--force", "--deep", "--preserve-metadata=identifier", "--sign", "-", self.app)
+        r = self.check("check-plain")
+        self.assertEqual(r.returncode, 0, "a build on a Mac of our own: " + r.stderr)
+
+    def check_practice(self, how, *before, **more):
+        return self.check_tool(how, *before, name="check_practice_program", **more)
+
+    def assertPracticeEnds(self, r, said):
+        self.assertEqual((r.returncode, r.stdout), (1, ""), r.stderr)
+        self.assertIn(f"error: ProcessLabPractice {said}\n", r.stderr)
+
+    def test_bundle_sh_has_the_practice_program_exactly_when_it_was_asked_for(self):
+        self.name_practice()
+        for how in ["release", "plain"]:
+            for switch in [None, "", "0", "11"]:
+                self.assertPracticeEnds(self.check_practice(how, switch=switch), "is in a bundle that was made without PROSPER_MEMORY_TOOL=1.")
+        os.remove(self.path(PRACTICE))
+        for how in ["release", "plain"]:
+            self.assertPracticeEnds(self.check_practice(how, switch="1"), "is missing from a bundle made with PROSPER_MEMORY_TOOL=1.")
+            for switch in [None, "", "0"]:
+                r = self.check_practice(how, switch=switch)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""), how)
+
+    def test_bundle_sh_looks_at_the_practice_program_after_the_last_signature(self):
+        with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
+            text = f.read()
+        for how in ["release", "plain"]:
+            self.assertEqual(text.count(f"\n  check_memory_tool {how} || exit 1\n  check_practice_program {how} || exit 1\n"), 1)
+        last = max(m.start() for m in re.finditer(r'codesign (?:"\$\{SIGN_FLAGS|--force)', text))
+        self.assertLess(last, text.index("  check_practice_program plain || exit 1"))
+        no_rule, no_runtime = "is not signed by our team under the name ProcessLabPractice.", "lacks the hardened runtime."
+        self.name_practice()
+        self.assertPracticeEnds(self.check_practice("release", switch="1"), no_rule)   # signed ad hoc: the team is nobody's
+        asked = os.path.join(os.path.dirname(self.app), "asked")
+        stub = f"""codesign() {{
+          if [[ "$2" == -R=* ]]; then printf '%s' "${{2#-R=}}" > '{asked}'; /usr/bin/codesign "$1" -R="${{2##* and }}" "$3"; else /usr/bin/codesign "$@"; fi; }}"""
+        r = self.check_practice("release", stub, switch="1")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""))
+        with open(asked, encoding="utf-8") as f:
+            rule = f.read()
+        self.assertEqual(rule, 'anchor apple generic and certificate leaf[subject.OU] = "TEAM123456" and identifier "ProcessLabPractice"')
+        self.assertEqual(run("/usr/bin/csreq", "-r=" + rule, "-t").returncode, 0, "macOS can read it")
+        for flags in [("--options", "library"), ("--options", "0")]:
+            self.name_practice(*flags)
+            self.assertPracticeEnds(self.check_practice("release", stub, switch="1"), no_runtime)
+        self.name_practice("--options", "library,runtime")
+        self.assertEqual(self.check_practice("release", stub, switch="1").returncode, 0)
+        self.name_practice("--options", "0")
+        r = self.check_practice("plain", switch="1", team="")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "went on\n", ""))
+        self.name_practice(identifier="ProcessLabPracticeApp")
+        self.assertPracticeEnds(self.check_practice("release", stub, switch="1"), no_rule)
+        self.assertPracticeEnds(self.check_practice("plain", switch="1", team=""), "is not signed under the name ProcessLabPractice.")
+
+    def test_the_preflight_of_a_release_looks_at_the_practice_program(self):
+        """#3557: the part of release.yml itself, as its shell runs it."""
+        with open(os.path.join(os.path.dirname(SCRIPTS), ".github/workflows/release.yml"), encoding="utf-8") as f:
+            text = f.read()
+        part = text[text.index("          # #3557: the practice program"):text.index("          # #3363: the memory tool")]
+        self.assertGreater(text.index(part), text.index("- name: Notarize + staple\n"))
+        self.assertLess(text.index(part), text.index("xcrun notarytool submit"))
+
+        def preflight(red=None):
+            r = subprocess.run(["/bin/bash", "-e", "-c", "APP=$1\n" + part + "echo passed\n", "-", self.app], capture_output=True, text=True)
+            if red is None:
+                self.assertEqual((r.returncode, r.stdout), (0, "passed\n"), r.stderr)
+            else:
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertTrue(r.stdout.startswith("::error::ProcessLabPractice "), r.stdout)
+                self.assertIn(red, r.stdout)
+
+        self.name_practice()
+        preflight()
+        self.name_practice(identifier="ProcessLabPracticeApp")
+        preflight("not signed as ProcessLabPractice: Identifier=ProcessLabPracticeApp")
+        self.name_practice("--options", "library")
+        preflight("lacks the Hardened Runtime")
+        for keys in [{JIT: True}, {"com.apple.security.get-task-allow": True}, {DEBUGGER: False}]:
+            self.name_practice(keys=keys)
+            preflight("carries entitlements")
+        self.name_practice()
+        os.rename(self.path(MEMORY_TOOL), os.path.join(os.path.dirname(self.app), "away"))
+        preflight("is in the bundle without ProsperMemoryTool")
+        os.remove(self.path(PRACTICE))
+        preflight()
+        os.rename(os.path.join(os.path.dirname(self.app), "away"), self.path(MEMORY_TOOL))
+        preflight("is missing or not signed as")
 
     def test_a_bundle_without_the_memory_tool_passes(self):
         os.remove(self.path(MEMORY_TOOL))

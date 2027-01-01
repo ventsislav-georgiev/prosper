@@ -395,6 +395,16 @@ if [[ "${PROSPER_MEMORY_TOOL:-}" == 1 ]]; then
     sed 's/^/  codesign(memory tool): /' <<< "$MEMORY_TOOL_LOG" >&2
     exit 1
   fi
+  # #3557: the practice program of Process Lab goes along with the tool, never without it: hardened, without any right. Prosper
+  # never starts this file, and started from here it ends at once: it is the source of the copy that a person opens.
+  PRACTICE_BIN="$ROOT/app/.build/$PROFILE/ProcessLabPracticeApp"
+  [[ -x "$PRACTICE_BIN" ]] || { echo "error: $PRACTICE_BIN not found. Run scripts/build.sh $PROFILE first." >&2; exit 1; }
+  cp "$PRACTICE_BIN" "$APP/Contents/MacOS/ProcessLabPractice"
+  if ! PRACTICE_LOG="$(codesign "${SIGN_FLAGS[@]}" --identifier ProcessLabPractice "$APP/Contents/MacOS/ProcessLabPractice" 2>&1)"; then
+    echo "error: codesign ProcessLabPractice failed. codesign output:" >&2
+    sed 's/^/  codesign(practice program): /' <<< "$PRACTICE_LOG" >&2
+    exit 1
+  fi
 fi
 
 # #2625: the extension API v2 mode (b) broker (docs/extension-api-v2.md section 3). A launch agent Prosper registers
@@ -484,6 +494,27 @@ check_memory_tool() {
     echo "error: ProsperMemoryTool does not meet the rule by which Prosper proves it (PortKeeper.systemSigned)." >&2; return 1; }
   told="$(codesign -dv "$tool" 2>&1)" && grep -qE '^CodeDirectory .* flags=0x[0-9a-f]+\(([^)]*,)?runtime[,)]' <<< "$told" || {
     echo "error: ProsperMemoryTool lacks the hardened runtime." >&2; return 1; }
+}
+
+# #3557: the same look at the practice program: there exactly when PROSPER_MEMORY_TOOL=1 asked for it, under its own name, and in a
+# release of our team and hardened. That it has no right: nested-entitlements.sh check.
+check_practice_program() {
+  local program="$APP/Contents/MacOS/ProcessLabPractice" team="$TEAM_ID" rule told
+  if [[ "${PROSPER_MEMORY_TOOL:-}" != 1 ]]; then
+    [[ ! -e "$program" ]] || { echo "error: ProcessLabPractice is in a bundle that was made without PROSPER_MEMORY_TOOL=1." >&2; return 1; }
+    return 0
+  fi
+  [[ -e "$program" ]] || { echo "error: ProcessLabPractice is missing from a bundle made with PROSPER_MEMORY_TOOL=1." >&2; return 1; }
+  if [[ "$1" == plain ]]; then
+    codesign --verify -R='identifier "ProcessLabPractice"' "$program" || {
+      echo "error: ProcessLabPractice is not signed under the name ProcessLabPractice." >&2; return 1; }
+    return 0
+  fi
+  rule="anchor apple generic and certificate leaf[subject.OU] = \"$team\" and identifier \"ProcessLabPractice\""
+  codesign --verify -R="$rule" "$program" || {
+    echo "error: ProcessLabPractice is not signed by our team under the name ProcessLabPractice." >&2; return 1; }
+  told="$(codesign -dv "$program" 2>&1)" && grep -qE '^CodeDirectory .* flags=[^ ]*[(,]runtime[,)]' <<< "$told" || {
+    echo "error: ProcessLabPractice lacks the hardened runtime." >&2; return 1; }
 }
 
 # Sign the app last (seals the whole bundle). A stable identity persists the TCC
@@ -605,6 +636,7 @@ PLIST
     exit 1
   fi
   check_memory_tool release || exit 1
+  check_practice_program release || exit 1
   echo "Signed for notarization. Next: scripts/notarize.sh   (submits + staples)."
 else
   # --- Self-signed / ad-hoc path (unchanged) ----------------------------------
@@ -618,6 +650,7 @@ else
   # No entitlements here, but a nested program without a row in the table fails now, not in the release.
   bash "$ROOT/scripts/nested-entitlements.sh" check-plain "$APP"
   check_memory_tool plain || exit 1
+  check_practice_program plain || exit 1
 fi
 
 echo "Bundled: $APP"
