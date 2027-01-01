@@ -295,6 +295,8 @@ tag from the now-released section and put it on the new top draft.
   decide. (#3632)
 - Process Inspector: a “Ports” column, and the same number in a program’s Statistics, show how many Mach ports it has.
   (#3641)
+- Process Inspector, Libraries: files with programs for the graphics chip are no longer marked as unsigned, and a file
+  that cannot be read says why. (#3645)
 
 ## v2.215.0
 

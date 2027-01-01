@@ -91,6 +91,9 @@ public struct MachOFile: Sendable, Equatable {
         }
     }
     public var slices: [Slice]
+    /// #3645: a part is for a processor of a Mac. Archives of programs for the graphics chip have the same form and are no libraries.
+    public var isForProcessor: Bool { slices.contains { [0x0100_000C, 0x0200_000C, 0x0100_0007, 12, 7].contains($0.cpu) } }
+    public var isForGraphics: Bool { !slices.isEmpty && slices.allSatisfy { $0.cpu == 0x0100_0013 } }
     public init(_ slices: [Slice]) { self.slices = slices }
 
     /// The one that a region beginning here in the file belongs to.
@@ -168,6 +171,8 @@ public enum ProcessLibraryPlace: Sendable, Equatable {
 public struct ProcessLibraryContents: Sendable, Equatable {
     /// nil: it is no Mach-O file.
     public var code: MachOFile?
+    /// #3645: `code` when it is a program or library; only such a file has a signature, a version and a processor.
+    public var library: MachOFile? { code.flatMap { $0.isForProcessor ? $0 : nil } }
     /// The bundle that it is a part of; nil: not looked for.
     public var bundle: ProcessBundle?
     /// It could not be opened.
@@ -262,7 +267,7 @@ public final class ProcessLibraryStore: @unchecked Sendable {       // everythin
             (self.place, self.contents, self.signature) = (place, contents, signature)
         }
         /// Only code has a signature of its own.
-        public var canCheck: Bool { place == .there && contents?.code != nil && signature == nil }
+        public var canCheck: Bool { place == .there && contents?.library != nil && signature == nil }
     }
     private let lock = NSLock(), most: Int
     private var places: [String: ProcessLibraryPlace] = [:], contents: [Key: ProcessLibraryContents] = [:], signatures: [Key: ProcessSignature] = [:]

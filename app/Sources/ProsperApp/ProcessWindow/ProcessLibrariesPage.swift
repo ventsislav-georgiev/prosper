@@ -19,7 +19,7 @@ enum ProcessLibraryColumn: String, CaseIterable, Sendable {
         case .description: PlainListColumn(id: rawValue, title: "Description", hint: "The app, framework or bundle that the file is a part of.", width: 170, isWide: true)
         case .version: PlainListColumn(id: rawValue, title: "Version", hint: "Of the framework or bundle; of a single library its own.", width: 90, isUsual: false)
         case .path: PlainListColumn(id: rawValue, title: "File name", hint: "The path of the file.", width: 220, isUsual: false, isCutInMiddle: true)
-        case .type: PlainListColumn(id: rawValue, title: "Type", hint: "What it is: a library, or only data that the program has mapped.", width: 96, isUsual: false)
+        case .type: PlainListColumn(id: rawValue, title: "Type", hint: "What it is: a library, programs for the graphics chip, or only data that the program has mapped.", width: 96, isUsual: false)
         case .signedBy: PlainListColumn(id: rawValue, title: "Signed by", hint: "Whose signature is on the file. Checked on the file, not in the memory; the network is not asked.", width: 180, isUsual: false)
         case .architecture: PlainListColumn(id: rawValue, title: "Architecture", hint: "The kind of processor that the loaded part of it is for.", width: 100, isUsual: false)
         case .modified: PlainListColumn(id: rawValue, title: "File modified", hint: "When the file was last written.", width: 150, isUsual: false)
@@ -52,7 +52,7 @@ enum ProcessLibraryOption: String, CaseIterable, Sendable {
 
 /// One file as the page shows it.
 struct ProcessLibraryLine {
-    enum Kind { case program, library, framework, bundle, linker, mapped }
+    enum Kind { case program, library, framework, bundle, linker, mapped, graphics }
     static let notYet = "Not looked at yet"
 
     /// Most libraries are a few megabytes: one digit more than the page of all programs shows.
@@ -62,7 +62,7 @@ struct ProcessLibraryLine {
 
     let library: ProcessLibrary, facts: ProcessLibraryStore.Facts
     private var file: MemoryRegion.File { library.file }
-    private var slice: MachOFile.Slice? { facts.contents?.code?.slice(at: library.offset) ?? facts.contents?.code?.slices.first }
+    private var slice: MachOFile.Slice? { facts.contents?.library?.slice(at: library.offset) ?? facts.contents?.library?.slices.first }
     private var isLookedAt: Bool { facts.place == .there || facts.place == .personal }
     private var isRead: Bool { isLookedAt && facts.contents?.isUnread == false }
 
@@ -70,7 +70,7 @@ struct ProcessLibraryLine {
     var kind: Kind? {
         if library.isProgram { return .program }
         guard isRead else { return library.canRun ? .library : nil }
-        guard let slice else { return .mapped }
+        guard let slice else { return facts.contents?.code?.isForGraphics == true ? .graphics : .mapped }
         switch slice.type {
         case 2: return .program
         case 7: return .linker
@@ -83,20 +83,22 @@ struct ProcessLibraryLine {
 
     var name: String { ProcessText.shown((file.path as NSString).lastPathComponent) }
 
-    /// Why nothing is known of what stands in the file; nil: it is known.
-    private var why: String? {
+    /// #3645: why the file cannot be looked into: in few words for its row, and whole. nil: it can, or it was not looked at yet.
+    private var refusal: (words: String, why: String)? {
         switch facts.place {
-        case nil: return Self.notYet
-        case .gone: return "The file is no longer on the disk. The program goes on with what it has loaded."
-        case .replaced: return "Another file is in its place now. The program goes on with the old one, which cannot be read any more."
-        case .guarded: return "macOS guards this file's folder."
-        case .remote: return "It is on a network, which is not asked."
-        case .noPath: return "macOS does not tell its path."
-        case .there, .personal: break
+        case .gone: ("Deleted, still in use", "The file is no longer on the disk. The program goes on with what it has loaded.")
+        case .replaced: ("Replaced since", "Another file is in its place now. The program goes on with the old one, which cannot be read any more.")
+        case .guarded: ("Guarded by macOS", "macOS guards this file's folder.")
+        case .remote: ("On a network", "It is on a network, which is not asked.")
+        case .noPath: ("No path", "macOS does not tell its path.")
+        case .there, .personal: facts.contents?.isUnread == true ? ("macOS refuses access", "macOS refuses to open the file.") : nil
+        case nil: nil
         }
-        guard let contents = facts.contents else { return Self.notYet }
-        return contents.isUnread ? "macOS refuses to open the file." : nil
     }
+    /// Why nothing is known of what stands in the file; nil: it is known.
+    private var why: String? { isLate ? Self.notYet : refusal?.why }
+    /// What only a program or library has.
+    private func only(_ words: String) -> String { "Only programs and libraries for the processor \(words)." }
 
     /// The bundle's version is that of its programs and of a framework's one library, not of all that lies in it.
     private var hasBundlesVersion: Bool {
@@ -123,13 +125,13 @@ struct ProcessLibraryLine {
         }
     }
     /// The processor of the part that is loaded. nil: not known, no program, or a file with several parts that is mapped as a whole.
-    var processor: UInt32? { isRead ? facts.contents?.code?.slice(at: library.offset)?.cpu : nil }
+    var processor: UInt32? { isRead ? facts.contents?.library?.slice(at: library.offset)?.cpu : nil }
 
     /// #3237: the first that is true and on, with what VoiceOver says for it; nil there: it is said already.
     func light(_ on: Set<ProcessLibraryOption>, program: UInt32?) -> (kind: ProcessRowKind, word: String?)? {
         if on.contains(.highlightUnsigned), isUnsigned { return (.unsigned, ProcessRowKind.unsigned.word) }
         if on.contains(.highlightOther), let program, let processor, processor != program { return (.root, "for another processor") }
-        if on.contains(.highlightMapped), kind == .mapped { return (.debugged, nil) }
+        if on.contains(.highlightMapped), kind?.isData == true { return (.debugged, nil) }
         if on.contains(.highlightApples), isApples { return (.job, "Apple's") }
         return nil
     }
@@ -149,8 +151,7 @@ struct ProcessLibraryLine {
             return PlainListCell(Self.bytes(UInt64(clamping: library.size)), Double(library.size),
                                  hint: "\(library.size.formatted()) bytes in \(library.regions.formatted()) \(library.regions == 1 ? "part" : "parts")")
         case .description:
-            if facts.place == .gone { return PlainListCell("Gone from the disk", hint: why, isDim: true) }
-            if facts.place == .replaced { return PlainListCell("Replaced on the disk", hint: why, isDim: true) }
+            if let refusal { return PlainListCell(refusal.words, hint: refusal.why, isDim: true) }
             return known {
                 guard let bundle = facts.contents?.bundle, bundle.problem != .noBundle else { return PlainListCell(none: "It is in no app, framework or bundle.") }
                 guard bundle.problem == nil, let title = bundle.name.map(ProcessText.shown), !title.isEmpty else { return PlainListCell(none: "The description of its bundle cannot be read.") }
@@ -160,19 +161,19 @@ struct ProcessLibraryLine {
             return known {
                 if hasBundlesVersion, let version = facts.contents?.bundle?.version.map(ProcessText.shown) { return PlainListCell(version, sortedBy: Self.key(version)) }
                 if let version = slice?.versionText { return PlainListCell(version, sortedBy: Self.key(version)) }
-                return PlainListCell(none: kind == .mapped ? "Only programs and libraries have a version." : "The file names no version.")
+                return PlainListCell(none: kind?.isData == true ? only("have a version") : "The file names no version.")
             }
         case .path: return file.path.isEmpty ? PlainListCell(none: "macOS does not tell its path.") : PlainListCell(ProcessText.shown(file.path))
         case .type: return kind.map { PlainListCell($0.title) } ?? PlainListCell(unknown: why ?? Self.notYet)
         case .signedBy:
             return known {
-                guard facts.contents?.code != nil else { return PlainListCell(none: "Only programs and libraries have a signature.") }
+                guard facts.contents?.library != nil else { return PlainListCell(none: only("have a signature")) }
                 guard let signature = facts.signature else { return PlainListCell(unknown: Self.notYet) }
                 return PlainListCell(ProcessGeneralContent.text(signature))
             }
         case .architecture:
             return known {
-                guard let slice, let code = facts.contents?.code else { return PlainListCell(none: "Only programs and libraries are for a processor.") }
+                guard let slice, let code = facts.contents?.library else { return PlainListCell(none: "Only programs and libraries are for a processor.") }
                 return PlainListCell(slice.architecture, hint: code.slices.count > 1 ? "The file has \(code.slices.map(\.architecture).joined(separator: ", "))." : nil)
             }
         case .modified, .fileSize:
@@ -190,8 +191,7 @@ struct ProcessLibraryLine {
     }
 
     var spoken: String {
-        let state: String? = facts.place == .gone ? "gone from the disk" : facts.place == .replaced ? "replaced on the disk" : nil
-        return [name.isEmpty ? "without a name" : name, kind?.title.lowercased(), Self.bytes(UInt64(clamping: library.size)), state].compactMap { $0 }.joined(separator: ", ")
+        [name.isEmpty ? "without a name" : name, kind?.spoken, Self.bytes(UInt64(clamping: library.size)), refusal?.words].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// `program`: the processor of the program itself.
@@ -216,8 +216,12 @@ extension ProcessLibraryLine.Kind {
         case .bundle: "Bundle"
         case .linker: "Dynamic linker"
         case .mapped: "Mapped file"
+        case .graphics: "GPU programs"
         }
     }
+    var spoken: String { self == .graphics ? title : title.lowercased() }
+    /// No library: counted with the mapped files.
+    var isData: Bool { self == .mapped || self == .graphics }
 }
 
 /// What the page shows beside the rows.
@@ -229,12 +233,12 @@ enum ProcessLibrariesState: Equatable, Sendable {
 
     init(_ lines: [ProcessLibraryLine], of reading: ProcessLibraryReading) {
         let kinds = lines.map(\.kind), count = lines.count
-        let mapped = kinds.count { $0 == .mapped }, libraries = kinds.count { $0 != nil && $0 != .mapped && $0 != .program }
+        let mapped = kinds.count { $0?.isData == true }, libraries = kinds.count { $0 != nil && $0?.isData != true && $0 != .program }
         func words(_ count: Int, _ one: String, _ many: String) -> String? { count == 0 ? nil : "\(count.formatted()) \(count == 1 ? one : many)" }
         // Until each was looked at the parts would not add up.
         let parts = lines.contains { $0.isLate } ? [] : [words(kinds.count { $0 == .program }, "program", "programs"),
                                                          words(libraries, "library", "libraries"), words(mapped, "mapped file", "mapped files"),
-                                                         words(kinds.count { $0 == nil }, "not known", "not known")].compactMap { $0 }
+                                                         words(kinds.count { $0 == nil }, "cannot be read", "cannot be read")].compactMap { $0 }
         let all = reading.total > count ? "The first \(count.formatted()) of \(reading.total.formatted()) files" : words(count, "file", "files") ?? ""
         let cut = reading.isWhole ? "" : " The reading broke off: there may be more."
         let slow = reading.cost < Self.dear ? "" : "\nOne reading takes \(Int(min(reading.cost, 1_000) * 1_000)) ms, so the list is read every tenth time. \u{2318}R reads it now."

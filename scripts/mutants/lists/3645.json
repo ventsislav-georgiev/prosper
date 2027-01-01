@@ -1,0 +1,21 @@
+{
+  "entry": 3645,
+  "filter": "ProcessLibraryLineTests",
+  "mutants": [
+    {"name": "m1_a_signature_is_asked_of_a_graphics_file", "file": "app/Sources/StatsCore/ProcessLibraries.swift",
+     "old": "contents?.library != nil && signature == nil", "new": "contents?.code != nil && signature == nil",
+     "expect": "killed", "filter": "ProcessLibraryLineTests/testAFileForTheGraphicsChipIsNoLibrary", "note": "the red row of the archives"},
+    {"name": "m2_one_part_for_the_processor_is_not_enough", "file": "app/Sources/StatsCore/ProcessLibraries.swift",
+     "old": "slices.contains { [0x0100_000C", "new": "slices.allSatisfy { [0x0100_000C",
+     "expect": "killed", "filter": "ProcessLibraryLineTests/testAFileForTheGraphicsChipIsNoLibrary", "note": "a library with a part for the chip is asked for no signature"},
+    {"name": "m3_the_row_does_not_say_why", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+     "old": "            if let refusal { return PlainListCell(refusal.words, hint: refusal.why, isDim: true) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLibraryLineTests/testARowSaysWhyItsFileCannotBeRead", "note": "a dash, the reason only in the hover"},
+    {"name": "m4_graphics_files_count_as_libraries", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+     "old": "self == .mapped || self == .graphics", "new": "self == .mapped",
+     "expect": "killed", "filter": "ProcessLibraryLineTests/testAFileForTheGraphicsChipIsNoLibrary", "note": "the status line and the colour"},
+    {"name": "m5_any_other_processor_is_the_graphics_chip", "file": "app/Sources/StatsCore/ProcessLibraries.swift",
+     "old": "slices.allSatisfy { $0.cpu == 0x0100_0013 }", "new": "slices.contains { $0.cpu == 0x0100_0013 }",
+     "expect": "killed", "filter": "ProcessLibraryLineTests/testAFileForTheGraphicsChipIsNoLibrary", "note": "a file of two unknown kinds is only a mapped file"}
+  ]
+}

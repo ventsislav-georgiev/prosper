@@ -244,11 +244,90 @@ final class ProcessLibraryLineTests: XCTestCase {
                 XCTAssertTrue(cell.text == ProcessCellContent.dash && cell.hint?.isEmpty == false)
             }
         }
-        XCTAssertEqual([ProcessLibraryPlace.gone, .replaced].map { line(library("/opt/x", 1), $0).cell(.description).text }, ["Gone from the disk", "Replaced on the disk"])
-        XCTAssertTrue(line(library("/opt/x", 1), .gone).spoken.hasSuffix("gone from the disk"))
+        XCTAssertEqual([ProcessLibraryPlace.gone, .replaced].map { line(library("/opt/x", 1), $0).cell(.description).text }, ["Deleted, still in use", "Replaced since"])
+        XCTAssertTrue(line(library("/opt/x", 1), .gone).spoken.hasSuffix(", Deleted, still in use"))
         XCTAssertEqual(line(library("/opt/x", 1), .there, ProcessLibraryContents(isUnread: true)).cell(.version).hint, "macOS refuses to open the file.")
         XCTAssertEqual(line(library("/opt/a\n\u{202E}b", 1)).cell(.path).text, "/opt/a b")
         XCTAssertLessThan(ProcessLibraryLine.key("1.9"), ProcessLibraryLine.key("1.10"))
+    }
+
+    /// #3645: an archive of programs for the graphics chip has the form of a library and is none.
+    func testAFileForTheGraphicsChipIsNoLibrary() throws {
+        let chip: UInt32 = 0x0100_0013, arm = dylib()
+        /// Each part with its processor, in a file of several; as macOS ships them: type 13 and no version.
+        func fat(_ parts: [(UInt32, [UInt8])]) -> [UInt8] {
+            var head = big(0xCAFE_BABE) + big(UInt32(parts.count)), rest: [UInt8] = []
+            for (cpu, bytes) in parts {
+                let entry: [UInt32] = [cpu, 0, UInt32(8 + 20 * parts.count + rest.count), UInt32(bytes.count), 4]
+                head += entry.flatMap(big)
+                rest += bytes
+            }
+            return head + rest
+        }
+        let gpu = dylib(cpu: chip, type: 13), odd = dylib(cpu: 0x0100_0017, type: 13), all = Set(ProcessLibraryOption.allCases)
+        let files: [(name: String, bytes: [UInt8], title: String, isCode: Bool)] = [
+            ("all.metallib", fat([(chip, gpu), (chip, gpu), (chip, gpu)]), "GPU programs", false), ("thin.metallib", gpu, "GPU programs", false),
+            ("both", fat([(chip, gpu), (0x0100_000C, arm)]), "Framework", true), ("real.dylib", arm, "Framework", true),
+            ("intel.dylib", dylib(cpu: 0x0100_0007), "Framework", true), ("old.dylib", dylib(cpu: 7), "Framework", true), ("older.dylib", dylib(cpu: 12), "Framework", true), ("watch.dylib", dylib(cpu: 0x0200_000C), "Framework", true),
+            ("odd", fat([(chip, gpu), (0x0100_0017, odd)]), "Mapped file", false), ("thinodd", odd, "Mapped file", false),
+        ]
+        let own = library("/opt/tool", 1, isProgram: true), store = ProcessLibraryStore()
+        let made = files.enumerated().map { library("/opt/Example.framework/Resources/\($1.name)", UInt64($0) + 2, canRun: false) }
+        var disk = ProcessLibraryFiles(), signed: [String] = []
+        let bytes = Dictionary(uniqueKeysWithValues: zip(made.map(\.file.path), files.map(\.bytes)))
+        disk.contents = { file in ProcessLibraryContents(code: bytes[file.path].map { parse($0) } ?? MachOFile([.init(type: 2)]), bundle: bundle("Example Kit", "4.5")) }
+        store.look([own] + made, disk) { true }
+        for one in made { store.check(one) { signed.append(($0 as NSString).lastPathComponent); return .notSigned } }
+        XCTAssertEqual(signed, files.filter(\.isCode).map(\.name), "no signature is asked for what never has one")
+        let rows = ProcessLibraryRows(ProcessLibraryReading([own] + made), store, all)
+        for (one, file) in zip(made, files) {
+            let line = ProcessLibraryLine(library: one, facts: store.facts(one)), row = try XCTUnwrap(rows.rows.first { $0.id == one.id })
+            XCTAssertEqual(line.cell(.type).text, file.title, file.name)
+            XCTAssertEqual(row.kind, file.isCode ? .unsigned : .debugged, file.name)
+            XCTAssertEqual(line.row([.highlightUnsigned, .highlightOther], program: 0x0100_000C).kind, file.isCode ? .unsigned : nil, file.name)
+            XCTAssertEqual(row.spoken.contains("no valid signature"), file.isCode, file.name)
+            XCTAssertEqual(line.cell(.description).text, "Example Kit", "what it is a part of is known")
+            guard !file.isCode else { continue }
+            XCTAssertTrue(line.processor == nil && !line.isVerified && !line.isUnsigned, file.name)
+            XCTAssertEqual(row.spoken, "\(file.name), \(file.title == "GPU programs" ? "GPU programs" : "mapped file"), \(ProcessLibraryLine.bytes(16_384))")
+            for column in [Column.version, .signedBy, .architecture] { XCTAssertTrue(line.cell(column).text.isEmpty && line.cell(column).hint?.hasPrefix("Only programs and libraries") == true, "\(file.name) \(column)") }
+        }
+        XCTAssertEqual(rows.state.status, "11 files: 1 program, 6 libraries, 4 mapped files. Apple's own libraries are in one shared cache and not listed.")
+    }
+
+    /// #3645: in the row itself, not only in the hover.
+    func testARowSaysWhyItsFileCannotBeRead() {
+        let data = library("/opt/x", 1, canRun: false), unread = ProcessLibraryContents(isUnread: true)
+        let each: [(ProcessLibraryPlace, ProcessLibraryContents?, String, String)] = [
+            (.gone, nil, "Deleted, still in use", "no longer on the disk"), (.replaced, nil, "Replaced since", "Another file is in its place"), (.guarded, nil, "Guarded by macOS", "guards this file"),
+            (.there, unread, "macOS refuses access", "refuses to open"), (.remote, nil, "On a network", "on a network"), (.noPath, nil, "No path", "does not tell its path"),
+        ]
+        for (place, contents, words, why) in each {
+            let one = line(data, place, contents), cell = one.cell(.description), row = one.row([], program: nil)
+            XCTAssertEqual(cell.text, words)
+            XCTAssertTrue(cell.isDim && cell.hint?.contains(why) == true, words)
+            XCTAssertNotEqual(cell.order, .unknown, "it is sorted by its words")
+            XCTAssertTrue(row.words.contains(RowMatcher.Form.folded.of(words)), "the filter finds \(words)")
+            XCTAssertEqual(row.spoken, "x, \(ProcessLibraryLine.bytes(16_384)), \(words)")
+        }
+        // Not looked at yet: where it lies, or what stands in it.
+        for late in [line(data, nil), line(data, .there), line(data, .personal)] {
+            XCTAssertTrue(late.isLate && late.cell(.description).text == ProcessCellContent.dash && late.cell(.description).hint == "Not looked at yet")
+            XCTAssertEqual(late.spoken, "x, \(ProcessLibraryLine.bytes(16_384))")
+        }
+    }
+
+    func testTheStatusCountsWhatCannotBeRead() {
+        let font = ProcessLibraryContents(), places: [ProcessLibraryPlace] = [.gone, .guarded, .remote]
+        func status(_ count: Int, late: Bool = false) -> String {
+            var lines = [line(library("/opt/a.ttf", 1, canRun: false), .there, font)]
+            lines += places.prefix(count).enumerated().map { line(library("/opt/\($0)", UInt64($0) + 2, canRun: false), $1) }
+            if late { lines.append(line(library("/opt/late", 9, canRun: false), nil)) }
+            return ProcessLibrariesState(lines, of: ProcessLibraryReading(lines.map(\.library))).status
+        }
+        XCTAssertEqual([0, 1, 3].map { status($0).replacingOccurrences(of: " " + ProcessLibrariesState.shared, with: "") },
+                       ["1 file: 1 mapped file.", "2 files: 1 mapped file, 1 cannot be read.", "4 files: 1 mapped file, 3 cannot be read."])
+        XCTAssertTrue(status(3, late: true).hasPrefix("5 files. "), "the parts come when each was looked at")
     }
 
     func testOptionsStatusAndColours() {
@@ -477,6 +556,22 @@ final class ProcessLibrariesPageTests: XCTestCase {
         XCTAssertEqual(t.disk.count("sign /opt/example/libb"), 0)
         other.turn(to: .libraries)
         await eventually("and goes on") { t.r.fake.go(); return t.disk.count("sign /opt/example/libb") == 1 }
+    }
+
+    /// #3645
+    func testTheFilterFindsWhyAFileCannotBeRead() async throws {
+        let s = stage([own, b, a])
+        s.disk.places = ["/opt/example/liba.dylib": .gone, "/opt/example/libb.dylib": .guarded]
+        let (model, _) = try await Files.opened(s.r), list = model.libraries
+        await eventually("looked at") { self.cell(model, "liba.dylib", .description) == "Deleted, still in use" && model.libraryReader.isIdle }
+        list.filter = "still in use"
+        XCTAssertEqual(seen(model), ["liba.dylib"])
+        list.filter = "guarded"
+        XCTAssertEqual(seen(model), ["libb.dylib"])
+        list.filter = ""
+        list.click("description")
+        XCTAssertEqual(seen(model).filter { $0 != "browser" }, list.sort?.ascending == false ? ["libb.dylib", "liba.dylib"] : ["liba.dylib", "libb.dylib"], "sorted by these words")
+        XCTAssertTrue(ProcessListFile.csv(list.shot().table(false)).contains(",\"Deleted, still in use\"\r\n"), "saved as the column")
     }
 
     func testADearReadingIsMadeEveryTenthTime() async throws {
