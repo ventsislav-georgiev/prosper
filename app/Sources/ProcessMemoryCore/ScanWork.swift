@@ -292,7 +292,7 @@ final class ScanWork: @unchecked Sendable {
     func compare(_ rule: ScanRule, _ now: UnsafeRawBufferPointer, _ old: UnsafeRawBufferPointer?, starts: Int,
                  step: Int) -> PieceHits {
         var hits = PieceHits()
-        do { try PieceCompare.run(rule, piece: now, old: old, starts: starts, step: step, into: &hits) } catch {
+        do { try PieceCompare.run(rule, piece: now, old: old, starts: starts, step: step, into: &hits, isWanted: { stopped == nil }) } catch {     // after a stop `run` gives back nothing
             // The session checked the step, and old bytes are always as long as the new ones.
             preconditionFailure("\(error)")
         }

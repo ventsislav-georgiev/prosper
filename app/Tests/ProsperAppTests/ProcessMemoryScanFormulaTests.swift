@@ -362,6 +362,23 @@ final class ProcessMemoryScanFormulaTests: XCTestCase {
         }
     }
 
+    /// A long formula over one piece: asked every 4,096 places, and after a no not one more is worked out.
+    func testItAsksInsideAPieceWhetherItIsStillWanted() throws {
+        let rule = try ScanRule(formula: "value = 0", for: .number(.int8)), zeros = [UInt8](repeating: 0, count: 5 * 4096 + 7)
+        for most in [0, 2, 100] {
+            var asked = 0, hits = PieceHits()
+            // Used before, so that what is left of it would be seen.
+            try zeros.withUnsafeBytes { try PieceCompare.run(rule, piece: $0, into: &hits) }
+            XCTAssertEqual(hits.count, zeros.count)
+            try zeros.withUnsafeBytes { try PieceCompare.run(rule, piece: $0, into: &hits, isWanted: { asked += 1; return asked <= most }) }
+            XCTAssertEqual(asked, min(most + 1, 6))
+            XCTAssertEqual(hits.count, min(most * 4096, zeros.count))
+            var places = 0
+            hits.forEachOffset { _ in places += 1 }
+            XCTAssertEqual(places, hits.count)
+        }
+    }
+
     func testAtEveryByteAndOverTheBorderOfAPiece() throws {
         let memory = FakeTarget(pages: 5), session = ScanSession(memory: memory, settings: scanSettings(tempDir()))
         // The second one lies in two pieces.

@@ -104,7 +104,7 @@ In this order. The switch is set only when every line is done.
 
 1. These planted faults are killed (`scripts/mutants/lists`): #3053 m11 and m12, #3210, #3390, #3392, #3396, #3397, #3401,
    #3407, #3411, #3418, #3419, #3400, #3416, #3420, #3421, #3422, #3425, #3426, #3432, #3433, #3434, #3438, #3439, #3451, #3457, #3458, #3461, #3467, #3468,
-   #3472, #3477, #3478, #3363, #3475, #3483 and #3496.
+   #3472, #3477, #3478, #3363, #3475, #3483, #3484 and #3496.
 2. #3420 has landed (done), with its row that starts a real program.
 3. #3210's last round, R1 to R3, and who pressed the button of the question (#3425: P3, whether a program can make up a click or key
    of the person) are settled. R2 of #3210 by hand: a program below a session's master, one whose parent has ended, one from `open`.

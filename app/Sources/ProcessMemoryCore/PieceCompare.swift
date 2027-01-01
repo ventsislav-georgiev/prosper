@@ -94,12 +94,17 @@ public struct PieceHits: Equatable, Sendable {
         (self.slots, self.step, count, isAll, words) = (slots, step, slots, true, [])
     }
 
-    /// #3484: a formula gives 64 slots at a time itself.
-    fileprivate mutating func fill(slots: Int, step: Int, _ run: inout FormulaRun) {
+    /// #3484: a formula gives 64 slots at a time itself. It may take a hundred times as long as another rule, so it asks in
+    /// between whether it is still wanted; when not, the rest of the slots says nothing.
+    fileprivate mutating func fill(slots: Int, step: Int, _ run: inout FormulaRun, _ isWanted: () -> Bool) {
         (self.slots, self.step, isAll, count) = (slots, step, false, 0)
         let needed = slots / 64 + (slots % 64 == 0 ? 0 : 1)
         if words.count != needed { words = [UInt64](repeating: 0, count: needed) }
         for index in 0..<needed {
+            if index % 64 == 0, !isWanted() {
+                for rest in index..<needed { words[rest] = 0 }
+                return
+            }
             words[index] = run.hits(from: index * 64, count: min(64, slots - index * 64))
             count += words[index].nonzeroBitCount
         }
@@ -166,8 +171,10 @@ public enum PieceCompare {
     /// piece is read `size - 1` bytes longer than its own part, and `starts` is that own part: a value over the border
     /// is then found here and not again in the next piece. The own part should be a multiple of `step`.
     /// `step` nil means the size of the type. `hits` is overwritten; hand the same one in again to save its memory.
+    /// `isWanted` is asked while a formula runs, every 4,096 slots; after a no `hits` is not whole and must not be used.
     public static func run(_ rule: ScanRule, piece: UnsafeRawBufferPointer, old: UnsafeRawBufferPointer? = nil,
-                           starts: Int? = nil, step: Int? = nil, into hits: inout PieceHits) throws(PieceFault) {
+                           starts: Int? = nil, step: Int? = nil, into hits: inout PieceHits,
+                           isWanted: () -> Bool = { true }) throws(PieceFault) {
         let size = rule.type.size
         let step = step ?? size
         guard step >= 1 else { throw .badStep }
@@ -183,7 +190,7 @@ public enum PieceCompare {
         let area = Area(now: now, before: old?.baseAddress ?? now, slots: slots, step: step)
         if let formula = rule.formula {
             var run = FormulaRun(formula, now: area.now, before: area.before, step: step)
-            return hits.fill(slots: slots, step: step, &run)
+            return hits.fill(slots: slots, step: step, &run, isWanted)
         }
         if let share = rule.share { shares(rule, share, area, &hits) } else { numbers(rule, area, &hits) }
         // After the loops, so they know nothing of it and cost what they did.

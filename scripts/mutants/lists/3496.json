@@ -25,6 +25,18 @@
      "expect": "killed", "filter": "ProcessMemoryToolSessionTests/testAStopForAnEarlierSearchThatIsGoneIsSaidAsThat", "note": "the wrong reason"},
     {"name": "m8_the_field_keeps_its_first_spoken_name", "file": "app/Sources/ProsperApp/AgentIsland/ScaledTextField.swift",
      "old": "if let voice, field.accessibilityLabel() != voice {", "new": "if let voice, field.window == nil {",
-     "expect": "killed", "filter": "ProcessLabWindowTests/testAFormulaInTheWindow", "note": "VoiceOver says Value to search for over a formula; offscreen window, no real one"}
+     "expect": "killed", "filter": "ProcessLabWindowTests/testAFormulaInTheWindow", "note": "VoiceOver says Value to search for over a formula; offscreen window, no real one"},
+    {"name": "m9_the_step_limit_is_not_kept", "file": "app/Sources/ProcessMemoryCore/ScanFormulaReader.swift",
+     "old": "guard steps.count < ScanFormula.stepLimit else {", "new": "guard steps.count < ScanFormula.stepLimit * 2 else {",
+     "expect": "killed", "filter": "ProcessMemoryScanFormulaTests/testTheLimits", "note": "pure"},
+    {"name": "m10_the_reader_takes_any_length", "file": "app/Sources/ProcessMemoryCore/ScanFormulaReader.swift",
+     "old": "guard scalars.count <= ScanFormula.lengthLimit else {", "new": "guard scalars.count <= ScanFormula.lengthLimit + 1 else {",
+     "expect": "killed", "filter": "ProcessMemoryScanFormulaTests/testTheLimits", "note": "the text is cut and searched for all the same"},
+    {"name": "m11_a_longer_text_crosses", "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+     "old": "first.unicodeScalars.count > ScanFormula.lengthLimit || !second.isEmpty {", "new": "!second.isEmpty {",
+     "expect": "killed", "filter": "ProcessMemoryToolWireTests/testAFormulaGoesAlone", "note": "pure"},
+    {"name": "m12_stop_is_not_heard_inside_a_piece", "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+     "old": "if index % 64 == 0, !isWanted() {", "new": "if index == 0, !isWanted() {",
+     "expect": "killed", "filter": "ProcessMemoryScanFormulaTests/testItAsksInsideAPieceWhetherItIsStillWanted", "note": "pure"}
   ]
 }
