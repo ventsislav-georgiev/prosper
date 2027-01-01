@@ -135,9 +135,11 @@ final class ProcessLabBytesTests: XCTestCase {
         let mine = Self.heap + 0x1000, its = Self.heap + 0x2000
         for isOwn in [true, false] {
             let s = try await stage(opens: false)
+            s.rig.session.open(LabSessionRig.program(7))
+            await s.rig.settle()
             if isOwn { s.model.show(mine) }
             XCTAssertEqual(s.model.showForScript(its), isOwn ? ProcessLabScriptWords.onTheWay : nil)
-            await s.rig.open()
+            await s.rig.say(.opened)
             await eventually("the bytes are there") { s.model.view != nil && s.chosen != nil }
             XCTAssertEqual(s.chosen, isOwn ? mine...mine : its...its)
         }

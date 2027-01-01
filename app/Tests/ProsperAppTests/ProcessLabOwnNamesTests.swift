@@ -131,7 +131,7 @@ final class ProcessLabOwnNamesTests: XCTestCase {
         let s = try await stage()
         s.own.scripts = 1
         let first = try await done(s) { await s.own.name(near: helper) }
-        XCTAssertEqual(first?.hasPrefix("helper+"), true, "\(first ?? "nil"): that one is in the whole table only")
+        XCTAssertEqual(first, "_helper+4", "that one is in the whole table only")
         let again = try await done(s) { await s.own.name(near: helper) }
         XCTAssertEqual(again, first)
         let nowhere = try await done(s) { await s.own.name(near: 0x10) }

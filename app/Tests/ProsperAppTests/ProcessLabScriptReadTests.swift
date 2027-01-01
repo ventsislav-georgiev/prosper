@@ -256,7 +256,7 @@ final class ProcessLabScriptReadTests: XCTestCase {
             ("address()", "address needs a text, such as address(\"1000+10\")."), ("address(10)", "address needs a text, such as address(\"1000+10\")."), ("address({1})", "address needs a text, such as address(\"1000+10\")."),
             ("nameof('a')", "nameof \(address)"), ("show(nil)", "show \(address)"), ("hex('1')", "hex needs a whole number."), ("hex(1.5)", "hex needs a whole number."),
             ("list.row()", "list.row needs the number or the name of a row."), ("list.value({})", "list.value needs the number or the name of a row."),
-            ("list.row(('a'):rep(4001))", "list.row takes a name of 1,000 letters at most."), ("list.value(('a'):rep(1 << 24))", "list.value takes a name of 1,000 letters at most."),
+            ("list.row(('a'):rep(4001))", "list.row takes a name of 1,000 letters at most."), ("list.value(('a'):rep(1 << 22))", "list.value takes a name of 1,000 letters at most."),
             ("ask()", "ask needs a text to ask."), ("ask(' ')", "ask needs a text to ask."), ("ask('a', {})", "ask needs a text as its second value."),
         ]
         let rig = Rig()
@@ -521,7 +521,7 @@ final class ProcessLabScriptReadTests: XCTestCase {
         let question = ProcessLabScriptQuestion(script: "Co\u{202E}ins\u{200B}\tone", text: "a\u{2066}b\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{2028}c", usual: "1\u{202E}0")
         XCTAssertEqual([question.script, question.usual], ["Coins one", "10"])
         XCTAssertEqual(question.text.unicodeScalars.filter { $0 == "\u{0301}" }.count, 2)
-        XCTAssertTrue(question.text.hasSuffix(" c") && question.text.hasPrefix("ab"))
+        XCTAssertEqual(question.text.unicodeScalars.filter { $0 != "\u{0301}" }.map(String.init).joined(), "ab c")
     }
 
     func testStopInAQuestionEndsTheScript() async {
@@ -676,7 +676,9 @@ final class ProcessLabScriptReadTests: XCTestCase {
         let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         XCTAssertGreaterThan(files.count, 500)
         for file in files where !file.path.contains("/ProcessLab/") {
-            XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("ProcessLabScript"), file.lastPathComponent)
+            // #3546: the app gives each window its look and its smallest size; that is all it knows of this one.
+            let text = try String(contentsOf: file, encoding: .utf8).replacing("ProcessLabScriptsWindow.themedIdentifier", with: "").replacing("ProcessLabScriptsView.smallestSize(", with: "")
+            XCTAssertFalse(text.contains("ProcessLabScript"), file.lastPathComponent)
         }
     }
 }

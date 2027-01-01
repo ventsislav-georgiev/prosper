@@ -388,7 +388,8 @@ final class ProcessLabScriptsTests: XCTestCase {
         }
         XCTAssertEqual(starts, ["ProcessLabScripts.swift"])
         XCTAssertEqual(runs.sorted(), ["ProcessLabScriptsView.swift", "ProcessLabScriptsWindow.swift"])
-        XCTAssertEqual(outside, ["AppDelegate.swift", "ProcessLabModel.swift", "ProcessLabOwnNamesGoTo.swift", "ProcessLabView.swift", "ProcessLabWindow.swift"])
+        // The byte view only says the sentences a script hears too (#3545).
+        XCTAssertEqual(outside, ["AppDelegate.swift", "ProcessLabBytes.swift", "ProcessLabModel.swift", "ProcessLabOwnNamesGoTo.swift", "ProcessLabView.swift", "ProcessLabWindow.swift"])
     }
 
     // MARK: an error
