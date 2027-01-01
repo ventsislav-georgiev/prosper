@@ -1,0 +1,31 @@
+{
+  "entry": 3652,
+  "filter": "DiskLinesTests|DiskTableTests",
+  "mutants": [
+    {"name": "m1_the_first_seconds_of_the_line_count", "file": "app/Sources/StatsCore/DiskLines.swift",
+     "old": "            var point = dot - 8         // six digits and a blank stand between the two\n            while point > clock {\n                defer { point -= 1 }\n",
+     "new": "            var point = clock\n            while point < dot - 8 {\n                defer { point += 1 }\n",
+     "expect": "killed", "filter": "DiskLinesTests/testAPathThatLooksLikeTheRest"},
+    {"name": "m2_a_line_without_an_end_is_kept", "file": "app/Sources/StatsCore/DiskLines.swift",
+     "old": "guard count <= Self.longest - rest.count else {", "new": "guard count <= 4 << 20 else {",
+     "expect": "killed", "filter": "DiskLinesTests/testALineWithoutAnEnd", "note": "at most 1 MB of made-up text is kept"},
+    {"name": "m3_two_halves_become_one_line", "file": "app/Sources/StatsCore/DiskLines.swift",
+     "old": "        if !rest.isEmpty || isTooLong { notUnderstood += 1 }\n        rest.removeAll(keepingCapacity: true)\n", "new": "",
+     "expect": "killed", "filter": "DiskLinesTests/testWhatTheSenderLeftOut"},
+    {"name": "m4_an_unknown_thread_goes_to_any_program", "file": "app/Sources/StatsCore/DiskTable.swift",
+     "old": "owners[line.thread].map { .known($0) }", "new": "(owners[line.thread] ?? owners.values.first).map { .known($0) }",
+     "expect": "killed", "filter": "DiskTableTests/testTwoProgramsWithOneName"},
+    {"name": "m5_what_leaves_is_not_counted", "file": "app/Sources/StatsCore/DiskTable.swift",
+     "old": "if let entry = entries.removeValue(forKey: one.key) { rest = joined(entry) }", "new": "entries.removeValue(forKey: one.key)",
+     "expect": "killed", "filter": "DiskTableTests/testTheLimit"},
+    {"name": "m6_the_smallest_goes_first", "file": "app/Sources/StatsCore/DiskTable.swift",
+     "old": "$0.seen != $1.seen ? $0.seen < $1.seen : $0.bytes < $1.bytes", "new": "$0.bytes < $1.bytes",
+     "expect": "killed", "filter": "DiskTableTests/testTheLimit"},
+    {"name": "m7_a_clock_that_goes_back_takes_time_away", "file": "app/Sources/StatsCore/DiskTable.swift",
+     "old": "if let last, now > last {", "new": "if let last {",
+     "expect": "killed", "filter": "DiskTableTests/testRateAndAverage"},
+    {"name": "m8_the_pause_counts", "file": "app/Sources/StatsCore/DiskTable.swift",
+     "old": "(last, beat) = (nil, clock)", "new": "beat = clock",
+     "expect": "killed", "filter": "DiskTableTests/testAPauseCountsForNothing"}
+  ]
+}
