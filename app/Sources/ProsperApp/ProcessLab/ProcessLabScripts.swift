@@ -15,7 +15,8 @@ final class ProcessLabScriptsItem: Identifiable {
     fileprivate(set) var stamp: ProcessLabSavedStamp?
     /// It was read, or is new. What could not be read is never saved.
     fileprivate(set) var isRead = false
-    fileprivate(set) var isEdited = false
+    fileprivate(set) var isEdited = false { didSet { onEdited() } }
+    fileprivate var onEdited: () -> Void = {}
     /// Why it was not read or not saved.
     fileprivate(set) var problem: ProcessLabScriptsFault?
     /// Why the last press of Run did nothing.
@@ -27,6 +28,10 @@ final class ProcessLabScriptsItem: Identifiable {
     fileprivate var pending: (() -> Void)?
     fileprivate var hearing: AnyCancellable?
     fileprivate var isTold = false
+    fileprivate var toldMark: Int?
+    /// Signs of its text that cannot be seen, as it was when it was looked at last: that text is `lookedAt`.
+    fileprivate(set) var unseen: ProcessLabScriptsUnseen?
+    fileprivate var lookedAt = -1
     /// For the views: where each was left.
     var selection = NSRange(location: 0, length: 0), top = 0.0
     var outputFollows = true, outputTop = 0
@@ -43,6 +48,10 @@ final class ProcessLabScriptsItem: Identifiable {
     }
 
     var state: ProcessLabScriptState { runner.state }
+    /// The state in words. An error stands in the line that has the mark; one whose line was changed stands in none.
+    var words: String {
+        ProcessLabScripts.words(fault.map { .failed(ProcessLabScriptFault(line: text.marked.map { $0 + 1 }, sentence: $0.sentence)) } ?? state)
+    }
     /// The run goes on with the text it began with.
     var isOfTextBefore: Bool { state.isActive && text.version != ranVersion }
     /// Changed outside of this window, or gone: the person has to choose.
@@ -116,7 +125,10 @@ final class ProcessLabScripts: ObservableObject {
     private let later: (Double, @escaping @MainActor () -> Void) -> () -> Void
     private let onKeep: (ProcessLabScriptsKept) -> Void
     private let copyText: (String) -> Void
-    private var wasOpen = false, isWarned = false
+    private var wasOpen = false
+    private static let closeOnce = "This script is not saved. Close once more to lose what you typed."
+    /// The sentence stands there: the next press closes.
+    private var isWarned: Bool { problem == Self.closeOnce }
 
     init(folder: ProcessLabScriptsFolder?, calls: [ProcessLabScriptCall] = ProcessLabScriptCall.basic, kept: ProcessLabScriptsKept = .init(),
          keep: @escaping (ProcessLabScriptsKept) -> Void = { _ in },
@@ -154,6 +166,8 @@ final class ProcessLabScripts: ObservableObject {
     private func make(_ name: String) -> ProcessLabScriptsItem {
         let item = ProcessLabScriptsItem(name: name, runner: makeRunner(calls))
         item.text.onChange = { [weak self, weak item] in if let item { self?.typed(item) } }
+        // Typed, saved or read anew: one more press would not lose what the sentence spoke of.
+        item.onEdited = { [weak self] in if let self, isWarned { problem = nil } }
         // It tells before it changes; what came together is looked at once.
         item.hearing = item.runner.objectWillChange.sink { [weak self, weak item] in
             MainActor.assumeIsolated {
@@ -190,6 +204,7 @@ final class ProcessLabScripts: ObservableObject {
             let read = try folder.read(item.name)
             (item.stamp, item.isRead, item.isEdited, item.problem) = (read.stamp, true, false, nil)
             if item.text.string != read.text { item.text.put(read.text) }
+            lookForUnseen(item)
         } catch { item.problem = error }
     }
 
@@ -223,7 +238,7 @@ final class ProcessLabScripts: ObservableObject {
             return problem = "It was not renamed. \(ProcessLabScriptsFault.isThere.words)"
         }
         do throws(ProcessLabScriptsFault) {
-            if chosen.stamp != nil { try folder?.rename(chosen.name, to: name) }
+            if chosen.stamp != nil || !chosen.isRead { try folder?.rename(chosen.name, to: name) }
             (chosen.name, problem) = (name, nil)
             keep { $0.chosen = name }
             save(chosen)            // one that had no file yet because of its name
@@ -283,19 +298,22 @@ final class ProcessLabScripts: ObservableObject {
     private func typed(_ item: ProcessLabScriptsItem) {
         let isFirst = !item.isEdited
         item.isEdited = true
-        isWarned = false
         item.pending?()
         item.pending = later(Self.pause) { [weak self, weak item] in
             guard let self, let item else { return }
             item.pending = nil
             save(item)
         }
-        if isFirst || item.state.isActive { changed() }
+        // The line of the error that the state names moved, or went.
+        let hasMoved = item.fault != nil && item.toldMark != item.text.marked
+        item.toldMark = item.text.marked
+        if isFirst || hasMoved || item.state.isActive { changed() }
     }
 
     /// Does nothing for a text that was not changed, or that waits for the person's choice.
     private func save(_ item: ProcessLabScriptsItem) {
         item.breakOff()
+        lookForUnseen(item)
         guard item.isEdited, item.isRead, item.outside == nil else { return }
         write(item, over: item.stamp)
     }
@@ -328,11 +346,43 @@ final class ProcessLabScripts: ObservableObject {
 
     /// The window may go when all is saved. When it is not, the first press says so, and the next one closes.
     func mayClose() -> Bool {
-        if saveAll() || isWarned { return true }
-        isWarned = true
+        // Before it saves: one script that is saved now takes the sentence away, and this press closes all the same.
+        let isSecond = isWarned
+        if saveAll() || isSecond { return true }
         choose(items.first { $0.isEdited })
-        problem = "This script is not saved. Close once more to lose what you typed."
+        problem = Self.closeOnce
         return false
+    }
+
+    // MARK: signs that cannot be seen
+
+    /// When typing rests, and when it was read. A large text is looked at beside the main thread.
+    private func lookForUnseen(_ item: ProcessLabScriptsItem, then: @escaping @MainActor () -> Void = {}) {
+        let version = item.text.version
+        guard item.lookedAt != version else { return then() }
+        func looked(_ item: ProcessLabScriptsItem, _ found: ProcessLabScriptsUnseen?) {
+            guard item.text.version == version else { return }      // typed meanwhile: that is looked at when it rests
+            item.lookedAt = version
+            if item.unseen != found {
+                item.unseen = found
+                changed()
+            }
+            then()
+        }
+        let signs = item.text.signs
+        guard signs.count > ProcessLabScriptsUnseen.mostAtOnce else { return looked(item, .find(signs)) }
+        Task { [weak item] in
+            let found = await Task.detached(priority: .userInitiated) { ProcessLabScriptsUnseen.find(signs) }.value
+            if let item { looked(item, found) }
+        }
+    }
+
+    /// To the first line with one, as the text is now.
+    func goToUnseen() {
+        guard let item = chosen else { return }
+        lookForUnseen(item) { [weak self, weak item] in
+            if let self, let item, item === chosen, let line = item.unseen?.line { goTo(line) }
+        }
     }
 
     // MARK: changed by another program

@@ -73,32 +73,77 @@ final class ProcessLabScriptSheet: ProcessLabScriptAsker {
         (alert.messageText, alert.informativeText) = (question.title, question.body)
         // Not Prosper's own picture.
         if let icon = NSImage(systemSymbolName: "scroll", accessibilityDescription: "Script") { alert.icon = icon }
-        // It comes while the person may be typing in the window: Return gives no yes.
-        alert.addButton(withTitle: buttons.take).keyEquivalent = question.usual == nil ? "" : "\r"
-        let leave = alert.addButton(withTitle: buttons.leave)
-        leave.keyEquivalent = "\u{1B}"
-        alert.addButton(withTitle: ProcessLabScriptQuestion.stop).keyEquivalent = ""
-        // Nor does Space, where the keyboard goes through the buttons.
+        let take = alert.addButton(withTitle: buttons.take), leave = alert.addButton(withTitle: buttons.leave)
+        Self.keys(take, leave, alert.addButton(withTitle: ProcessLabScriptQuestion.stop), hasField: question.usual != nil)
+        // Nor does Space give a yes, where the keyboard goes through the buttons.
         alert.window.initialFirstResponder = leave
-        var field: NSTextField?
+        var field: NSTextField?, keys: ProcessLabScriptFieldKeys?
         if let usual = question.usual {
             let made = NSTextField(string: usual)
             made.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
             made.setAccessibilityLabel("Answer to the script")
             (alert.accessoryView, field) = (made, made)
             alert.window.initialFirstResponder = made
+            keys = ProcessLabScriptFieldKeys(alert.window)
+            made.delegate = keys
         }
         self.alert = alert
-        alert.beginSheetModal(for: window) { [weak self, weak alert] response in
+        alert.beginSheetModal(for: window) { [weak self, weak alert, keys] response in      // the field does not hold its delegate
             if let self, self.alert === alert { self.alert = nil }
+            keys?.end()
             answer(response == .alertThirdButtonReturn ? .stop : question.reply(takes: response == .alertFirstButtonReturn, typed: field?.stringValue ?? ""))
         }
+        keys?.look()
         return nil
+    }
+
+    /// It comes while the person may be typing in the window: Return gives no yes, and an answer only as ProcessLabScriptFieldKeys
+    /// lets it. Command-Period ends the script, as in the window; without a key of its own macOS would take it for Escape.
+    static func keys(_ take: NSButton, _ leave: NSButton, _ stop: NSButton, hasField: Bool) {
+        (take.keyEquivalent, leave.keyEquivalent, stop.keyEquivalent) = (hasField ? "\r" : "", "\u{1B}", ".")
+        stop.keyEquivalentModifierMask = .command
     }
 
     func takeAway() {
         guard let sheet = alert?.window else { return }
         alert = nil
         sheet.sheetParent?.endSheet(sheet, returnCode: .abort)
+    }
+}
+
+/// #3574: the sheet comes over the editor where the person types, and its field takes the keys: the rest of a line and its Return
+/// would be the answer. Return in the field counts one second after the sheet is on the screen; the button counts at once. What was typed
+/// stays in the field, and so does the cursor: Tab would lead the next keys to the buttons.
+@MainActor
+final class ProcessLabScriptFieldKeys: NSObject, NSTextFieldDelegate {
+    static let wait = 1.0
+    private let isSeen: () -> Bool, now: () -> TimeInterval, pressed: () -> TimeInterval?
+    private var since: TimeInterval?, observer: (any NSObjectProtocol)?
+
+    /// `pressed`: when the key was pressed; one that waited while Prosper was busy is as old as it is.
+    init(_ sheet: NSWindow?, isSeen: (() -> Bool)? = nil, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         pressed: @escaping () -> TimeInterval? = { NSApp?.currentEvent.flatMap { $0.type == .keyDown ? $0.timestamp : nil } }) {
+        (self.isSeen, self.now, self.pressed) = (isSeen ?? { [weak sheet] in sheet?.occlusionState.contains(.visible) == true }, now, pressed)
+        super.init()
+        guard let sheet else { return }
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: sheet, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.look() }
+        }
+    }
+
+    /// The second begins when it is seen first.
+    func look() { if since == nil, isSeen() { since = now() } }
+
+    func end() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+
+    /// true: the key does nothing.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy act: Selector) -> Bool {
+        guard [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:))].contains(act) else { return false }
+        look()
+        guard let since else { return true }
+        return (pressed() ?? now()) - since < Self.wait
     }
 }

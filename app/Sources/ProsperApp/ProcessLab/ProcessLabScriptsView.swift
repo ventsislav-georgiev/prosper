@@ -63,7 +63,7 @@ struct ProcessLabScriptsView: View {
                     .id(chosen.id).frame(minWidth: sz(120))
             } else { Spacer(minLength: 0) }
             if let chosen = scripts.chosen {
-                let words = ProcessLabScripts.words(chosen.state)
+                let words = chosen.words
                 Text(verbatim: words).monospacedDigit().font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                     .accessibilityLabel("State").accessibilityValue(words)
                 if chosen.state.isActive {
@@ -115,6 +115,14 @@ struct ProcessLabScriptsView: View {
                 }
             }
             if let why = chosen.whyNot { note { ProcessLabWrong(text: why) } }
+            if let unseen = chosen.unseen {
+                note {
+                    ProcessLabWrong(text: unseen.words)
+                    Spacer(minLength: 0)
+                    ProcessButton(title: "Go to Line") { [weak scripts] in scripts?.goToUnseen() }
+                        .help("The line can read otherwise than it runs").accessibilityLabel("Go to line \(unseen.line + 1)")
+                }
+            }
             if chosen.isOfTextBefore { note { say(Self.before) } }
         }
     }

@@ -248,6 +248,9 @@ final class ProcessLabScriptsText: NSObject, NSTextStorageDelegate {
         return reader.read(signs(range), from: open, at: range.location, found: found)
     }
 
+    /// A copy of the whole text, to be read elsewhere.
+    var signs: [unichar] { signs(NSRange(location: 0, length: storage.length)) }
+
     private func signs(_ range: NSRange) -> [unichar] {
         guard range.length > 0, NSMaxRange(range) <= storage.length else { return [] }
         var all = [unichar](repeating: 0, count: range.length)

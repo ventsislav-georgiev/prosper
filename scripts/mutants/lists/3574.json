@@ -1,0 +1,27 @@
+{
+  "entry": 3574,
+  "filter": "ProcessLabScriptsMendsTests",
+  "mutants": [
+    {"name": "m1_return_answers_at_once", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptAsk.swift",
+     "old": "        return (pressed() ?? now()) - since < Self.wait\n", "new": "        return false\n",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testReturnInTheFieldCountsOneSecondAfterTheSheetIsSeen"},
+    {"name": "m2_command_period_has_no_key_in_the_sheet", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptAsk.swift",
+     "old": "        stop.keyEquivalentModifierMask = .command\n", "new": "        stop.keyEquivalent = \"\"\n",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testCommandPeriodInTheSheetIsStopScriptAndEscapeIsNo"},
+    {"name": "m3_an_emoji_counts_as_unseen", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptsUnseen.swift",
+     "old": "OutsideText.isUnseen($0) && !isOfEmoji($0, before, scalar(text, next))", "new": "OutsideText.isUnseen($0)",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testWhichSignsCannotBeSeen"},
+    {"name": "m4_a_large_text_is_looked_at_on_the_main_thread", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "guard signs.count > ProcessLabScriptsUnseen.mostAtOnce else", "new": "guard signs.count > Int.max - 1 else",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testALargeTextIsLookedAtBesideTheMainThread"},
+    {"name": "m5_one_that_was_not_read_keeps_its_file", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "if chosen.stamp != nil || !chosen.isRead {", "new": "if chosen.stamp != nil {",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testOneThatCouldNotBeReadIsRenamedWithItsFile"},
+    {"name": "m6_the_sentence_about_closing_stays", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "if let self, isWarned { problem = nil }", "new": "_ = self",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testTheSentenceAboutClosingGoesWithItsReason"},
+    {"name": "m7_the_state_names_the_line_of_the_run", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScripts.swift",
+     "old": "line: text.marked.map { $0 + 1 }, sentence", "new": "line: $0.line, sentence",
+     "expect": "killed", "filter": "ProcessLabScriptsMendsTests/testTheStateNamesTheLineOfTheMark"}
+  ]
+}

@@ -35,6 +35,8 @@ struct ProcessLabScriptsFolder: Sendable {
     let url: URL
     /// A seam: a disk that is full in the middle.
     var put: Put = { Darwin.write($0, $1, $2) }
+    /// A seam: a volume that tells "a" and "A" apart.
+    var move: @Sendable (_ folder: Int32, _ file: String, _ new: String, _ flags: UInt32) -> Int32 = { renameatx_np($0, $1, $0, $2, $3) }
 
     /// `Prosper/Process Lab/Scripts` in the person's Application Support.
     static func live() -> ProcessLabScriptsFolder? {
@@ -180,9 +182,8 @@ struct ProcessLabScriptsFolder: Sendable {
     func rename(_ name: String, to new: String) throws(ProcessLabScriptsFault) {
         let folder = try open()
         defer { close(folder) }
-        // Another case of the same name is the same file here.
-        let flags = Self.key(name) == Self.key(new) ? 0 : UInt32(RENAME_EXCL)
-        guard renameatx_np(folder, name + Self.ending, folder, new + Self.ending, flags) == 0 else {
+        // Also when only the case differs: most volumes take that for the same file and rename it, the others may have both.
+        guard move(folder, name + Self.ending, new + Self.ending, UInt32(RENAME_EXCL)) == 0 else {
             throw errno == EEXIST ? .isThere : errno == ENOENT ? .other(isGone: true) : .disk(Self.reason())
         }
     }
