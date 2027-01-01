@@ -180,7 +180,8 @@ final class XrayFieldBoxTests: XCTestCase {
                 if abs(missing) > 1 { print("#3144 FIELDS \(what), its cell \(at.height + missing)") }
                 let off = abs(missing) > 1 ? missing : 0
                 let under = s.top + sz(10) + old.height + sz(4) + s.between, centre = s.top + sz(10) + old.height / 2
-                XCTAssertEqual(list.minY + off, under, accuracy: close, what)
+                // what is missing is a whole number of points where a pixel is one: up to 1 more
+                XCTAssertEqual(list.minY + off, under, accuracy: off == 0 ? close : close + 1, what)
                 XCTAssertEqual(at.midY + off / 2, centre, accuracy: middle, what)
                 XCTAssertEqual(s.textX ?? -1, sz(10) + old.text, accuracy: 1.1, what)
                 XCTAssertEqual(s.fields.count, 1, what)

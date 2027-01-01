@@ -702,9 +702,10 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
 
     func testAnEndWhileMacOSAsksGivesTheLatePortBack() throws {
         for how in End.allCases {
-            let wait = DispatchSemaphore(value: 0)
+            let wait = DispatchSemaphore(value: 0), given = Shared(0)
             let it = try ChangeRig(folder: tempDir()) { practice in
                 wait.wait()
+                defer { given.change { $0 += 1 } }
                 return (KERN_SUCCESS, practice.controlPort())
             }
             defer { it.end() }
@@ -714,6 +715,8 @@ final class ProcessMemoryToolChangeTests: XCTestCase {
             try assertLastWord(it, how)
             XCTAssertEqual(it.rig.ended(), .done, "it does not wait for macOS")
             wait.signal()
+            // Before the port has come the count is right too.
+            XCTAssertTrue(it.rig.waitFor { given.value == 1 })
             it.assertOver("\(how)")
             XCTAssertEqual([it.seam.made.value, it.seam.all], [0, 0])
             XCTAssertEqual(try it.say("i32"), "111111")
