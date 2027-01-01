@@ -125,7 +125,7 @@ package struct DchListRow: Equatable, Sendable {
     }
 
     /// #2866: dch's `state_reason`, why the session is in its state (dch 1.299.1: the question or prompt of a blocked one, a
-    /// failed turn's error on an idle one, "compacting" on a working one), as `line(_:)` reads it. A --remote row has no key.
+    /// failed turn's error on an idle one, "compacting" on a working one; 1.319.0: "shell", "agent" or "monitor" on an idle one that left that running), as `line(_:)` reads it. A --remote row has no key.
     package var stateReason: String? = nil
     /// #1135/#3342: dch 1.63's `claude_foreground`, read here only: false while the session's Claude is suspended or in the
     /// background; nil when the key is left out (no Claude, an older dch) or not a JSON true or false (DchSubagent.jsonBool).

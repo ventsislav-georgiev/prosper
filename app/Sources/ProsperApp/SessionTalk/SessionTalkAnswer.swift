@@ -128,7 +128,14 @@ struct SessionTalkAnswer: Equatable, Sendable {
         case .auth: "sign-in"
         case .unknown, nil: nil
         }
-        let said = s.stateReason ?? report?.msg
+        // dch 1.319.0: one of these words for a turn that is over while something it started still runs.
+        let still: String? = switch s.state == .idle ? s.stateReason : nil {
+        case "shell": "A command still runs in the background"
+        case "agent": "A subagent still runs in the background"
+        case "monitor": "A monitor still runs in the background"
+        default: nil
+        }
+        let said = still == nil ? s.stateReason ?? report?.msg : report?.msg ?? still
         let text = said ?? (kind == .waiting ? s.state.label : kind == .errors ? "Error" : "")
         let age: String
         if let since = report?.since {

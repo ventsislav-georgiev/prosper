@@ -65,6 +65,19 @@ final class SessionTalkAnswerTests: XCTestCase {
         XCTAssertEqual(a.footer, "Other Macs are not included")
     }
 
+    /// dch 1.319.0: idle although something runs in the background, with a bare word for what that is.
+    func testWhatStillRunsInTheBackgroundIsSaidInWords() {
+        let done = Status(state: .done, since: Self.since(60)), all = [
+            Self.session("a", reason: "shell", status: done), Self.session("b", reason: "agent", status: done), Self.session("c", reason: "monitor", status: done),
+            Self.session("d", reason: "shell", status: Status(state: .error, msg: "API error 529", since: Self.since(60))), Self.session("e", reason: "shell", status: Status(state: .working)),
+            Self.session("f", .blocked, reason: "shell")]
+        XCTAssertEqual(rows(make(.finished, all), .finished).map(\.text),
+                       ["A command still runs in the background", "A subagent still runs in the background", "A monitor still runs in the background"])
+        XCTAssertEqual(rows(make(.errors, all), .errors).map(\.text), ["API error 529"], "what went wrong goes first")
+        XCTAssertEqual(rows(make(.waiting, all), .waiting).map(\.text), ["shell"], "a prompt is told as it is")
+        XCTAssertTrue(rows(make(.running, all), .running).isEmpty, "the state decides, not what the program said last")
+    }
+
     func testTheOtherQuestions() {
         XCTAssertEqual(make(.errors, mixed).summary, "1 error")
         XCTAssertEqual(make(.errors, mixed).groups.map(\.kind), [.errors])
