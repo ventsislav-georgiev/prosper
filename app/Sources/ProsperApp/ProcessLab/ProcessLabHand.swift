@@ -54,10 +54,12 @@ enum KeptHoldWay: CaseIterable {
         switch (self, kind) {
         // #3457: the program goes on with the other bits of these bytes.
         case (.still, .bits(let bits)): .onlyBits(bits.mask)
-        case (.still, _): .exactly
+        case (.still, .number), (.still, .text), (.still, .bytes), (.still, .ownType): .exactly
         case (.up, .number(let type)): .onlyGrows(type)
         case (.down, .number(let type)): .onlyFalls(type)
-        default: nil
+        // #3568: what is compared is the number in memory; with "100 - value" it goes the other way.
+        case (.up, .ownType(let type)), (.down, .ownType(let type)): type.rises.map { $0 == (self == .up) ? .onlyGrows(type.type) : .onlyFalls(type.type) }
+        case (.up, .text), (.up, .bytes), (.up, .bits), (.down, .text), (.down, .bytes), (.down, .bits): nil
         }
     }
 }
@@ -112,6 +114,10 @@ final class ProcessLabHand {
     /// How often a typed value is written over one that has just changed.
     static let tries = 4
     static let onlyNumbers = "Only a number can be held so that it may go up or down."
+    /// #3568
+    static let noUpOrDown = "With this type Prosper cannot tell which way is up, so its value can only be held as it is."
+    /// Why these cannot be held so that they may go up or down.
+    static func whyNot(_ kinds: [KeptKind]) -> String { kinds.allSatisfy(\.calculates) ? noUpOrDown : onlyNumbers }
 
     init(_ session: ProcessLabSession, _ kept: KeptTableModel) {
         (self.session, self.kept) = (session, kept)
@@ -669,7 +675,7 @@ final class ProcessLabHand {
         lost = lost.filter { !all.contains($0.key) }
         guard !all.isEmpty else { return no(KeptTableWords.nothingHeld(above.compactMap { kept.list[$0]?.below }, option)) }
         guard let way else { return letGo(rows: ids, below, press: press) }
-        if ids.contains(where: { kept.list[$0]?.data.flatMap { way.way($0.kind) } == nil }) { return no(Self.onlyNumbers) }
+        if ids.contains(where: { kept.list[$0]?.data.flatMap { way.way($0.kind) } == nil }) { return no(Self.whyNot(ids.compactMap { kept.list[$0]?.data?.kind })) }
         if ids.contains(where: { kept.list[$0]?.data?.kind.size ?? 0 > MemoryHold.longest }) {
             return no("A value of more than \(MemoryHold.longest.formatted(.number.locale(kept.locale))) bytes cannot be held.")
         }

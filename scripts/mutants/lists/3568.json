@@ -1,0 +1,78 @@
+{
+ "entry": 3568,
+ "filter": "KeptOwnTypeTests",
+ "mutants": [
+  {
+   "name": "m1_a_file_with_types_says_an_older_version",
+   "file": "app/Sources/ProcessMemoryCore/KeptFile.swift",
+   "old": "hasTypes ? \"3\"",
+   "new": "hasTypes ? \"2\"",
+   "filter": "KeptOwnTypeTests/testAFileBringsTheTypesBack",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_types_that_were_left_out_are_lost",
+   "file": "app/Sources/ProcessMemoryCore/KeptOwnType.swift",
+   "old": "json += part.raw + part.unused",
+   "new": "json += part.unused",
+   "filter": "KeptOwnTypeTests/testABrokenTypeCostsNoRowAndGoesBackIntoTheFile",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_types_behind_the_limit_are_lost",
+   "file": "app/Sources/ProcessMemoryCore/KeptOwnType.swift",
+   "old": "part.raw += entries[at...]",
+   "new": "part.raw += entries[at...].prefix(0)",
+   "filter": "KeptOwnTypeTests/testOneTypeMoreThanTheLimitIsKeptAsItIs",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_a_changed_type_goes_to_rows_of_another",
+   "file": "app/Sources/ProcessMemoryCore/KeptOwnType.swift",
+   "old": "own.id == type.id, own != type",
+   "new": "own != type",
+   "filter": "KeptOwnTypeTests/testAChangedTypeReachesItsRowsByItsIDAsOneAct",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_turned_bytes_are_held_as_going_up",
+   "file": "app/Sources/ProcessMemoryCore/KeptOwnType.swift",
+   "old": "isTurned ? nil : links.flatMap(OwnTypeLink.rises)",
+   "new": "links.flatMap(OwnTypeLink.rises)",
+   "filter": "KeptOwnTypeTests/testATurnedTypeIsHeldChangedAndPutBack",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_two_types_with_one_id_become_one",
+   "file": "app/Sources/ProcessMemoryCore/KeptOwnType.swift",
+   "old": "while !used.insert(id).inserted { id = Self.next(id) }",
+   "new": "if !used.insert(id).inserted { id = type.id }",
+   "filter": "KeptOwnTypeTests/testTwoTypesWithOneIDAreTwoInTheFile",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_a_row_keeps_the_type_it_lost_after_a_new_one",
+   "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+   "old": "$0.extra.fields[KeptFile.own] = nil",
+   "new": "_ = $0.extra.fields[KeptFile.own]",
+   "filter": "KeptOwnTypeTests/testABrokenTypeCostsNoRowAndGoesBackIntoTheFile",
+   "expect": "killed"
+  },
+  {
+   "name": "m8_a_step_that_never_works_is_taken",
+   "file": "app/Sources/ProcessMemoryCore/KeptOwnType.swift",
+   "old": "guard error != .neverShown else { throw error.kept }",
+   "new": "guard error != .noWayBack else { throw error.kept }",
+   "filter": "KeptOwnTypeTests/testAStepThatNeverWorksIsSaidBeforeItIsTried",
+   "expect": "killed"
+  },
+  {
+   "name": "m9_a_step_over_a_newer_value_is_not_reckoned_again",
+   "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+   "old": "guard write.kind.calculates, let data",
+   "new": "guard write.kind.isNumber, let data",
+   "filter": "KeptOwnTypeTests/testAStepIsReckonedAgainOverWhatLiesThere",
+   "expect": "killed"
+  }
+ ]
+}

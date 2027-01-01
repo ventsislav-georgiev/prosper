@@ -617,12 +617,20 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         }
         add(KeptBitsWindow.item, to: kinds, isOn: data.allSatisfy { if case .bits = $0.kind { true } else { false } }) { $0.editBits(ids) }
         kinds.items.last?.toolTip = "Only some bits of the bytes at the address"
+        // #3568: those that rows of this list have.
+        let own = model.list.ownTypes
+        if !own.isEmpty { kinds.addItem(.separator()) }
+        for type in own {
+            add(KeptTableWords.clean(KeptWords.kind(.ownType(type), locale: model.locale)), to: kinds, isOn: data.allSatisfy { $0.kind == .ownType(type) }) { $0.model.setKind(ids, .ownType(type)) }
+            kinds.items.last?.toolTip = KeptTableWords.clean(type.formula)
+        }
         addMenu("Type", data.isEmpty ? nil : kinds)
         let shows = Self.menu()
         for show in KeptShow.allCases {
             add(KeptWords.show(show), to: shows, isOn: data.allSatisfy { $0.show == show }, isEnabled: data.allSatisfy { show.fits($0.kind) }) {
                 $0.model.setShow(ids, show)
             }
+            if shows.items.last?.isEnabled == false, data.contains(where: { $0.kind.asOwnType != nil }) { shows.items.last?.toolTip = KeptTableWords.oneLook }
         }
         addMenu("Show Value", data.isEmpty ? nil : shows)
         addMenu("Set Value", choiceMenu(ids))
@@ -683,7 +691,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             let item = ProcessMenuItem(title: way.title + held) { [weak model] in model?.hold(rows, way) }
             item.state = now == [way] ? .on : .off
             item.isEnabled = rows.allSatisfy { model.list[$0]?.data.flatMap { way.way($0.kind) } != nil }
-            if !item.isEnabled { item.toolTip = ProcessLabHand.onlyNumbers }
+            if !item.isEnabled { item.toolTip = ProcessLabHand.whyNot(rows.compactMap { model.list[$0]?.data?.kind }) }
             menu.addItem(item)
         }
         menu.addItem(.separator())

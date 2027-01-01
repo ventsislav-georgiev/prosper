@@ -14,6 +14,8 @@ public struct KeptTextFault: Error, Equatable, Sendable {
         case indent, name, quote, missing
         case address(PlaceRefusal.Reason)
         case kind, word, twice, choice
+        /// #3568: what a row says of a type of one's own.
+        case ownType
         /// Of a text or a row of bytes.
         case length
         /// #3457: the first bit or how many.
@@ -33,14 +35,15 @@ public struct KeptTextFault: Error, Equatable, Sendable {
 ///       "Health"; program+1A20; int32; hex; blue; "0" = "Dead", "100" = "Full"
 ///
 /// A text is "utf8 32" or "utf16 64 ended", a row of bytes "bytes 16", each with its length in bytes; bits are "bits 3 12", the
-/// first bit and how many; a pointer row has its steps
+/// first bit and how many; an own type stands behind the one in memory, with its id, name, formula and the typed way back:
+/// int32; own 0F1E... turned "Health" "value / 8"; a pointer row has its steps
 /// behind the type: "pointer +F0 -8"; "below hold letgo value hide" is what a row hands on to those below it. Two blanks to the right for each row above. In quotes, `\"`, `\\` and `\u{...}` stand for signs that would not be seen or
 /// would end the text. No value is in it: only the name, the address, the type and how the row looks.
 public enum KeptText {
     public static let title = "Process Lab rows, version "
     static let version = "1"
     static let lengthLimit = 8_000_000
-    private static let pointer = "pointer", ended = "ended"
+    private static let pointer = "pointer", ended = "ended", turned = "turned"
 
     private static func words(_ kind: KeptKind) -> String {
         switch kind {
@@ -48,6 +51,9 @@ public enum KeptText {
         case .text(_, let length, let isEnded): "\(kind.word) \(length.bytes)" + (isEnded ? " \(ended)" : "")
         case .bytes(let length): "\(kind.word) \(length.bytes)"
         case .bits(let bits): "\(kind.word) \(bits.first) \(bits.count)"
+        case .ownType(let type):
+            "\(kind.word); " + ([KeptFile.own, type.id.uuidString] + (type.isTurned ? [turned] : [])
+                + [type.name, type.formula, type.isBackWorkedOut ? nil : type.back].compactMap { $0.map(quoted) }).joined(separator: " ")
         }
     }
 
@@ -180,6 +186,12 @@ public enum KeptText {
                     row.data?.choices = try choices()
                     continue
                 }
+                if takeOwn() {
+                    // Before the look, which a row of such a type does not have.
+                    guard case .number(let type)? = row.data?.kind, !hasShow else { throw Stop(.ownType) }
+                    row.data?.kind = .ownType(try own(type))
+                    continue
+                }
                 let word = bare(), words = word.split(whereSeparator: \.isWhitespace).map(String.init)
                 if words.first == KeptText.pointer, row.data != nil {
                     guard row.data?.path == nil else { throw Stop(.twice) }
@@ -206,6 +218,36 @@ public enum KeptText {
             let place = try KeptText.place(text)
             guard take(";") else { throw Stop(.missing) }
             return KeptData(place: place, kind: try KeptText.kind(bare()))
+        }
+
+        /// #3568: the word "own" with a blank behind it.
+        private mutating func takeOwn() -> Bool {
+            let word = Array(KeptFile.own.unicodeScalars), end = at + word.count
+            guard end < scalars.count, scalars[at..<end].elementsEqual(word), scalars[end].properties.isWhitespace else { return false }
+            at = end
+            return true
+        }
+
+        private mutating func own(_ type: ValueType) throws(Stop) -> OwnType {
+            func isBare(_ scalar: Unicode.Scalar) -> Bool { scalar != ";" && scalar != "\"" && !scalar.properties.isWhitespace }
+            var words: [String] = [], texts: [String] = []
+            while true {
+                skipBlanks()
+                guard let next, next != ";" else { break }
+                if next == "\"" {
+                    guard texts.count < 3 else { throw Stop(.ownType) }
+                    texts.append(try quoted())
+                } else {
+                    guard texts.isEmpty, words.count < 2 else { throw Stop(.ownType) }
+                    let end = scalars[at...].firstIndex { !isBare($0) } ?? scalars.count
+                    words.append(String(String.UnicodeScalarView(scalars[at..<end])))
+                    at = end
+                }
+            }
+            guard let id = words.first.flatMap(UUID.init(uuidString:)), words.count == 1 || words.last == KeptText.turned, texts.count >= 2 else { throw Stop(.ownType) }
+            do throws(OwnTypeFault) {
+                return try OwnType(id: id, name: texts[0], type: type, isTurned: words.count == 2, formula: texts[1], back: texts.count == 3 ? texts[2] : nil)
+            } catch { throw Stop(.ownType) }
         }
 
         private mutating func choices() throws(Stop) -> [KeptChoice] {
@@ -294,6 +336,7 @@ public extension KeptWords {
         case .steps: "A pointer has 1 to \(KeptPath.limit) steps, as in pointer +F0 -8."
         case .word: "There is a word here that means nothing."
         case .twice: "The same thing is said twice."
+        case .ownType: "The type of your own is not written as it should be."
         case .choice: "The names for values are not written as \"1\" = \"On\"."
         }
         return "Nothing was pasted. " + (fault.line.map { "Line \($0.formatted(.number.locale(locale))): " } ?? "") + why

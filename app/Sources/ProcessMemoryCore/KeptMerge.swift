@@ -77,6 +77,7 @@ public extension KeptList {
         var frame = frame
         frame.notes = KeptFrame.joined(frame.notes, plan.file.frame.notes)
         frame.names = OwnNamesPart.joined(frame.names, plan.file.frame.names, choice) ?? frame.names
+        frame.types = OwnTypesPart.joined(frame.types, plan.file.frame.types)
         frame.extra = both(frame.extra, plan.file.frame.extra)
         together(.merge, frame, changing: changed, adding: plan.adding)
     }

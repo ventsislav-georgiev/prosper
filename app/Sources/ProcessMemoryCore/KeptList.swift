@@ -418,6 +418,8 @@ public struct KeptList: Sendable {
     public mutating func setKind(_ ids: Set<KeptID>, _ kind: KeptKind) throws(KeptRefusal) {
         try change(ids, .kind, valuesOnly: true) {
             $0.asksWhichBits = false
+            // #3568: of a type that its file could not give.
+            $0.extra.fields[KeptFile.own] = nil
             $0.data?.kind = kind
         }
     }
@@ -612,7 +614,7 @@ public struct KeptList: Sendable {
 
     /// #3434: the same write once more, over what lies there by now: "+5" calculates with that. As long as before.
     package func again(_ write: KeptWrite, typed text: String, over now: [UInt8], locale: Locale, stops: Bool = false) throws(KeptMiss) -> KeptWrite {
-        guard case .number = write.kind, let data = self[write.row]?.data else { return write.over(now) }
+        guard write.kind.calculates, let data = self[write.row]?.data else { return write.over(now) }
         let bytes = try KeptValue.change(text, own: now, kind: write.kind, show: data.show, locale: locale, stops: stops)
         return KeptWrite(row: write.row, address: write.address, kind: write.kind, bytes: bytes, seen: now)
     }
@@ -634,6 +636,7 @@ public struct KeptList: Sendable {
 
     /// #3450: why the row cannot take this text, whatever its value is now. True: it can, and nought would stay nought.
     package static func tries(_ text: String, for data: KeptData, locale: Locale) throws(KeptMiss) -> Bool {
+        if case .ownType(let type) = data.kind { return try type.tries(text, locale: locale) }
         let zero = [UInt8](repeating: 0, count: data.kind.size)
         do throws(KeptMiss) {
             return try KeptValue.change(text, own: zero, kind: data.kind, show: data.show, locale: locale, stops: true) == zero
@@ -969,7 +972,7 @@ public struct KeptList: Sendable {
         }
     }
 
-    /// Numbers in their own order, then texts, rows of bytes and bits, each by its length.
+    /// Numbers in their own order, then texts, rows of bytes, bits and own types, each by its length.
     private static func rank(_ kind: KeptKind) -> Int128 {
         let first = switch kind {
         case .number(let type): ValueType.allCases.firstIndex(of: type) ?? 0
@@ -977,6 +980,7 @@ public struct KeptList: Sendable {
         case .text(.utf16, _, _): 101
         case .bytes: 102
         case .bits: 103
+        case .ownType: 104
         }
         // Bits by their count, then by where they begin.
         let size = if case .bits(let bits) = kind { bits.count * 8 + bits.first } else { kind.size }
@@ -994,7 +998,12 @@ public struct KeptList: Sendable {
         case .kind: return row.data.map { .whole(Self.rank($0.kind)) }
         case .value:
             guard let data = row.data, case .bytes(let bytes)? = states[id] else { return nil }
-            guard case .number(let type) = data.kind else {
+            let number: KeptValue.Number?
+            switch data.kind {
+            case .number(let type): number = KeptValue.number(bytes, data.show.kind(for: type))
+            // #3568: by the number that is shown.
+            case .ownType(let type): number = (try? type.seen(bytes)).flatMap { KeptValue.number($0, type.shown) }
+            case .text, .bytes, .bits:
                 if case .bytes = data.kind { return .bytes(bytes) }
                 // Among the numbers, as one that they write.
                 if case .bits(let bits) = data.kind {
@@ -1002,7 +1011,7 @@ public struct KeptList: Sendable {
                 }
                 return KeptValue.text(bytes, kind: data.kind, show: data.show, locale: KeptChoice.locale).map { .text($0) }
             }
-            switch KeptValue.number(bytes, data.show.kind(for: type)) {
+            switch number {
             case .whole(let value)?: return .whole(value)
             case .decimal(let value)? where !value.isNaN: return .decimal(value)
             default: return nil

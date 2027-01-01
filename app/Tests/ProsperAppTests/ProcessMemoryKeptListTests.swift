@@ -463,7 +463,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
         let misses: [KeptMiss] = TypedValueRefusal.allCases.map { .typed($0) } + [
             .dividedByZero, .leavesRest, .noNumberThere, .notRead, .cannotBeRead, .group, .sameBytes, .leadsElsewhere, .refused,
             .otherValueThere, .noAnswer, .longerThanRow, .brokenText, .notHex(at: 1), .halfByte(at: 1), .notBit(at: 1), .bitCount(1), .bitCount(64),
-            .nothingThere, .readOnly, .stopped, .notConfirmed, .atLimit, .otherLibrary, .libraryUnknown,
+            .nothingThere, .readOnly, .stopped, .notConfirmed, .atLimit, .otherLibrary, .libraryUnknown, .ownType(.neverShown),
         ]
         let refusals: [KeptRefusal] = [.nothingChosen, .noSuchRow, .intoItself, .tooManyRows(limit: 5),
                                        .tooDeep(limit: 5), .groupsOnly, .nothingBelow, .notesTooLong(limit: 5), .tooManyNames(limit: 5)]
@@ -483,7 +483,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources/ProcessMemoryCore", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasPrefix("Kept") || $0.lastPathComponent.hasPrefix("Place") }
-        XCTAssertEqual(files.count, 19)
+        XCTAssertEqual(files.count, 20)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], file.lastPathComponent)

@@ -262,6 +262,7 @@ enum ProcessLabSavedWords {
         var left: [String] = []
         if !file.values.isEmpty { left.append(count(file.values.count, "saved value", locale)) }
         if !file.frame.names.left.isEmpty { left.append(count(file.frame.names.left.count, "own name", locale) + " that cannot be read") }
+        if file.frame.types.leftCount > 0 { left.append(count(file.frame.types.leftCount, "own type", locale) + " that cannot be read (kept in the file)") }
         if file.hasOtherNames { left.append("own names that this Prosper cannot read") }
         if !left.isEmpty { text += " Left out: " + left.joined(separator: ", ") + "." }
         return text

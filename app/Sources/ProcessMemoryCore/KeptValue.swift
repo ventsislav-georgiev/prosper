@@ -46,6 +46,8 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case otherLibrary
     /// That cannot be told, and other bytes lie there than were written.
     case libraryUnknown
+    /// #3568: what a type of one's own says; never its `.value`, see `OwnTypeMiss.kept`.
+    indirect case ownType(OwnTypeMiss)
 }
 
 /// The bytes of one value (lowest byte first, as in the memory of a Mac) as text, and typed text as bytes.

@@ -68,6 +68,8 @@ public enum KeptKind: Hashable, Sendable {
     case text(TextForm, KeptLength, isEnded: Bool)
     case bytes(KeptLength)
     case bits(KeptBits)
+    /// #3568: with all it needs by itself.
+    case ownType(OwnType)
 
     /// All bytes that are touched: of bits those of their neighbors too.
     public var size: Int {
@@ -75,6 +77,7 @@ public enum KeptKind: Hashable, Sendable {
         case .number(let type): type.size
         case .text(_, let length, _), .bytes(let length): length.bytes
         case .bits(let bits): bits.size
+        case .ownType(let type): type.type.size
         }
     }
 
@@ -87,6 +90,8 @@ public enum KeptKind: Hashable, Sendable {
         case .text(let form, _, _): form.rawValue
         case .bytes: Self.bytesWord
         case .bits: Self.bitsWord
+        // Whoever does not have the type can still show the number in memory.
+        case .ownType(let type): type.type.rawValue
         }
     }
 
@@ -100,7 +105,7 @@ public enum KeptKind: Hashable, Sendable {
 }
 
 public extension KeptShow {
-    /// Texts, rows of bytes and bits have one look only.
+    /// Texts, rows of bytes, bits and own types have one look only.
     func fits(_ kind: KeptKind) -> Bool {
         if case .number(let type) = kind { fits(type) } else { self == .usual }
     }
@@ -125,6 +130,8 @@ public extension KeptValue {
         case .number(let type): return text(bytes, kind: type, show: show, locale: locale)
         case .bytes: return row(bytes)
         case .bits(let bits): return ScanSought.bits(bytes, from: bits.first, count: bits.count)
+        // Nil too where the formula has no answer, see `KeptList.whyNoText`.
+        case .ownType(let type): return try? type.text(bytes, locale: locale)
         case .text(let form, _, let isEnded):
             var end = bytes.count
             if isEnded {
@@ -142,6 +149,7 @@ public extension KeptValue {
         case .number(let type): return try bytes(text, kind: type, show: show, locale: locale)
         case .bytes(let length): return try row(text, length)
         case .bits(let bits): return try bits.bytes(text)
+        case .ownType(let type): return try type.keptChange(text, own: nil, locale: locale)
         case .text(let form, let length, let isEnded):
             var result: [UInt8] = []
             for scalar in text.unicodeScalars {
@@ -155,13 +163,14 @@ public extension KeptValue {
         }
     }
 
-    /// Only numbers calculate: "+5" is a text like any other. Bits need `own`: the others in their bytes go back as they were.
+    /// Only numbers and own types calculate: "+5" is a text like any other. Bits need `own`: the others in their bytes go back as they were.
     static func change(_ text: String, own: [UInt8]?, kind: KeptKind, show: KeptShow, locale: Locale, stops: Bool = false) throws(KeptMiss) -> [UInt8] {
         if case .bits = kind {
             let new = try bytes(text, kind: kind, show: show, locale: locale)
             guard let own, own.count == new.count else { throw .notRead }
             return kind.joined(new, over: own)
         }
+        if case .ownType(let type) = kind { return try type.keptChange(text, own: own, locale: locale) }
         guard case .number(let type) = kind else { return try bytes(text, kind: kind, show: show, locale: locale) }
         return try change(text, own: own, kind: type, show: show, locale: locale, stops: stops)
     }

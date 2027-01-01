@@ -69,6 +69,7 @@ extension ScanWords {
         case .number(let type): type.size == 1 ? "1 byte" : "\(type.size) bytes"
         case .text(let form, _, _): name(form)
         case .bytes: "Bytes"
+        case .ownType(let type): ScanWords.shown(type.name, max: 40)
         case .bits(let bits): bits.count == 1 ? "1 bit" : "\(bits.count) bits"
         }
     }

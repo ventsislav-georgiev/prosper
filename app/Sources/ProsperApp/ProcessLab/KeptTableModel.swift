@@ -456,6 +456,8 @@ final class KeptTableModel {
     func setColor(_ ids: Set<KeptID>, _ color: KeptColor?) { act { list throws(KeptRefusal) in try list.setColor(ids, color) } }
     func setKind(_ ids: Set<KeptID>, _ kind: KeptKind) { act { list throws(KeptRefusal) in try list.setKind(ids, kind) } }
     func setKind(_ ids: Set<KeptID>, _ kind: ValueType) { setKind(ids, .number(kind)) }
+    /// #3568: a type of one's own was changed.
+    func follow(_ type: OwnType) { act { list throws(KeptRefusal) in try list.follow(type) } }
     func setShow(_ ids: Set<KeptID>, _ show: KeptShow) { act { list throws(KeptRefusal) in try list.setShow(ids, show) } }
     /// #3488: nil for `path`: a plain row. false: the list says why.
     func setPlace(_ ids: Set<KeptID>, _ place: KeptPlace, path: KeptPath?) -> Bool { act { list throws(KeptRefusal) in try list.setPlace(ids, place, path: path) } != nil }
@@ -643,6 +645,7 @@ struct KeptCellContent: Equatable {
 enum KeptTableWords {
     static let gone = "The program has ended."
     static let unread = "??"
+    static let noNumber = "no number", oneLook = "A type of your own shows its value in one way only"
     static let unknown = "\u{2026}"
     /// #3434: behind the old value until the tool has answered.
     static let going = " \u{2192} \u{2026}", onItsWay = "Waiting for the answer of the program"
@@ -751,6 +754,8 @@ extension KeptTableModel {
             let name = list.choice(of: id).map { KeptTableWords.clean($0.name) }
             return KeptCellContent(text: name ?? text, hint: name.map { "\($0)\n\(text)" } ?? text, isDim: isDim, isChanged: isChanged(id))
         }
+        // #3568: read, and the formula of its type gives no number.
+        if let why = list.whyNoText(of: id) { return KeptCellContent(text: KeptTableWords.noNumber, hint: why, isDim: true) }
         let text = state == .notRead ? KeptTableWords.unknown : KeptTableWords.unread
         return KeptCellContent(text: text, hint: KeptWords.state(state) ?? "", isDim: true)
     }

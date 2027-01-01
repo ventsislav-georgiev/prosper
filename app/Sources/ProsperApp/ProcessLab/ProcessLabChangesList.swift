@@ -305,7 +305,7 @@ final class ProcessLabChangesList: ObservableObject {
         case .number(let type): if isHex, KeptShow.hex.fits(type) { show = .hex }
         case .text(let form, _, let isEnded): kind = KeptLength(part.count).map { isHex ? .bytes($0) : .text(form, $0, isEnded: isEnded) }
         case .bytes: kind = KeptLength(part.count).map { .bytes($0) }
-        case .bits: if isHex { kind = KeptLength(part.count).map { .bytes($0) } }
+        case .bits, .ownType: if isHex { kind = KeptLength(part.count).map { .bytes($0) } }
         }
         let text = kind.flatMap { KeptValue.text(part, kind: $0, show: $0.isNumber ? show : .usual, locale: locale) } ?? ""
         return KeptTableWords.clean(text) + (part.count < all ? "\u{2026}" : "")

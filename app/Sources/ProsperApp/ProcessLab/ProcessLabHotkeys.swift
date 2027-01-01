@@ -151,9 +151,9 @@ final class ProcessLabHotkeys: ObservableObject {
     private func valueFault(_ line: ProcessLabKeyLine, _ data: KeptData) -> String? {
         let isStep = line.act != .set, first = line.value.trimmingCharacters(in: .whitespacesAndNewlines).first
         guard let first else { return KeptWords.miss(.typed(.empty)) }
-        if isStep, !data.kind.isNumber { return "Only a number can be raised or lowered." }
+        if isStep, !data.kind.calculates { return "Only a number can be raised or lowered." }
         if isStep, "+-\u{2212}*/".contains(first) { return Self.aboveZero }
-        if !isStep, data.kind.isNumber, "+*/".contains(first) { return "Type the value itself. To calculate, choose \(ProcessLabKeyAct.raise.title) or \(ProcessLabKeyAct.lower.title)." }
+        if !isStep, data.kind.calculates, "+*/".contains(first) { return "Type the value itself. To calculate, choose \(ProcessLabKeyAct.raise.title) or \(ProcessLabKeyAct.lower.title)." }
         do throws(KeptMiss) { return try KeptList.tries(Self.text(line), for: data, locale: kept.locale) && isStep ? Self.aboveZero : nil } catch { return KeptWords.miss(error) }
     }
     private static let aboveZero = "Type a number above zero."

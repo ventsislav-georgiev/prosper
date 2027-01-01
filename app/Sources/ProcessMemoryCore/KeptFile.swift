@@ -27,6 +27,8 @@ public struct KeptFrame: Equatable, Sendable {
     public internal(set) var program: KeptFileProgram?
     /// #3427: own names as the file has them. Whoever has opened them in `OwnNames` hands those in when it writes.
     public internal(set) var names = OwnNamesPart()
+    /// #3568: types of a file that no row has, or that could not be read.
+    public internal(set) var types = OwnTypesPart()
     var extra = KeptExtra()
 }
 
@@ -53,7 +55,7 @@ public enum KeptFileValues: Sendable {
     /// Each kind says here on which side it is.
     func takes(_ kind: KeptKind) -> Bool {
         switch kind {
-        case .number, .bits: self != .none
+        case .number, .bits, .ownType: self != .none
         case .text, .bytes: self == .all
         }
     }
@@ -84,6 +86,7 @@ public struct KeptFileFault: Error, Equatable, Sendable {
         case tooManyRows(limit: Int)
         case tooDeep(limit: Int)
         case address(PlaceRefusal.Reason)
+        case tooManyTypes(limit: Int)
     }
 
     public let spot: Spot
@@ -108,6 +111,9 @@ public struct KeptFileFault: Error, Equatable, Sendable {
 /// "type": "bits", "first": 3 (of the byte at the address) and "length": 12 (in bits); a pointer row "steps": ["+F0", "-8"]. A file with one of them is of version 2, which older readers refuse: they would take a pointer
 /// row for its base. All others stay version 1, as they were.
 ///
+/// #3568: a row of an own type has "own": the id of an entry of "types", beside the "type" of the number in memory. Such a file is of
+/// version 3. Where the entry is missing or broken, the row shows that number, and both go back into the file as they came.
+///
 /// Places, types, looks and colours are spelled as in `KeptText`. Only format, version, rows, and each row's name, type and
 /// place have to be there. A "value" is there only when somebody asked for it. That a value is held is never in it, and no field
 /// leads to a write.
@@ -117,7 +123,8 @@ public struct KeptFile: Equatable, Sendable {
     private static let panel = "panel"
     // #3508: "below": ["hold", "letgo", "value", "hide"], of a row that hands these on to the rows below it. Older readers keep it too.
     /// The highest that is read. The lowest that can hold the rows is written.
-    public static let version = 2
+    public static let version = 3
+    static let own = "own", types = "types"
 
     public internal(set) var lines: [KeptLine] = []
     public internal(set) var frame = KeptFrame()
@@ -159,7 +166,10 @@ public struct KeptFile: Equatable, Sendable {
         var fields = frame.extra.fields
         fields["format"] = .text(Self.format)
         let isPlain = lines.allSatisfy { $0.content.data.map { $0.path == nil && $0.kind.isNumber } ?? true }
-        fields["version"] = .number(isPlain ? "1" : "2")
+        guard let types = OwnTypesWritten(lines, frame.types) else { throw KeptFileFault(spot: .file, reason: .tooManyTypes(limit: OwnTypesPart.limit)) }
+        let hasTypes = !types.json.isEmpty || lines.contains { $0.content.data != nil && $0.content.extra.fields[Self.own] != nil }
+        fields["version"] = .number(hasTypes ? "3" : isPlain ? "1" : "2")
+        if !types.json.isEmpty { fields[Self.types] = .array(types.json) }
         fields["notes"] = .text(frame.notes)
         if let program = frame.program {
             var known = program.extra.fields
@@ -169,25 +179,25 @@ public struct KeptFile: Equatable, Sendable {
         }
         if !frame.names.isEmpty { fields["names"] = frame.names.json }
         var at = 0
-        fields["rows"] = .array(rows(&at, 0))
+        fields["rows"] = .array(rows(&at, 0, types))
         do { return try KeptJSONWriter.write(.object(fields), limits: limits) } catch {
             throw KeptFileFault(spot: .file, reason: error.reason)
         }
     }
 
-    private func rows(_ at: inout Int, _ depth: Int) -> [KeptJSON] {
+    private func rows(_ at: inout Int, _ depth: Int, _ types: OwnTypesWritten) -> [KeptJSON] {
         var result: [KeptJSON] = []
         while at < lines.count, lines[at].depth >= depth {
-            var fields = fields(at)
+            var fields = fields(at, types)
             at += 1
-            let below = rows(&at, depth + 1)
+            let below = rows(&at, depth + 1, types)
             if !below.isEmpty { fields["rows"] = .array(below) }
             result.append(.object(fields))
         }
         return result
     }
 
-    private func fields(_ at: Int) -> [String: KeptJSON] {
+    private func fields(_ at: Int, _ types: OwnTypesWritten) -> [String: KeptJSON] {
         let row = lines[at].content
         var fields = row.extra.fields
         fields["name"] = .text(row.name)
@@ -200,6 +210,7 @@ public struct KeptFile: Equatable, Sendable {
         if !data.choices.isEmpty { fields["choices"] = .array(data.choices.map { .array([.text($0.value), .text($0.name)]) }) }
         switch data.kind {
         case .number: break
+        case .ownType(let type): fields[Self.own] = types.ids[type].map { .text($0.uuidString) }
         case .text(_, let length, let isEnded): (fields["length"], fields["ended"]) = (.number("\(length.bytes)"), .bool(isEnded))
         case .bytes(let length): fields["length"] = .number("\(length.bytes)")
         case .bits(let bits): (fields["first"], fields["length"]) = (.number("\(bits.first)"), .number("\(bits.count)"))
@@ -208,7 +219,8 @@ public struct KeptFile: Equatable, Sendable {
         if let path = data.path { fields["steps"] = .array(path.words.map { .text($0) }) }
         if let bytes = values[at] {
             // Of a text all bytes of the row too: what is no sign in it would be lost as text.
-            let text = data.kind.isWrittenAsShown ? KeptValue.text(bytes, kind: data.kind, show: .usual, locale: KeptChoice.locale) : KeptValue.row(bytes)
+            let isShown = data.kind.isWrittenAsShown && fields[Self.own] == nil
+            let text = isShown ? KeptValue.text(bytes, kind: data.kind, show: .usual, locale: KeptChoice.locale) : KeptValue.row(bytes)
             if let text { fields["value"] = .text(text) }
         }
         return fields
@@ -236,7 +248,10 @@ public struct KeptFile: Equatable, Sendable {
             frame.notes = try Self.text(&fields, .notes) ?? ""
             frame.program = try Self.program(&fields)
         } catch { throw fault(error.reason) }
-        try read(rows, 0, limits.list)
+        // Of an older file it is a field that nobody knows.
+        let types = number < 3 ? nil : OwnTypesReading(fields.removeValue(forKey: Self.types) ?? .array([]))
+        try read(rows, 0, limits.list, types?.types)
+        if let types { frame.types = types.part(lines) }
         // Something else than a list stays what it was: a field nobody knows.
         if case .array(let names)? = fields["names"] {
             fields["names"] = nil
@@ -250,7 +265,7 @@ public struct KeptFile: Equatable, Sendable {
         init(_ reason: KeptFileFault.Reason) { self.reason = reason }
     }
 
-    private mutating func read(_ rows: KeptJSON, _ depth: Int, _ limits: KeptLimits) throws(KeptFileFault) {
+    private mutating func read(_ rows: KeptJSON, _ depth: Int, _ limits: KeptLimits, _ types: [UUID: OwnType]?) throws(KeptFileFault) {
         guard case .array(let rows) = rows else {
             throw KeptFileFault(spot: lines.isEmpty ? .file : .row(lines.count), reason: .wrong(.rows))
         }
@@ -262,13 +277,13 @@ public struct KeptFile: Equatable, Sendable {
                 guard depth < limits.depth else { throw Stop(.tooDeep(limit: limits.depth)) }
                 guard case .object(var fields) = row else { throw Stop(.wrong(.rows)) }
                 below = fields.removeValue(forKey: "rows")
-                try read(&fields, depth)
+                try read(&fields, depth, types)
             } catch { throw KeptFileFault(spot: spot, reason: error.reason) }
-            if let below { try read(below, depth + 1, limits) }
+            if let below { try read(below, depth + 1, limits, types) }
         }
     }
 
-    private mutating func read(_ fields: inout [String: KeptJSON], _ depth: Int) throws(Stop) {
+    private mutating func read(_ fields: inout [String: KeptJSON], _ depth: Int, _ types: [UUID: OwnType]?) throws(Stop) {
         guard let name = try Self.text(&fields, .name) else { throw Stop(.missing(.name)) }
         guard let type = try Self.text(&fields, .type) else { throw Stop(.missing(.type)) }
         var row = KeptContent(name: name, data: nil)
@@ -277,7 +292,12 @@ public struct KeptFile: Equatable, Sendable {
                 throw Stop(.wrong(part))
             }
         } else {
-            let kind = try Self.kind(type, &fields)
+            var kind = try Self.kind(type, &fields)
+            let isOwn = types != nil && fields[Self.own] != nil
+            // Without its type the row stays what it is in memory, and the field stays with it.
+            if case .text(let id)? = fields[Self.own], let own = UUID(uuidString: id).flatMap({ types?[$0] }), kind == .number(own.type) {
+                (kind, fields[Self.own]) = (.ownType(own), nil)
+            }
             guard let place = try Self.text(&fields, .place) else { throw Stop(.missing(.place)) }
             var data: KeptData
             do throws(KeptText.Stop) { data = KeptData(place: try KeptText.place(place), kind: kind) } catch {
@@ -286,14 +306,14 @@ public struct KeptFile: Equatable, Sendable {
             }
             if let show: KeptShow = try Self.word(&fields, .show) {
                 // A number may say here what it cannot show: older lists did.
-                guard kind.isNumber || show.fits(kind) else { throw Stop(.wrong(.show)) }
+                guard kind.calculates || show.fits(kind) else { throw Stop(.wrong(.show)) }
                 data.show = show
             }
             data.path = try Self.path(&fields)
             data.choices = try Self.choices(&fields)
             if let value = try Self.text(&fields, .value) {
-                // Of a text and a row of bytes all its bytes.
-                let all = kind.isWrittenAsShown ? kind : KeptLength(kind.size).map { .bytes($0) } ?? kind
+                // Of a text, a row of bytes and an own type all its bytes.
+                let all = kind.isWrittenAsShown && !isOwn ? kind : KeptLength(kind.size).map { .bytes($0) } ?? kind
                 let bytes = try? KeptValue.bytes(value, kind: all, show: .usual, locale: KeptChoice.locale)
                 guard let bytes, bytes.count == kind.size else { throw Stop(.wrong(.value)) }
                 values[lines.count] = bytes
@@ -383,7 +403,7 @@ private extension KeptKind {
     var isWrittenAsShown: Bool {
         switch self {
         case .number, .bits: true
-        case .text, .bytes: false
+        case .text, .bytes, .ownType: false
         }
     }
 }
@@ -415,6 +435,7 @@ public extension KeptWords {
         case .missing(let part): "\(name(part)) is missing."
         case .wrong(let part): "\(name(part)) is not written as it should be."
         case .tooManyRows(let limit): "A list can hold \(number(limit)) rows at most."
+        case .tooManyTypes(let limit): "A list can have \(number(limit)) types of your own at most."
         case .tooDeep(let limit): "Rows can be nested \(number(limit)) deep at most."
         case .address(let reason): PlaceWords.refusal(reason, locale: locale)
         }

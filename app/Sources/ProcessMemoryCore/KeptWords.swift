@@ -20,6 +20,7 @@ public enum KeptWords {
         case .text(let form, let length, let isEnded):
             "Text, \(form == .utf8 ? "UTF-8" : "UTF-16"), \(bytes(length))" + (isEnded ? ", ended by zero" : "")
         case .bytes(let length): "Row of bytes, \(bytes(length))"
+        case .ownType(let type): "\(ScanWords.shown(type.name, max: 40)), own type, \(type.type.size == 1 ? "1 byte" : "\(type.type.size) bytes")"
         case .bits(let bits): "\(bits.count == 1 ? "1 bit" : "\(bits.count) bits"), from bit \(bits.first)"
         }
     }
@@ -78,6 +79,7 @@ public enum KeptWords {
         case .notConfirmed: "It was written, but something else is there now."
         case .atLimit: "The value is already at the limit of what this kind can hold."
         case .otherLibrary: "What is loaded at its address now is not what was there when you wrote it."
+        case .ownType(let why): OwnTypeWords.miss(why)
         case .libraryUnknown: "Prosper cannot tell whether the same is loaded there now, so nothing was written."
         }
     }
@@ -151,7 +153,7 @@ public enum KeptWords {
             return row.name.isEmpty ? "Group, \(below)" : "\(row.name), group, \(below)"
         }
         let read = list.text(of: id, locale: locale).map { text in list.choice(of: id).map { "\($0.name), \(text)" } ?? text }
-        let value = read ?? Self.state(state).map { String($0.dropLast()) } ?? ""
+        let value = read ?? Self.state(state).map { String($0.dropLast()) } ?? list.whyNoText(of: id).map { String($0.dropLast()) } ?? ""
         let text = "\(name(row)), \(value), \(kind(data.kind, locale: locale))"
         let remarks = [row.asksWhichBits ? ForeignListWords.mark(.whichBits) : nil, list.note(of: id).map(note)].compactMap(\.self)
         return remarks.isEmpty ? text : text + ". " + remarks.joined(separator: " ")
