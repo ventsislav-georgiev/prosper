@@ -391,8 +391,12 @@ final class TopProcessReaderTests: XCTestCase {
             .appendingPathComponent("Sources/StatsCore")
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
         XCTAssertGreaterThan(files.count, 10)
+        // #3643: one look when an agent asks for the memory of other users' programs; no stat reads it.
+        let asked = "TopMemoryReader.swift"
         for file in files {
-            XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("\"/usr/bin/top\""), file.lastPathComponent)
+            let text = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertEqual(text.contains("\"/usr/bin/top\""), file.lastPathComponent == asked, file.lastPathComponent)
+            if file.lastPathComponent != asked { XCTAssertFalse(text.contains("TopMemoryReader"), file.lastPathComponent) }
         }
     }
 

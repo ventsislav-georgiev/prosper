@@ -141,7 +141,7 @@ final class ControlMacReadsTests: XCTestCase {
     func testTheExtensionSaysThatAgentsReadIt() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/Resources/extensions/processinspector/extension.toml")
-        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("They can also read when programs started and ended, the connections of your own programs, the background jobs, and the load, sensors, disks and disk health of this Mac."))
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("They can also read the names, users and memory of other users' programs, when programs started and ended, the connections of your own programs, the background jobs, and the load, sensors, disks and disk health of this Mac."))
     }
 
     // MARK: procs.events

@@ -726,7 +726,8 @@ final class ProcessBackgroundKeeperTests: XCTestCase {
         func users(_ word: String) -> Set<String> { Set(texts.filter { $0.value.contains(word) }.keys) }
         XCTAssertEqual(users("ProcessBackgroundKeeper("), ["ProcessInspectorWindow.swift"])
         XCTAssertEqual(users("isAlwaysInBackground"), ["ProcessNotes.swift", "ProcessBackgroundKeeper.swift", "ProcessNoteEditor.swift", "ProcessNoteList.swift", "ProcessNoteMenu.swift", "ProcessNotePanel.swift"])
-        XCTAssertEqual(users("ruleRefusal"), ["KillProcessSupport.swift", "ProcessBackgroundKeeper.swift"])
+        // The two for agents take only its refusals (#3632, #3647).
+        XCTAssertEqual(users("ruleRefusal"), ["KillProcessSupport.swift", "ProcessBackgroundKeeper.swift", "ControlProcessActs.swift", "ControlJobActs.swift"])
         XCTAssertEqual(users("ProcessStartWatch("), ["ProcessBackgroundKeeper.swift", "ProcessLabReader.swift", "ProcessLogBook.swift"])
         let described = String(describing: ControlRegistry.standard().describe).lowercased()
         XCTAssertGreaterThan(described.count, 1_000)

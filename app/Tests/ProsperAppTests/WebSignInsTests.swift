@@ -992,7 +992,8 @@ import XCTest
             let n = try String(contentsOf: f, encoding: .utf8).matches(of: /(evaluateJavaScript|callAsyncJavaScript)\(/).count
             if n > 0 { places[f.lastPathComponent] = n }
         }
-        XCTAssertEqual(places, ["WebConsole.swift": 3, "WebStrictCheck.swift": 1, "WebFocus.swift": 1, "WebInput.swift": 2, "WebReader.swift": 1, "WebBlock.swift": 1])
+        XCTAssertEqual(places, ["WebConsole.swift": 3, "WebStrictCheck.swift": 1, "WebFocus.swift": 1, "WebInput.swift": 2, "WebReader.swift": 1, "WebBlock.swift": 1,
+                                "WebDevicePicture.swift": 1])   // where the page is scrolled to (#3519)
     }
 }
 
