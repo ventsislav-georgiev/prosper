@@ -517,7 +517,12 @@ final class ControlProcessesTests: XCTestCase {
     func testTheExtensionSaysWhatAgentsRead() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/Resources/extensions/processinspector/extension.toml")
-        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("agents can read the names, paths, numbers, threads, libraries, windows (without titles), past and sessions of your own programs, and whose signature is on a file"))
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for words in ["agents can read the names, paths, numbers, threads, libraries, windows (without titles), past and sessions of your own programs",
+                      "the file name of the script that one runs, which of them work in a folder, and whose signature is on a file",
+                      "the memory of all programs on this Mac", "They can ask you to end, pause, resume or slow down one of your programs; you answer each time."] {
+            XCTAssertTrue(text.contains(words), words)
+        }
     }
 
     /// 700 programs, 40 of them masters.
