@@ -5,8 +5,8 @@
   {
    "name": "a-search-runs-beside-a-map",
    "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
-   "old": "if sets.isSearching { return .refused(.alreadyScanning) }\n            return map.start(",
-   "new": "return map.start(",
+   "old": "if sets.isSearching { return .refused(.alreadyScanning) }\n            guard map.start(",
+   "new": "guard map.start(",
    "filter": "ProcessMemoryPointerMapToolTests/testAMapAndASearchNeverRunTogether",
    "expect": "killed"
   },

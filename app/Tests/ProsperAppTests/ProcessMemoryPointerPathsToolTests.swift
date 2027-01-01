@@ -37,6 +37,8 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         /// What the program holds now, which the map does not know.
         let live = Shared(pointers), lost = Shared<Set<UInt64>>([]), free = Shared<UInt64>(1 << 50)
         let stop = ReadStop(), source: PointerMapJob.Source
+        /// #3628: what the last end of a search said of it. `next` takes it out, so a row that is not about it needs not say it.
+        let restAt = Shared<UInt16?>(nil)
         private let scanHolds = Shared(false)
         private let told = Shared<[LabNews?]>([]), isTold = DispatchSemaphore(value: 0)
 
@@ -73,7 +75,10 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         func names() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: room.path)) ?? [] }
         func next() -> LabNews? {
             XCTAssertEqual(isTold.wait(timeout: .now() + 60), .success)
-            return told.change { $0.isEmpty ? nil : $0.removeFirst() }
+            let news = told.change { $0.isEmpty ? nil : $0.removeFirst() }
+            guard case .pathsFound(let found)? = news else { return news }
+            restAt.value = found.restAt
+            return .pathsFound(found.withoutRest)
         }
         func makeMap(_ wish: MemoryMapWish = MemoryMapWish()) throws {
             XCTAssertEqual(try work.answer(.mapStart(wish)), .started)
@@ -490,7 +495,9 @@ final class ProcessMemoryPointerPathsToolTests: XCTestCase {
         let more = [try word(rig), try word(rig)]
         XCTAssertTrue(more.contains(.reply(3, .heard)) && more.contains(.news(Self.asks(2, 2))), "\(more)")
         rig.say(.cancel())
-        XCTAssertEqual(try word(rig), .news(Self.found(2, .paths)))
+        guard case .news(.pathsFound(let found))? = try word(rig) else { return XCTFail("no end") }
+        XCTAssertEqual(.pathsFound(found.withoutRest), Self.found(2, .paths))
+        XCTAssertTrue(found.restAt != nil, "#3628: it can go on")
         rig.say(.call(4, .paths(from: 1, count: 5, bytes: 1)))
         guard case .reply(4, .paths(let page))? = try word(rig) else { return XCTFail("no page") }
         XCTAssertEqual(page.rows.count, 1)

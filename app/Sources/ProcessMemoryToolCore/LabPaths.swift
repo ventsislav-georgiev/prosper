@@ -26,6 +26,8 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     /// Never both.
     private var search: LabPathsSearch?, check: LabCheck?
     private var held: PointerPathsHeld?
+    /// #3628: what the search that found `held` has left. In here only, and never without `held`.
+    private var rest: PointerPathsRest?
     private var isClosed = false
 
     init(_ settings: ScanSettings, limits: PointerResultsWriter.Limits = .init(), starts: LabStarts) { (self.settings, self.limits, self.starts) = (settings, limits, starts) }
@@ -50,17 +52,41 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         if chosen.isEmpty { search.goesOn(with: PointerPathsJob(map, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace)) }
         let isFirst = lock.withLock {
             guard self.search == nil, check == nil, !isClosed else { return false }
-            (self.search, held, isTaken) = (search, nil, false)
+            (self.search, held, rest, isTaken) = (search, nil, nil, false)
             return true
         }
         guard isFirst else { return false }
+        begin(search, wish, map, onNews)
+        return true
+    }
+
+    // MARK: #3628
+
+    var hasRest: Bool { lock.withLock { rest != nil } }
+    /// Its map is gone.
+    func dropRest() { lock.withLock { rest = nil } }
+
+    /// false: something runs, nothing is left, or the program is closed. `map`: the one the search was begun on. As `start`, but the list and the
+    /// rest stay until the new list is whole.
+    func goOn(on map: PointerMap, comparing chosen: [LabStart] = [], onNews: @escaping @Sendable (LabNews) -> Void) -> Bool {
+        let begun: (LabPathsSearch, PointerPathsRest)? = lock.withLock {
+            guard search == nil, check == nil, !isClosed, let rest, let held else { return nil }
+            let new = LabPathsSearch(chosen, from: (rest, held))
+            search = new
+            return (new, rest)
+        }
+        guard let (new, rest) = begun else { return false }
+        begin(new, rest.wish, map, onNews)
+        return true
+    }
+
+    private func begin(_ search: LabPathsSearch, _ wish: MemoryPathsWish, _ map: PointerMap, _ onNews: @escaping @Sendable (LabNews) -> Void) {
         over.enter()
         queue.async { [self] in
             let news = work(search, wish, map, onNews)
             over.leave()
             onNews(news)
         }
-        return true
     }
 
     private func work(_ search: LabPathsSearch, _ wish: MemoryPathsWish, _ map: PointerMap, _ onNews: (LabNews) -> Void) -> LabNews {
@@ -72,31 +98,42 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         return lock.withLock {
             self.search = nil
             guard let done, !isClosed else { return why }
-            held = done.held
-            return .pathsFound(MemoryPathsFound(count: UInt64(done.held.count), end: done.end, missing: UInt32(clamping: done.missing), changed: UInt32(clamping: done.changed)))
+            (held, rest) = (done.held, done.rest)
+            return .pathsFound(MemoryPathsFound(count: UInt64(done.held.count), end: done.end, missing: UInt32(clamping: done.missing), changed: UInt32(clamping: done.changed),
+                                                restAt: done.rest?.share))
         }
     }
 
-    private struct Done { let held: PointerPathsHeld, end: MemoryPathsFound.End, missing: Int, changed: Int }
+    private struct Done { let held: PointerPathsHeld, end: MemoryPathsFound.End, rest: PointerPathsRest?, missing: Int, changed: Int }
     private struct Stop: Error { let news: LabNews }
 
     /// A function of its own: what it holds of the starts is gone when it comes back.
     private func run(_ search: LabPathsSearch, _ wish: MemoryPathsWish, _ map: PointerMap, _ onNews: (LabNews) -> Void) throws(Stop) -> Done {
         var comparison: PointerComparison?
-        if search.job == nil {
+        let from = search.from, chosen = search.starts
+        if let from, chosen.isEmpty {
+            search.goesOn(with: PointerPathsJob(map, nil, goingOn: from.rest, after: from.held, room: Self.room(settings), freeSpace: settings.freeSpace))
+        } else if search.job == nil {
             onComparing()
-            let chosen = search.starts
             do throws(PointerCompareFault) {
                 let made = try PointerComparison(map, with: chosen.map(\.map), isCancelled: { search.isCancelled })
-                search.goesOn(with: PointerPathsJob(made, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace))
+                search.goesOn(with: from.map { PointerPathsJob(made.searched, made, goingOn: $0.rest, after: $0.held, room: Self.room(settings), freeSpace: settings.freeSpace) }
+                    ?? PointerPathsJob(made, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace))
                 comparison = made
             } catch { throw Stop(news: Self.news(error, chosen.map(\.number))) }
         }
         guard let job = search.job else { throw Stop(news: .pathsStopped(.file, limit: 0)) }   // it was given one above
         do throws(PointerMapFault) {
-            let (held, end) = try job.run { onNews(.pathsAsk($0)) }
-            return Done(held: held, end: end, missing: comparison?.missing ?? 0, changed: comparison?.changed ?? 0)
-        } catch { throw Stop(news: error == .diskFull ? .pathsStopped(.freeSpace, limit: limits.free) : .pathsStopped(.file, limit: 0)) }
+            let (held, end, rest) = try job.run { onNews(.pathsAsk($0)) }
+            return Done(held: held, end: end, rest: rest, missing: comparison?.missing ?? 0, changed: comparison?.changed ?? 0)
+        } catch {
+            switch error {
+            case .diskFull: throw Stop(news: .pathsStopped(.freeSpace, limit: limits.free))
+            case .cancelled where from != nil: throw Stop(news: .pathsStopped(.cancelled, limit: 0))
+            case .missing where from != nil: throw Stop(news: .pathsStopped(.otherStarts, limit: 0))
+            default: throw Stop(news: .pathsStopped(.file, limit: 0))
+            }
+        }
     }
 
     /// `numbers`: of the starts, in the order they were compared in.
@@ -118,17 +155,17 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     /// One after the other, never while something runs. `handed` was looked at (LabHanded.isRight). The list that is there goes when the new one is
     /// whole, and stays when that is refused. `since`: `cancels` when it was asked for; any that came later ends it (#3617).
     func take(_ handed: LabHanded, in source: PointerMapJob.Source, since: Int? = nil) throws(ProgramModuleFault) -> LabReply {
-        let new: PointerPathsHeld, since = since ?? cancels, isCancelled: () -> Bool = { [self] in lock.withLock { isClosed || cancelled != since } }
+        let new: PointerPathsHeld, isOtherBuild: Bool, since = since ?? cancels, isCancelled: () -> Bool = { [self] in lock.withLock { isClosed || cancelled != since } }
         switch try LabCheck.take(handed, in: source, settings, isCancelled: isCancelled) {
-        case .success(let held): new = held
+        case .success(let taken): (new, isOtherBuild) = taken
         case .failure(let no): return .refused(no.why)
         }
         let isTaken = lock.withLock {
             guard search == nil, check == nil, !isClosed, cancelled == since else { return false }
-            (held, self.isTaken) = (new, true)
+            (held, rest, self.isTaken) = (new, nil, true)
             return true
         }
-        return isTaken ? .pathsTaken(count: UInt64(new.count), depth: UInt8(clamping: new.results.settings.depth)) : .refused(.cannotTake)
+        return isTaken ? .pathsTaken(count: UInt64(new.count), depth: UInt8(clamping: new.results.settings.depth), isOtherBuild: isOtherBuild) : .refused(.cannotTake)
     }
 
     /// false: something runs, there is no list, or the program is closed. `onNews`, on the queue of the work: how it ended.
@@ -162,7 +199,7 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
             case .done(let new, let checked):
                 // One that came after the last look of the work, but before this: the list is as it was.
                 guard !isClosed, !check.isCancelled else { return .checkStopped(.cancelled, limit: 0) }
-                held = new
+                (held, rest) = (new, nil)
                 return .pathsChecked(checked)
             }
         }
@@ -185,7 +222,7 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         let search = lock.withLock {
             if isTaken {
                 check?.cancel()     // in here: at its end it asks for that under this lock, and would put its list there
-                (held, isTaken) = (nil, false)
+                (held, rest, isTaken) = (nil, nil, false)
             }
             return self.search
         }
@@ -199,7 +236,7 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     /// The program is closed: no paths are held or searched for from here on.
     func clear() {
         let (search, check) = lock.withLock {
-            (isClosed, held) = (true, nil)
+            (isClosed, held, rest) = (true, nil, nil)
             return (self.search, self.check)
         }
         search?.discard()
@@ -227,10 +264,14 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
 private final class LabPathsSearch: @unchecked Sendable {   // all under `lock`
     private let lock = NSLock()
     private var chosen: [LabStart]
+    /// #3628
+    private var before: (rest: PointerPathsRest, held: PointerPathsHeld)?
     private var work: PointerPathsJob?
     private var wantsNoMore = false, wantsNothing = false
 
-    init(_ chosen: [LabStart]) { self.chosen = chosen }
+    init(_ chosen: [LabStart], from before: (rest: PointerPathsRest, held: PointerPathsHeld)? = nil) { (self.chosen, self.before) = (chosen, before) }
+
+    var from: (rest: PointerPathsRest, held: PointerPathsHeld)? { lock.withLock { before } }
 
     var starts: [LabStart] { lock.withLock { chosen } }
     var job: PointerPathsJob? { lock.withLock { work } }
@@ -261,6 +302,6 @@ private final class LabPathsSearch: @unchecked Sendable {   // all under `lock`
         job?.discard()
     }
 
-    /// Holds no start any more, whoever still holds this.
-    func isOver() { lock.withLock { (chosen, work) = ([], nil) } }
+    /// Holds no start and no list any more, whoever still holds this.
+    func isOver() { lock.withLock { (chosen, work, before) = ([], nil, nil) } }
 }

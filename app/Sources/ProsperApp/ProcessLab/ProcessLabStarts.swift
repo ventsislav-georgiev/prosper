@@ -88,6 +88,10 @@ final class ProcessLabStarts: ObservableObject {
     /// At least one of the starts of the last search was of another version.
     @Published private(set) var isOtherBuild = false
     @Published private var isListRefused = false
+    /// #3616, #3628: the program is another version than the one the ways were found in.
+    @Published private var isListOfOther = false
+    /// #3628: the starts of the search that was stopped, the one it searched first; none: that was one without starts.
+    private(set) var restRuns: [ProcessIdentity] = []
 
     /// #3618: the end of a saving, a search or a check, for VoiceOver. Only while the window can be seen.
     var speak: (String) -> Void = {
@@ -268,14 +272,24 @@ final class ProcessLabStarts: ObservableObject {
         guard whyNotSearch == nil, let paths, let here else { return }
         let mine = begin(.searching), others = starts.filter { $0.run != here.run }, settings = paths.read.settings
         isOtherBuild = false
-        let go: @MainActor () -> Void = { [weak self] in Task { [weak self] in await self?.compare(here, others, settings, mine) } }
+        let go: @MainActor () -> Void = { [weak self] in Task { [weak self] in await self?.compare(here, others, mine) { $0.find(here.address, settings, starts: $1) } } }
         if paths.hasMap(inApple: here.inApple) { return go() }
         paths.makeMap(inApple: here.inApple) { [weak self] isThere in
             guard let self, turn == mine else { return }
             if isThere { go() } else { done() }
         }
     }
-    private func compare(_ here: Start, _ others: [Start], _ settings: PointerSearchSettings, _ mine: Int) async {
+    /// #3628: whether the starts of the stopped search are all still there, for it goes on with the same ones.
+    var canGoOn: Bool { restRuns.allSatisfy { run in starts.contains { $0.run == run } } }
+    /// The tool let go of the starts when the search stopped, so they are handed over once more, and compared anew.
+    func goOn() {
+        guard whyNotNow == nil, canGoOn, let first = restRuns.first, let here, here.run == first else { return }
+        let mine = begin(.searching), others = restRuns.dropFirst().compactMap { run in starts.first { $0.run == run } }
+        isOtherBuild = false
+        Task { [weak self] in await self?.compare(here, others, mine) { $0.findMore(starts: $1) } }
+    }
+
+    private func compare(_ here: Start, _ others: [Start], _ mine: Int, _ find: @MainActor (ProcessLabPaths, [Int]) -> Void) async {
         for (index, one) in others.enumerated() {
             let answer = await door.takeStart(index + 1, address: one.address, one.file)
             guard turn == mine else { return }
@@ -289,7 +303,7 @@ final class ProcessLabStarts: ObservableObject {
             }
         }
         isFinding = true
-        paths?.find(here.address, settings, starts: Array(1..<others.count + 1))
+        if let paths { find(paths, Array(1..<others.count + 1)) }
     }
 
     /// Of every search of the window, also of one without starts.
@@ -304,13 +318,14 @@ final class ProcessLabStarts: ObservableObject {
             }
             return
         }
-        (list, checked, isListRefused, isHandedIn, isTaken) = (nil, nil, false, false, false)
+        (list, checked, isListRefused, isListOfOther, isHandedIn, isTaken, restRuns) = (nil, nil, false, false, false, false, [])
         guard wasMine else { return }
         // A search that did not even begin leaves the starts in the tool.
         guard case .found(let found) = how else {
             door.letGo()
             return done()
         }
+        if found.restAt != nil, let here { restRuns = [here.run] + starts.map(\.run).filter { $0 != here.run } }
         let runs = Set(starts.map(\.run)), depth = paths?.depth ?? 0, mine = turn
         Task { [weak self] in
             guard let self else { return }
@@ -402,7 +417,7 @@ final class ProcessLabStarts: ObservableObject {
         }
         switch answer {
         case .success(let new)?:
-            (isHandedIn, isTaken) = (true, true)
+            (isHandedIn, isTaken, isListOfOther) = (true, true, new.isOtherBuild)
             session.hasOtherPaths(new.found)
             paths?.showOther(new.found, depth: new.depth)
             return true
@@ -460,7 +475,7 @@ final class ProcessLabStarts: ObservableObject {
     }
     private func drop() {
         (starts, list, checked, program) = ([], nil, nil, nil)
-        (note, hasNoRoom, isOtherBuild, isListRefused, isHandedIn, isTaken) = (nil, false, false, false, false, false)
+        (note, hasNoRoom, isOtherBuild, isListRefused, isListOfOther, isHandedIn, isTaken) = (nil, false, false, false, false, false, false)
         lookForRestart()
     }
 
@@ -469,7 +484,7 @@ final class ProcessLabStarts: ObservableObject {
     /// The starts stay, and so does a check that waits for the person. Without a way left there is nothing to decide.
     func programGone() {
         end()
-        (note, hasNoRoom, isOtherBuild, isHandedIn, wasTried, isTaken) = (nil, false, false, false, false, false)
+        (note, hasNoRoom, isOtherBuild, isListOfOther, isHandedIn, wasTried, isTaken, restRuns) = (nil, false, false, false, false, false, false, [])
         if checked?.file == nil { checked = nil }
     }
     func programBegan() { look() }
@@ -521,6 +536,7 @@ final class ProcessLabStarts: ObservableObject {
         }, note: note)
     }
 
+    private var updated: String { isListOfOther ? " The program was updated since." : "" }
     private var told: (State, String, [Act]) {
         switch work {
         case .none: break
@@ -537,13 +553,13 @@ final class ProcessLabStarts: ObservableObject {
         if !isOurs { return (.otherProgram, otherWords, [.forget]) }
         if isListRefused || starts.contains(where: \.isRefused) { return (.refused, MemoryNo.cannotTake.words ?? "", [.forget]) }
         if let checked, let list {
-            guard checked.count > 0 else { return (.noneLeft, "None of the \(number(list.count)) ways leads to this address. Check that it is the right one.", [.showAll]) }
+            guard checked.count > 0 else { return (.noneLeft, "None of the \(number(list.count)) ways leads to this address. Check that it is the right one.\(updated)", [.showAll]) }
             let held = number(UInt64(checked.runs.count))
             let words = checked.count == 1 ? "1 of \(number(list.count)) ways still holds. It has held in \(held) starts." : "\(number(checked.count)) of \(number(list.count)) ways still hold. They have held in \(held) starts."
-            return (.checked, words, [.keep, .showAll])
+            return (.checked, words + updated, [.keep, .showAll])
         }
         if let list, list.count > 0, list.file != nil, let run, !list.runs.contains(run) {
-            return (.mayCheck, "These ways held in \(number(UInt64(list.runs.count))) starts. Find the value again and check them.", [.check])
+            return (.mayCheck, "These ways held in \(number(UInt64(list.runs.count))) starts.\(updated) Find the value again and check them.", [.check])
         }
         if let here {
             if hasAddress, paths?.goTo.text != here.typed { return (.sameStart, "This start is saved already. Saving again replaces it.", [.save]) }

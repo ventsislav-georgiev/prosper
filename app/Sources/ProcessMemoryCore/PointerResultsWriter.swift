@@ -52,6 +52,17 @@ public final class PointerResultsWriter: @unchecked Sendable, PointerMapPrivate 
     /// Not nil: `add` takes no more until `goOn`.
     var lack: Lack? { lock.withLock { full } }
 
+    /// #3628: where a library of the file, at its place here, and each of its segments are in the map.
+    struct Source: Sendable, PointerMapPrivate { let library: Int, segments: [Int] }
+    /// Of all paths taken so far, also after `finish`.
+    var sources: [Source] {
+        lock.withLock {
+            numbers.sorted { $0.value.library < $1.value.library }.map { one in
+                Source(library: one.key, segments: one.value.segments.sorted { $0.value < $1.value }.map(\.key))
+            }
+        }
+    }
+
     /// Paths taken so far.
     public var count: Int { counted {} }
 

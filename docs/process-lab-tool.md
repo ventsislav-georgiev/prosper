@@ -164,6 +164,19 @@ sent once the other one is refused or over. Ways are checked once in each start.
 window of Process Lab reads its list of programs for "Open Again" (`waysWait`), also when that window is covered, and never otherwise. VoiceOver is
 told once how a saving, a search or a check ended, never while the window is hidden. The addresses stay in the window.
 
+### A stopped search goes on (#3628)
+
+Version 21 of the wire. What a stopped search has not gone through (`PointerPathsRest`) is a few KB in the tool's memory, beside the map and the list,
+and is never written. `pathsFound` says that there is a rest, and how much was done, in thousandths and as a guess. `pathsGoOn` copies the list into a
+new file without a name and searches on from there: no path twice and none missing, however often it is stopped. After an end at a limit that limit is
+twice as high. What ends this early (no room, a cancel while it copies, other starts) leaves the old list and the rest as they were.
+
+The rest goes with its map, with the next search, with a list that is taken or checked, and with the program; then the answer is `restGone`. A search
+with saved starts goes on with the same ones, which the app hands over again, for the tool lets go of them at each end; any others give `otherStarts`.
+At 2^26 paths there is no rest. In the window Go On stands behind the count while there is one; Search begins anew.
+
+`pathsTaken` also says whether the list is of another version of the program, and the line of the starts tells it.
+
 ## The paths in it (#3478)
 
 `LabCall.pathsStart` searches that map for the ways to an address (`LabPaths`, `PointerPathsJob`), never beside a search or a map, and never

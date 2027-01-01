@@ -1,0 +1,70 @@
+{
+  "entry": 3628,
+  "filter": "ProcessMemoryPointerPathsRestTests",
+  "mutants": [
+    {
+      "name": "the-paths-without-room-are-lost",
+      "file": "app/Sources/ProcessMemoryCore/PointerPathsJob.swift",
+      "old": "            stand.more += left\n",
+      "new": "",
+      "filter": "ProcessMemoryPointerPathsRestTests/testStoppedAtEveryStepItFindsWhatOneSearchFinds",
+      "expect": "killed"
+    },
+    {
+      "name": "the-old-paths-are-not-copied",
+      "file": "app/Sources/ProcessMemoryCore/PointerPathsJob.swift",
+      "old": "            try copy(from.held.results, from.rest.sources, writer, &stand)\n",
+      "new": "",
+      "filter": "ProcessMemoryPointerPathsRestTests/testStoppedAtEveryStepItFindsWhatOneSearchFinds",
+      "expect": "killed"
+    },
+    {
+      "name": "another-search-goes-on",
+      "file": "app/Sources/ProcessMemoryCore/PointerPathsJob.swift",
+      "old": "        if let from, !from.rest.mark.isOfSame(PointerSearchRest(search, progress: .init(), parts: [])) { throw .missing }\n",
+      "new": "",
+      "filter": "ProcessMemoryToolStartsTests/testAStoppedSearchGoesOnWithTheSameStartsOnly",
+      "expect": "killed"
+    },
+    {
+      "name": "the-rest-outlives-its-map",
+      "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+      "old": "            paths.dropRest()\n",
+      "new": "",
+      "filter": "ProcessMemoryPointerPathsRestTests/testTheRestGoesWithItsMapAndWithItsList",
+      "expect": "killed"
+    },
+    {
+      "name": "the-rest-outlives-its-list",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "(held, rest, self.isTaken) = (new, nil, true)",
+      "new": "(held, self.isTaken) = (new, true)",
+      "filter": "ProcessMemoryPointerPathsRestTests/testTheRestGoesWithItsMapAndWithItsList",
+      "expect": "killed"
+    },
+    {
+      "name": "a-failed-part-takes-the-list",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+      "old": "if let goesOnFrom { refusePaths(why, goesOnFrom) } else { pointerPaths = .failed(why) }",
+      "new": "pointerPaths = .failed(why)",
+      "filter": "ProcessLabPathsTests/testAGoOnThatComesToNothingLeavesTheListAndItself",
+      "expect": "killed"
+    },
+    {
+      "name": "go-on-without-its-starts",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "restRuns.allSatisfy { run in starts.contains { $0.run == run } }",
+      "new": "true",
+      "filter": "ProcessLabStartsTests/testAStoppedSearchGoesOnWithTheSameStarts",
+      "expect": "killed"
+    },
+    {
+      "name": "a-full-disk-is-said-of-the-next-refusal",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
+      "old": "(pointersNo, mapWasFull) = (nil, false)",
+      "new": "pointersNo = nil",
+      "filter": "ProcessLabStartsTests/testAFullDiskIsNotSaidOfTheNextRefusal",
+      "expect": "killed"
+    }
+  ]
+}

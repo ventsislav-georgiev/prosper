@@ -75,7 +75,7 @@ final class LabCheck: @unchecked Sendable {   // all that changes under `lock`
     struct No: Error { let why: LabNo }
 
     /// A clone of this tool's own, open and without a name. Here every row is read once anyway, for the order, so each is looked at too.
-    static func take(_ handed: LabHanded, in source: PointerMapJob.Source, _ settings: ScanSettings, isCancelled: @escaping () -> Bool) throws(ProgramModuleFault) -> Result<PointerPathsHeld, No> {
+    static func take(_ handed: LabHanded, in source: PointerMapJob.Source, _ settings: ScanSettings, isCancelled: @escaping () -> Bool) throws(ProgramModuleFault) -> Result<(held: PointerPathsHeld, isOtherBuild: Bool), No> {
         // A clone takes no room, but what is written beside it does.
         guard settings.freeSpace() >= ScanLimits().mustStayFree else { return .failure(No(why: .noFreeSpace)) }
         guard !isCancelled(), let descriptor = handed.file.copyForTheTool(),
@@ -85,6 +85,6 @@ final class LabCheck: @unchecked Sendable {   // all that changes under `lock`
         guard results.isOf(ground.program) else { return .failure(No(why: .otherProgram)) }
         guard (try? results.check(isCancelled: isCancelled)) != nil else { return .failure(No(why: .cannotTake)) }
         guard let held = PointerPathsHeld(results, in: ground.libraries, isCancelled: isCancelled) else { return .failure(No(why: .cannotTake)) }
-        return .success(held)
+        return .success((held, results.program != ground.program.uuid))
     }
 }

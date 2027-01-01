@@ -43,6 +43,7 @@ extension LabCall: SizesOnly {
         case .texts(let number, let from, let count): "texts, number \(number), \(count) from \(from)"
         case .handMap: "handMap"
         case .handPaths: "handPaths"
+        case .pathsGoOn(let starts): "pathsGoOn" + (starts.isEmpty ? "" : ", \(starts.count) starts")
         case .takeStart(let number, _, let handed): "takeStart, \(number), \(handed.sizes)"
         case .takePaths(let handed): "takePaths, \(handed.sizes)"
         case .checkPaths: "checkPaths"
@@ -73,7 +74,7 @@ extension LabReply: SizesOnly {
         case .texts(let page): "texts, \(page.sizes)"
         case .handed(let handed): "handed, \(handed.sizes)"
         case .startTaken(let isOtherBuild): "startTaken, \(isOtherBuild)"
-        case .pathsTaken(let count, let depth): "pathsTaken, \(count), depth \(depth)"
+        case .pathsTaken(let count, let depth, let isOtherBuild): "pathsTaken, \(count), depth \(depth), \(isOtherBuild)"
         case .refused(let why): "refused, \(why)"
         }
     }

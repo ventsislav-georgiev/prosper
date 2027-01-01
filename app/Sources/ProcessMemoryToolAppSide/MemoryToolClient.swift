@@ -232,7 +232,7 @@ package final class MemoryToolClient: @unchecked Sendable {
     /// sec-1, K2: whether it can be the answer to this call at all. A refusal always can.
     private static func fits(_ reply: LabReply, _ call: LabCall) -> Bool {
         switch (call, reply) {
-        case (_, .refused), (.regions, .regions), (.scanStart, .started), (.scanNext, .started), (.mapStart, .started), (.pathsStart, .started), (.pathsAnswer, .heard), (.textsStart, .started), (.textsStop, .heard), (.scanUndo, .undone), (.forget, .forgotten), (.dropSet, .forgotten): true
+        case (_, .refused), (.regions, .regions), (.scanStart, .started), (.scanNext, .started), (.mapStart, .started), (.pathsStart, .started), (.pathsGoOn, .started), (.pathsAnswer, .heard), (.textsStart, .started), (.textsStop, .heard), (.scanUndo, .undone), (.forget, .forgotten), (.dropSet, .forgotten): true
         case (.readMany(let asked), .pieces(let got)):
             got.count == asked.count && zip(asked, got).allSatisfy { piece, bytes in bytes.map { $0.count == Int(piece.count) } ?? true }
         case (.results(_, let count, _, _), .results(let rows)):

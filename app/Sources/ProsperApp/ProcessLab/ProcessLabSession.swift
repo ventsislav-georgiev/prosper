@@ -991,15 +991,18 @@ final class ProcessLabSession: ObservableObject {
     /// #3467: has the tool make the map; the one before it goes. Not while a search runs, and one at a time: then a map that is there stays.
     func makeMap(_ wish: MemoryMapWish = MemoryMapWish()) {
         guard state == .open, !isMapping else { return }
-        pointersNo = nil
+        (pointersNo, mapWasFull) = (nil, false)     // also of the refusals below
         if isSearching { return refuseMap(Self.searchRuns, pointersMap) }
         if isFinding { return refuseMap(MemoryNo.pathsRun.words ?? Self.noMap, pointersMap) }
         if isLookingForTexts { return refuseMap(MemoryNo.textsRun.words ?? Self.noMap, pointersMap) }
         let before = pointersMap
-        (mapWasFull, pointersMap) = (false, .running(nil))
+        pointersMap = .running(nil)
         ask(.makeMap(wish)) { session, answer in
             switch answer {
-            case .success(.started), .failure(.over): break
+            case .success(.started):
+                // #3628: what was left of a search went with its map.
+                if case .there(let found) = session.pointerPaths, found.restAt != nil { session.pointerPaths = .there(found.withoutRest) }
+            case .failure(.over): break
             case .success: session.disagree()
             case .failure(.scan(.alreadyScanning)): session.refuseMap(Self.searchRuns, before)
             case .failure(let no): session.refuseMap(no.words ?? Self.noMap, before)
@@ -1029,20 +1032,39 @@ final class ProcessLabSession: ObservableObject {
     /// #3617: `starts`: the numbers of those the tool took before.
     func findPaths(to target: UInt64, _ settings: PointerSearchSettings = PointerSearchSettings(), starts: [Int] = []) {
         guard state == .open, !isFinding else { return }
-        pointersNo = nil
-        let before = pointerPaths, wish = MemoryPathsWish(target: target, settings: settings)
+        let fault = settings.faults.first.map(PointerSearchWords.fault)
+        searchPaths(.findPaths(MemoryPathsWish(target: target, settings: settings), starts: starts), fault)
+    }
+
+    /// #3628: the search that was stopped goes on, and what it found stays in the list. As `findPaths`, but when it comes to nothing the list and
+    /// what is left are as they were.
+    func goOnPaths(starts: [Int] = []) {
+        guard state == .open, case .there(let found) = pointerPaths, found.restAt != nil else { return }
+        searchPaths(.goOnPaths(starts: starts), isMore: true)
+    }
+
+    /// What stands again when the search that goes on comes to nothing.
+    private var goesOnFrom: PointerPaths?
+    /// The last press for paths did nothing in the tool, which has what it had.
+    private(set) var pathsWereRefused = false
+
+    private func searchPaths(_ wish: MemoryAsk, _ fault: String? = nil, isMore: Bool = false) {
+        (pointersNo, pathsWereRefused, goesOnFrom) = (nil, false, isMore ? pointerPaths : nil)
+        let before = pointerPaths
         if isMapping { return refusePaths(MemoryNo.mapRuns.words, before) }
         if isLookingForTexts { return refusePaths(MemoryNo.textsRun.words, before) }
         if isSearching { return refusePaths(Self.searchRuns, before) }
         guard case .there = pointersMap else { return refusePaths(MemoryNo.noMap.words, before) }
-        if let fault = settings.faults.first { return refusePaths(PointerSearchWords.fault(fault), before) }
+        if let fault { return refusePaths(fault, before) }
         // Now, not with the answer: a short search may be done before that comes.
         pathsTurn += 1
         pointerPaths = .running(nil)
-        ask(.findPaths(wish, starts: starts)) { session, answer in
+        ask(wish) { session, answer in
             switch answer {
             case .success(.started), .failure(.over): break
             case .success: session.disagree()
+            case .failure(.restGone):
+                if case .there(let found) = before { session.refusePaths(MemoryNo.restGone.words, .there(found.withoutRest)) } else { session.refusePaths(MemoryNo.restGone.words, before) }
             case .failure(.scan(.alreadyScanning)): session.refusePaths(Self.searchRuns, before)
             case .failure(let no): session.refusePaths(no.words, before)
             }
@@ -1051,6 +1073,7 @@ final class ProcessLabSession: ObservableObject {
 
     private func refusePaths(_ text: String?, _ before: PointerPaths) {
         let text = text ?? Self.noPaths
+        pathsWereRefused = true
         if case .there = before { (pointersNo, pointerPaths, words) = (text, before, text) } else { pointerPaths = .failed(text) }
     }
 
@@ -1242,7 +1265,9 @@ final class ProcessLabSession: ObservableObject {
         case .pathsProgress(let now): if case .running = pointerPaths { pointerPaths = .running(now) }
         case .pathsAsk(let question): if isFinding { pointerPaths = .asks(question) }
         case .pathsFound(let found): if isFinding { pointerPaths = .there(found) }
-        case .pathsStopped(let why, _): if isFinding { pointerPaths = .failed(why) }
+        case .pathsStopped(let why, _):
+            guard isFinding else { break }
+            if let goesOnFrom { refusePaths(why, goesOnFrom) } else { pointerPaths = .failed(why) }
         case .checkProgress, .pathsChecked, .checkStopped: startsDoor.hear(news)
         case .textsProgress, .textsFound, .textsStopped: hearTexts(news)
         case .over(let over):

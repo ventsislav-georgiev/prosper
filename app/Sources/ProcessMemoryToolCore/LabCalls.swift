@@ -192,6 +192,11 @@ package enum LabCall: Equatable, Sendable {
     /// start is held any more; a refusal leaves them.
     case pathsStart(MemoryPathsWish, starts: [UInt32] = [])
     case pathsAnswer(UInt32, goOn: Bool)
+    /// #3628: the search that was stopped goes on, when the last `pathsFound` said that something is left. On the map it was begun on, and with the
+    /// same starts in the same order, which are taken anew before. The new list begins with the paths of the old one. Ends as `pathsStart`, but
+    /// after a `pathsStopped` the old list and what is left are as they were. What is left goes with the map, with the next `pathsStart` and with
+    /// every other list, and is never written.
+    case pathsGoOn(starts: [UInt32] = [])
     /// As `results`: the answer may have fewer rows, and none is the end. Each path is followed now, and `bytes` read where it leads.
     case paths(from: UInt64, count: UInt16, bytes: UInt8)
     /// #3514: looks for the texts in the memory, never beside a search, a map or a search for paths. The end comes as LabNews.textsFound or
@@ -224,7 +229,7 @@ package enum LabCall: Equatable, Sendable {
         switch self {
         case .regions, .readMany, .textsStart, .textsStop, .texts: true
         case .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn,
-             .mapStart, .pathsStart, .pathsAnswer, .paths, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts: false
+             .mapStart, .pathsStart, .pathsGoOn, .pathsAnswer, .paths, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts: false
         }
     }
 
@@ -237,6 +242,7 @@ package enum LabCall: Equatable, Sendable {
         case .texts(_, _, let count): (1...MemoryTextsPage.most).contains(Int(count))
         case .pathsStart(let wish, let starts):
             wish.settings.lastOffsets.count <= PointerSearchSettings.depths.upperBound && starts.count <= LabWire.mostStarts && Set(starts).count == starts.count
+        case .pathsGoOn(let starts): starts.count <= LabWire.mostStarts && Set(starts).count == starts.count
         case .takeStart(let number, _, _): (1...UInt32(LabWire.mostStarts)).contains(number)
         case .paths(_, let count, let bytes): (1...MemoryPathsPage.most).contains(Int(count)) && (1...MemoryPathsPage.mostBytes).contains(Int(bytes))
         case .modules(let from): from <= UInt32(ProgramModulePage.mostFiles)
@@ -260,7 +266,7 @@ package enum LabCall: Equatable, Sendable {
         case .mapStart(let wish): wish.makesSense
         case .pathsStart(let wish, _): wish.makesSense
         case .textsStart(let wish): wish.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts: true
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsGoOn, .pathsAnswer, .paths, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts: true
         }
     }
 }
@@ -340,6 +346,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     case otherProgram, cannotTake, startsTooLarge, noFreeSpace, noStart
     /// #3616: the list of paths is being checked; nothing can be read at the address it would be checked for. Of `takePaths` also some above.
     case checkRuns, notInMemory
+    /// #3628: nothing is left of a stopped search: it was done, or its map or its list is gone.
+    case restGone
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -373,8 +381,8 @@ package enum LabReply: Equatable, Sendable {
     case handed(LabHanded)
     /// #3615: the program was another version then, so fewer paths may be left.
     case startTaken(isOtherBuild: Bool)
-    /// #3616: how many paths, and the most steps one may have.
-    case pathsTaken(count: UInt64, depth: UInt8)
+    /// #3616: how many paths, and the most steps one may have. #3628: as in startTaken.
+    case pathsTaken(count: UInt64, depth: UInt8, isOtherBuild: Bool = false)
     case refused(LabNo)
 }
 

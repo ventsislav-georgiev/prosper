@@ -62,6 +62,9 @@ public struct PointerSearchRest: Equatable, Sendable, PointerMapPrivate {
         compared = search.comparison?.maps.map { Compared(map: MapMark($0.map), address: $0.address) } ?? []
     }
 
+    /// #3628: on the same map, and compared with the same ones in the same order.
+    func isOfSame(_ other: PointerSearchRest) -> Bool { map == other.map && compared == other.compared }
+
     // MARK: Going on
 
     /// The branches as searches of their own. Everything is looked up in the map: a file can say what it likes.

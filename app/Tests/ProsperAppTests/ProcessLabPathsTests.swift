@@ -345,6 +345,116 @@ final class ProcessLabPathsTests: XCTestCase {
     }
 
     /// #3625: the window is made with the press, and hears of the program only after it.
+    // MARK: #3628
+
+    private static let part = MemoryPathsFound(count: 3, end: .cancelled, restAt: 400)
+    /// A search that was cancelled at two fifths.
+    private func part(_ s: Stage) async {
+        await map(s)
+        await s.rig.answer(.success(.started))
+        s.model.cancel()
+        XCTAssertEqual(s.tool.said.last, "cancel")
+        s.hands.total = 3
+        await s.rig.say(.pathsFound(Self.part))
+        await serve(s)
+    }
+
+    func testAStoppedSearchGoesOnFromTheWindow() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let s = try await stage(size: ProcessLabPathsView.smallestSize(scale: ThemeRuntime.scale)), model = s.model, page = try XCTUnwrap(s.held.window?.contentView)
+        func button(_ isThere: Bool) -> AXTreeNode? {
+            func found(_ tree: [AXTreeNode]) -> AXTreeNode? { tree.first { !$0.ignored && $0.named("Go On") && $0.help == model.goOnHint } }
+            return found(AXTreeSupport.poll(page) { (found($0) != nil) == isThere })
+        }
+        await part(s)
+        XCTAssertTrue(model.canGoOn)
+        let frame = try XCTUnwrap(button(true)).frame, window = try XCTUnwrap(page.window).convertToScreen(page.convert(page.bounds, to: nil))
+        XCTAssertTrue(window.contains(frame) && frame.width > 20, "\(frame)")
+        XCTAssertEqual(model.goOnHint, "Searches on from where it stopped, for the same address and with the same options. About 40% is done.")
+        XCTAssertEqual(model.countWords, "3 ways, cancelled: there may be more")
+        // Whatever stands in the field: it is the same search.
+        model.goTo.type("nonsense")
+        let asked = s.tool.asked.count
+        model.goOn()
+        model.goOn()
+        XCTAssertEqual(s.tool.asked.dropFirst(asked), [.goOnPaths()], "once")
+        XCTAssertFalse(model.canGoOn, "it runs")
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.pathsProgress(MemoryPathsProgress(addresses: 5, paths: 4, share: 410)))
+        XCTAssertEqual(model.progress, "Searching for ways: about 41%, 4 found")
+        s.hands.total = 9
+        await s.rig.say(.pathsFound(MemoryPathsFound(count: 9, end: .paths, restAt: 700)))
+        await serve(s)
+        XCTAssertEqual(model.count, 9)
+        XCTAssertTrue(model.canGoOn, "as often as one likes")
+        XCTAssertEqual(try text(s, 0, .start), "program+4000", "its rows are read anew")
+        model.goOn()
+        await s.rig.answer(.success(.started))
+        s.hands.total = 12
+        await s.rig.say(.pathsFound(MemoryPathsFound(count: 12, end: .done)))
+        await serve(s)
+        XCTAssertEqual(model.countWords, "12 ways")
+        XCTAssertFalse(model.canGoOn)
+        XCTAssertTrue(button(false) == nil)
+    }
+
+    /// Whatever keeps it from going on, the list stands there as before.
+    func testAGoOnThatComesToNothingLeavesTheListAndItself() async throws {
+        let s = try await stage(), model = s.model, depth = model.depth
+        await part(s)
+        model.goOn()
+        await s.rig.answer(.failure(.busy))
+        await serve(s)
+        XCTAssertEqual(model.found, Self.part)
+        XCTAssertEqual(model.status, MemoryNo.busy.words)
+        XCTAssertTrue(model.canGoOn)
+        model.goOn()
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.pathsStopped(words: "No room."))
+        await serve(s)
+        XCTAssertEqual(model.found, Self.part)
+        XCTAssertEqual(model.status, "No room.")
+        XCTAssertEqual(model.depth, depth)
+        XCTAssertEqual(try text(s, 0, .start), "program+4000")
+        XCTAssertTrue(model.canGoOn)
+        model.goOn()
+        await s.rig.answer(.failure(.restGone))
+        await serve(s)
+        XCTAssertEqual(model.count, 3)
+        XCTAssertEqual(model.status, "This search cannot go on: the map it was begun on is gone. Search again.")
+        XCTAssertFalse(model.canGoOn)
+    }
+
+    func testTheRestGoesWithTheMapTheNextSearchAndTheProgram() async throws {
+        for end in 0..<3 {
+            let s = try await stage(), model = s.model
+            await part(s)
+            switch end {
+            case 0:
+                // Only once the tool has begun it: until then the old map is there.
+                model.newMap()
+                await s.rig.answer(.failure(.busy))
+                XCTAssertTrue(model.canGoOn)
+                model.newMap()
+                await s.rig.answer(.success(.started))
+                await s.rig.say(.mapMade(Self.made))
+                XCTAssertEqual(model.count, 3, "the ways stay")
+            case 1:
+                await press(s)
+                XCTAssertTrue(isSearch(s.tool.asked.last), "from the beginning")
+                await s.rig.answer(.success(.started))
+                await s.rig.say(.pathsFound(MemoryPathsFound(count: 3, end: .done)))
+            default: await s.rig.open(LabSessionRig.program(8))
+            }
+            await serve(s)
+            XCTAssertFalse(model.canGoOn, "\(end)")
+            let asked = s.tool.asked.count
+            model.goOn()
+            XCTAssertEqual(s.tool.asked.count, asked)
+        }
+    }
+
     func testTheAddressOfTheFirstPressStays() async throws {
         let s = try await stage(), new = make(s.rig, s.own, s.hands), model = new.model
         addTeardownBlock { @MainActor in new.end() }
@@ -893,11 +1003,17 @@ final class ProcessLabPathsTests: XCTestCase {
                         : Self.way(number, library: number % 3, offsets: [0x10, 0x7F8, Int64(number * 8), -0x18, 0], value: Int32(number * 1_234_567 % 2_000_000_000))
                 }
                 s.hands.total = 1_234_567
-                await s.rig.say(.pathsFound(MemoryPathsFound(count: 1_234_567, end: .paths)))
+                await s.rig.say(.pathsFound(MemoryPathsFound(count: 1_234_567, end: .paths, restAt: 300)))
                 await serve(s)
                 try pane(s).table.selectRowIndexes([1, 2], byExtendingSelection: false)
                 s.model.form.showsMore = !isSmall
                 try await take("5-list")
+                await serve(s)      // the rows that came into sight when the options closed
+                s.model.goOn()
+                await s.rig.answer(.success(.started))
+                await s.rig.say(.pathsFound(MemoryPathsFound(count: 1_234_567, end: .cancelled, restAt: 400)))
+                await serve(s)
+                try await take("5b-go-on")
                 s.model.form.showsMore = true
                 (s.model.form.largest, s.model.form.inProgram, s.model.form.inOwn, s.model.form.most) = ("zz!", false, false, "0")
                 s.model.goTo.type("zz + 8")

@@ -192,6 +192,9 @@ struct ProcessLabPathsView: View {
     private var bar: some View {
         HStack(spacing: sz(8)) {
             Text(verbatim: model.countWords).monospacedDigit().font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1).help(Text(verbatim: model.countWords))
+            if model.canGoOn {
+                ProcessButton(title: Self.goOn) { [weak model] in model?.goOn() }.help(Text(verbatim: model.goOnHint)).accessibilityHint(Text(verbatim: model.goOnHint))
+            }
             Spacer(minLength: 0)
             HStack(spacing: sz(4)) {
                 label("Value as")

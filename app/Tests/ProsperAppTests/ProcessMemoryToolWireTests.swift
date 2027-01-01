@@ -104,6 +104,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .reply(4, .results([LabRow(address: 1, old: [1, 2], now: nil, form: .utf16), LabRow(address: 2, old: [3], now: [4], form: .utf8), LabRow(address: 3, old: [], now: [])])),
             .call(34, .handMap(0x0102030405060708)), .reply(35, .refused(.cannotHand)),
             .call(36, .pathsStart(MemoryPathsWish(target: 7), starts: [1, 2])), .reply(37, .startTaken(isOtherBuild: true)), .news(.pathsStopped(.otherMask, limit: 2)),
+            .call(41, .pathsGoOn(starts: [1, 2])), .news(.pathsFound(MemoryPathsFound(count: 5, end: .size, restAt: 300))), .reply(42, .refused(.restGone)),
             // #3616
             .call(38, .checkPaths(0x0102030405060708)), .call(40, .letGoStarts), .reply(39, .pathsTaken(count: 5, depth: 4)), .news(.pathsChecked(MemoryPathsChecked(before: 5, kept: 4, missing: 1))), .news(.checkStopped(.freeSpace, limit: 5)),
             .call(16, .pause), .call(17, .goOn), .reply(18, .paused(true)), .reply(19, .paused(false)), .reply(20, .refused(.neverPaused)),

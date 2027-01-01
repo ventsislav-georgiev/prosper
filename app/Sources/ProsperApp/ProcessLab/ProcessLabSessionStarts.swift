@@ -41,11 +41,11 @@ final class ProcessLabStartsDoor {
     }
 
     /// The list of an earlier start in place of the one that is there. The session hears of it from whoever asked.
-    func takePaths(_ file: any MemoryStartFile) async -> Result<(found: MemoryPathsFound, depth: Int), MemoryNo>? {
+    func takePaths(_ file: any MemoryStartFile) async -> Result<(found: MemoryPathsFound, depth: Int, isOtherBuild: Bool), MemoryNo>? {
         let answer: Result<MemoryAnswer, MemoryNo>? = await ask { $0.takePaths(file, $1) }
         switch answer {
-        case .success(.pathsTaken(let count, let depth))?:
-            return .success((MemoryPathsFound(count: UInt64(clamping: count), end: .done), depth))
+        case .success(.pathsTaken(let count, let depth, let isOtherBuild))?:
+            return .success((MemoryPathsFound(count: UInt64(clamping: count), end: .done), depth, isOtherBuild))
         case .failure(let no)?: return .failure(no)
         case .success?: session?.disagree()
         case nil: break

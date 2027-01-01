@@ -117,6 +117,40 @@ final class ProcessMemoryToolStartsTests: XCTestCase {
         }
     }
 
+    /// #3628: the starts went with the stop, so they are taken anew. It finds only what holds in them too.
+    func testAStoppedSearchGoesOnWithTheSameStartsOnly() throws {
+        let rig = try rig(), old = Old(more: 112), other = Old(more: 113)
+        XCTAssertEqual(try take(1, old, rig), Self.taken)
+        XCTAssertEqual(try search(rig, [1], most: 2), .started)
+        XCTAssertEqual(rig.next(), Tool.asks(1, 2))
+        XCTAssertEqual(try rig.work.answer(.pathsAnswer(1, goOn: false)), .heard)
+        XCTAssertEqual(rig.next(), Tool.found(2, .paths))
+
+        XCTAssertEqual(try rig.work.answer(.pathsGoOn(starts: [1])), .refused(.noStart))
+        XCTAssertEqual(try rig.work.answer(.pathsGoOn()), .started)
+        XCTAssertEqual(rig.next(), .pathsStopped(.otherStarts, limit: 0), "without them it would find more")
+        XCTAssertEqual(try take(1, other, rig), Self.taken)
+        XCTAssertEqual(try rig.work.answer(.pathsGoOn(starts: [1])), .started)
+        XCTAssertEqual(rig.next(), .pathsStopped(.otherStarts, limit: 0))
+        XCTAssertEqual(try rig.page()?.rows.count, 2, "the list is as it was")
+    }
+
+    func testAStoppedSearchGoesOnWithItsStarts() throws {
+        let rig = try rig(), old = Old(more: 114), handed = try handed(old, rig)
+        for part in 0..<2 {
+            XCTAssertEqual(try take(1, old, rig, handed), Self.taken)
+            XCTAssertEqual(try part == 0 ? search(rig, [1], most: 2) : rig.work.answer(.pathsGoOn(starts: [1])), .started)
+            if part == 0 {
+                XCTAssertEqual(rig.next(), Tool.asks(1, 2))
+                XCTAssertEqual(try rig.work.answer(.pathsAnswer(1, goOn: false)), .heard)
+            }
+            XCTAssertEqual(rig.next(), part == 0 ? Tool.found(2, .paths) : Tool.found(4, .done))
+            XCTAssertEqual(open(handed.size), 1, "this row's own: the tool has let go of its clone")
+        }
+        XCTAssertEqual(try rig.page()?.rows.map(\.offsets), Self.held)
+        XCTAssertEqual(rig.work.paths.found?.results.starts, 2)
+    }
+
     func testAnotherVersionAndAMissingLibraryAreTold() throws {
         let rig = try rig(also: [ProgramModuleFound(path: "/Users/example/libOwn.dylib", header: Tool.heap + 20 * MapMakerRig.page)]), old = Old(uuid: UUID(), more: 120)
         XCTAssertEqual(try take(1, old, rig), .startTaken(isOtherBuild: true))
@@ -274,8 +308,8 @@ final class ProcessMemoryToolStartsTests: XCTestCase {
         let ends = try XCTUnwrap(StagePipe.pair()), out = LabOutbox()
         defer { close(ends.prosper); close(ends.helper) }
         let handed = try LabHanded.madeUp(tempDir(), [UInt8](repeating: 7, count: 201)), call = LabMessage.call(7, .takeStart(2, address: 0x0102030405060708, handed))
-        XCTAssertEqual(LabWire.frame(call), [0, 0, 0, 27, 20, 5, 0, 0, 0, 7, 27, 0, 0, 0, 2, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 201])
-        XCTAssertEqual(LabWire.frame(.reply(1, .startTaken(isOtherBuild: true))), [0, 0, 0, 8, 20, 6, 0, 0, 0, 1, 20, 1])
+        XCTAssertEqual(LabWire.frame(call), [0, 0, 0, 27, 21, 5, 0, 0, 0, 7, 27, 0, 0, 0, 2, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 201])
+        XCTAssertEqual(LabWire.frame(.reply(1, .startTaken(isOtherBuild: true))), [0, 0, 0, 8, 21, 6, 0, 0, 0, 1, 20, 1])
         let wish = MemoryPathsWish(target: 1), bare = LabWire.frame(.call(1, .pathsStart(wish))), two = LabWire.frame(.call(1, .pathsStart(wish, starts: [3, 4])))
         XCTAssertEqual(bare.last, 0)
         XCTAssertEqual(Array(two.dropFirst(4)), Array(bare.dropFirst(4).dropLast()) + [2, 0, 0, 0, 3, 0, 0, 0, 4])

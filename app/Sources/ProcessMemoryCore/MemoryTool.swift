@@ -51,6 +51,9 @@ package enum MemoryAsk: Equatable, Sendable {
     /// `pathsAsk` comes, and the search waits for `answerPaths` with its number.
     /// #3615: `starts`: only the ways that hold in these saved starts too, by the numbers they were handed over with. None is held after it.
     case findPaths(MemoryPathsWish, starts: [Int] = []), answerPaths(number: UInt32, goOn: Bool)
+    /// #3628: goes on with the search that was stopped (MemoryPathsFound.restAt), on the same map and with the same starts in the same order. As
+    /// `findPaths`, but after a pathsStopped the list and what is left are as they were.
+    case goOnPaths(starts: [Int] = [])
     /// #3616: keeps only the paths that lead to this address now, never beside another long job. The end comes as MemoryNews.pathsChecked or
     /// checkStopped; until the first of them, and after the second, the list is as it was.
     case checkPaths(UInt64)
@@ -141,7 +144,7 @@ package enum MemoryAnswer: Equatable, Sendable {
     /// #3615: the saved start is there for the next search for ways. The program was another version then: fewer ways may be left.
     case startTaken(isOtherBuild: Bool)
     /// #3616: this list of paths is the one that is there now. `depth`: the most steps one may have.
-    case pathsTaken(count: Int, depth: Int)
+    case pathsTaken(count: Int, depth: Int, isOtherBuild: Bool = false)
 }
 
 /// A hit.
@@ -197,6 +200,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case otherProgram, cannotTake, startsTooLarge, noFreeSpace, noStart
     /// #3616: the list of paths is being checked; nothing can be read at the address it would be checked for.
     case checkRuns, notInMemory
+    /// #3628: nothing is left of a stopped search, or its map is gone.
+    case restGone
     /// `MemoryNews.over` says why.
     case over
 
@@ -241,6 +246,7 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .noStart: "One of the saved starts is not there any more. Try again."
         case .checkRuns: "Prosper is checking the paths. Wait until it is done, or cancel it."
         case .notInMemory: "This program has nothing at this address now."
+        case .restGone: "This search cannot go on: the map it was begun on is gone. Search again."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }

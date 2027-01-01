@@ -69,7 +69,7 @@
     {
       "name": "the-tool-keeps-the-list-after-forget",
       "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
-      "old": "(held, isTaken) = (nil, false)",
+      "old": "(held, rest, isTaken) = (nil, nil, false)",
       "new": "isTaken = false",
       "filter": "ProcessMemoryToolCheckTests/testForgettingLetsGoOfTheListOfAStartAndOfWhatACheckMadeOfIt",
       "expect": "killed"

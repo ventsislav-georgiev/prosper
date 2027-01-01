@@ -13,8 +13,8 @@
   {
    "name": "enough-loses-what-was-found",
    "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
-   "old": "            held = done.held\n",
-   "new": "",
+   "old": "(held, rest) = (done.held, done.rest)",
+   "new": "rest = done.rest",
    "filter": "ProcessMemoryPointerPathsToolTests/testItAsksAtEachLimitAndGoesOnFromThere",
    "expect": "killed"
   },

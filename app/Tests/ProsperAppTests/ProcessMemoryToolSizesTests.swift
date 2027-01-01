@@ -50,7 +50,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
             .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn, .mapStart(MemoryMapWish()),
             .pathsStart(MemoryPathsWish(target: number, settings: secret)), .pathsAnswer(1, goOn: true), .paths(from: 1, count: 2, bytes: 4),
             .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2), .handMap(number), .handPaths,
-            .pathsStart(MemoryPathsWish(target: number, settings: secret), starts: [1, 2]), .takeStart(1, address: number, handed), .takePaths(handed), .checkPaths(number), .letGoStarts]
+            .pathsStart(MemoryPathsWish(target: number, settings: secret), starts: [1, 2]), .takeStart(1, address: number, handed), .takePaths(handed), .checkPaths(number), .letGoStarts, .pathsGoOn(starts: [1])]
         let page = ProgramModulePage(stamp: number, count: 2, cache: ProgramSharedCache(id: UUID(), slide: number), files: [ProgramModuleFound(path: "/" + text, header: number, isMain: true)])
         let system = LabSystem(readPort: { _ in (KERN_FAILURE, 0) }, controlPort: { _ in (KERN_FAILURE, 0) })
         let hand = LabHand(TargetIdentity(pid: 7, version: 1), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { _ in })
@@ -79,7 +79,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
             "LabDecoder": [decoder], "LabOutbox": [out], "MemoryToolClient": [client],
             "MemoryChange": [change], "MemoryChanged": changed, "MemoryHold": holds, "LabHand": [hand],
             "MemorySearch": searches, "MemorySpot": [spot], "MemoryRow": [hit], "MemoryAsk": searches.flatMap { [MemoryAsk.first($0), .next($0)] } + [.values([spot]), .askToChange, .takeBack, .pause, .goOn, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .regions(.all, from: 1), .makeMap(MemoryMapWish()),
-                .findPaths(MemoryPathsWish(target: number, settings: secret)), .answerPaths(number: 1, goOn: false), .checkPaths(number), .paths(from: 1, count: 2, bytes: 4),
+                .findPaths(MemoryPathsWish(target: number, settings: secret)), .answerPaths(number: 1, goOn: false), .checkPaths(number), .goOnPaths(starts: [1]), .paths(from: 1, count: 2, bytes: 4),
                 .findTexts(look), .stopTexts(keeps: false), .texts(number: 1, from: 1, count: 2)] + ofSets,
             "MemoryTextsWish": [look], "MemoryText": memoryTexts, "Now": memoryTexts.map(\.now), "MemoryTextsPage": [texts],
             "MemoryAnswer": [.rows([hit]), .values([bytes, nil]), .started, .undone(found: 1), .forgotten, .asking, .takenBack, .changed(changed), .holding(2), .modulesStamp(number), .modules(page), .changing, .paused(true), .heard, .paths(paths), .texts(texts), .regions(MachMap(regions: regions.regions, isWhole: true), bytes: 9, count: 1), .startTaken(isOtherBuild: true), .pathsTaken(count: 5, depth: 4)] as [MemoryAnswer],

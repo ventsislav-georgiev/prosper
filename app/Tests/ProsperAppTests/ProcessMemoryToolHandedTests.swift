@@ -81,13 +81,13 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
     private func size(_ message: LabMessage?) -> UInt64? { if case .reply(_, .handed(let handed))? = message { handed.size } else { nil } }
 
     /// The bytes of an answer with a file; the file itself is not in them.
-    private func frame(_ size: Int, number: UInt8 = 1) -> [UInt8] { [0, 0, 0, 15, 20, 6, 0, 0, 0, number, 19, 0, 0, 0, 0, 0, 0, 0, UInt8(size)] }
+    private func frame(_ size: Int, number: UInt8 = 1) -> [UInt8] { [0, 0, 0, 15, 21, 6, 0, 0, 0, number, 19, 0, 0, 0, 0, 0, 0, 0, UInt8(size)] }
 
     // MARK: the words
 
     func testTheWordsOnTheWire() throws {
-        XCTAssertEqual(LabWire.frame(.call(7, .handMap(0x0102030405060708))), [0, 0, 0, 15, 20, 5, 0, 0, 0, 7, 25, 1, 2, 3, 4, 5, 6, 7, 8])
-        XCTAssertEqual(LabWire.frame(.call(7, .handPaths)), [0, 0, 0, 7, 20, 5, 0, 0, 0, 7, 26])
+        XCTAssertEqual(LabWire.frame(.call(7, .handMap(0x0102030405060708))), [0, 0, 0, 15, 21, 5, 0, 0, 0, 7, 25, 1, 2, 3, 4, 5, 6, 7, 8])
+        XCTAssertEqual(LabWire.frame(.call(7, .handPaths)), [0, 0, 0, 7, 21, 5, 0, 0, 0, 7, 26])
         let paper = try Paper(tempDir())
         XCTAssertEqual(LabWire.frame(.reply(1, .handed(try paper.handed()))), frame(3))
         XCTAssertEqual([LabNo.notInMap, .noPaths, .cannotHand].map(\.rawValue), [31, 32, 33])

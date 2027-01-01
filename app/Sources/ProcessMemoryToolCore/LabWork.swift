@@ -151,7 +151,9 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             guard call.makesSense else { return .refused(.badStep) }
             if let other, other != .mapRuns { return .refused(other) }
             if sets.isSearching { return .refused(.alreadyScanning) }
-            return map.start(wish, onEnd: onScanEnd) ? .started : .refused(.mapRuns)
+            guard map.start(wish, onEnd: onScanEnd) else { return .refused(.mapRuns) }
+            paths.dropRest()
+            return .started
         case .pathsStart(let wish, let numbers):
             guard call.makesSense else { return .refused(.badPaths) }
             if sets.isSearching { return .refused(.alreadyScanning) }
@@ -159,6 +161,12 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             guard let made = map.made else { return .refused(.noMap) }
             guard let chosen = starts.chosen(numbers) else { return .refused(.noStart) }
             return paths.start(wish, on: made, comparing: chosen, onNews: onScanEnd) ? .started : .refused(paths.running ?? .pathsRun)
+        case .pathsGoOn(let numbers):
+            if sets.isSearching { return .refused(.alreadyScanning) }
+            if let other { return .refused(other) }
+            guard let made = map.made, paths.hasRest else { return .refused(.restGone) }
+            guard let chosen = starts.chosen(numbers) else { return .refused(.noStart) }
+            return paths.goOn(on: made, comparing: chosen, onNews: onScanEnd) ? .started : .refused(paths.running ?? .restGone)
         case .pathsAnswer(let number, let goOn):
             return paths.answer(number, goOn: goOn) ? .heard : .refused(.noLimit)
         case .paths(let from, let count, let size):

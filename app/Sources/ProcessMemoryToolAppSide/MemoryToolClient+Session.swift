@@ -71,9 +71,8 @@ extension LabCall {
             return .mapStart(wish)
         case .findPaths(let wish, let starts):
             guard wish.makesSense else { throw .badPaths }
-            let numbers = starts.compactMap { (1...LabWire.mostStarts).contains($0) ? UInt32($0) : nil }
-            guard numbers.count == starts.count, Set(numbers).count == numbers.count else { throw .noStart }   // none twice: so 16 at most
-            return .pathsStart(wish, starts: numbers)
+            return .pathsStart(wish, starts: try numbers(starts))
+        case .goOnPaths(let starts): return .pathsGoOn(starts: try numbers(starts))
         case .checkPaths(let address): return .checkPaths(address)
         case .answerPaths(let number, let goOn): return .pathsAnswer(number, goOn: goOn)
         case .paths(let from, let count, let bytes):
@@ -87,6 +86,12 @@ extension LabCall {
             guard let from = UInt64(exactly: from), let count = UInt16(exactly: count) else { throw .tooLong }
             return .texts(number: number, from: from, count: count)
         }
+    }
+    /// None twice: so 16 at most.
+    private static func numbers(_ starts: [Int]) throws(MemoryNo) -> [UInt32] {
+        let numbers = starts.compactMap { (1...LabWire.mostStarts).contains($0) ? UInt32($0) : nil }
+        guard numbers.count == starts.count, Set(numbers).count == numbers.count else { throw .noStart }
+        return numbers
     }
 }
 
@@ -130,7 +135,7 @@ extension MemoryAnswer {
         case .success(.texts(let page)): .success(.texts(page))
         case .success(.handed): .failure(.cannotHand)   // #3614: no MemoryAsk asks for a file, so none comes here
         case .success(.startTaken(let isOtherBuild)): .success(.startTaken(isOtherBuild: isOtherBuild))
-        case .success(.pathsTaken(let count, let depth)): .success(.pathsTaken(count: Int(clamping: count), depth: Int(depth)))
+        case .success(.pathsTaken(let count, let depth, let isOtherBuild)): .success(.pathsTaken(count: Int(clamping: count), depth: Int(depth), isOtherBuild: isOtherBuild))
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
         case .failure(.badRule): .failure(.scan(.badRule))
@@ -183,6 +188,7 @@ extension MemoryNo {
         case .noStart: .noStart
         case .checkRuns: .checkRuns
         case .notInMemory: .notInMemory
+        case .restGone: .restGone
         }
     }
 }

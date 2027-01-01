@@ -46,7 +46,7 @@ package enum LabWire {
     /// 18, #3615: a saved start that goes to the tool with its open file, the starts a search for paths compares with, and what its end says of them.
     /// 19, #3616: a list of paths that goes back to a tool with its open file, and the check of the list that is there.
     /// 20, #3617: all of saved starts that is there goes: letGoStarts.
-    package static let version: UInt8 = 20
+    package static let version: UInt8 = 21
     /// #3615: saved starts at a time, and the highest number of one.
     package static let mostStarts = PointerComparison.mostMaps
     /// Of one search: no more are kept at a time (ScanShelf).
@@ -156,6 +156,7 @@ package enum LabWire {
         case .takePaths(let handed): [28] + bytes(handed.size)
         case .checkPaths(let address): [29] + bytes(address)
         case .letGoStarts: [30]
+        case .pathsGoOn(let starts): [31, UInt8(clamping: starts.count)] + starts.flatMap { bytes($0) }
         }
     }
 
@@ -287,7 +288,7 @@ package enum LabWire {
         case .texts(let page): out = [18] + texts(page)
         case .handed(let handed): out = [19] + bytes(handed.size)
         case .startTaken(let isOtherBuild): out = [20, isOtherBuild ? 1 : 0]
-        case .pathsTaken(let count, let depth): out = [21] + bytes(count) + [depth]
+        case .pathsTaken(let count, let depth, let isOtherBuild): out = [21] + bytes(count) + [depth, isOtherBuild ? 1 : 0]
         }
         return out
     }
@@ -320,7 +321,7 @@ package enum LabWire {
         case .forgot(let numbers, let set): [10] + bytes(set) + bytes(UInt32(clamping: numbers.count)) + numbers.flatMap { bytes($0) }
         case .pathsProgress(let p): [11] + bytes(p.addresses) + bytes(p.paths) + bytes(p.share)
         case .pathsAsk(let ask): [12] + bytes(ask.number) + [ask.why.rawValue] + bytes(ask.limit) + bytes(ask.paths)
-        case .pathsFound(let found): [13] + bytes(found.count) + [found.end.rawValue] + bytes(found.missing) + bytes(found.changed)
+        case .pathsFound(let found): [13] + bytes(found.count) + [found.end.rawValue] + bytes(found.missing) + bytes(found.changed) + [found.restAt == nil ? 0 : 1] + (found.restAt.map { bytes($0) } ?? [])
         case .pathsStopped(let why, let limit): [14, why.rawValue] + bytes(limit)
         case .textsProgress(let p): [15] + bytes(p.number) + bytes(p.done) + bytes(p.all) + bytes(p.texts)
         case .textsFound(let found): [16] + bytes(found.number) + bytes(found.count) + [found.end.rawValue] + bytes(found.notRead)
@@ -618,9 +619,7 @@ private struct LabParts: SizesOnly {
             return .mapStart(MemoryMapWish(step: step, readOnlyToo: marks & 1 != 0, mappedFiles: marks & 2 != 0, systemLibraries: marks & 4 != 0))
         case 18:
             let wish = MemoryPathsWish(target: try number(UInt64.self), settings: try settings())
-            var starts: [UInt32] = []
-            for _ in 0..<(try byte()) { starts.append(try number(UInt32.self)) }   // how many there may be is for `fits` to say
-            return .pathsStart(wish, starts: starts)
+            return .pathsStart(wish, starts: try starts())
         case 19: return .pathsAnswer(try number(UInt32.self), goOn: try flag())
         case 20: return .paths(from: try number(UInt64.self), count: try number(UInt16.self), bytes: try byte())
         case 21:
@@ -638,8 +637,15 @@ private struct LabParts: SizesOnly {
         case 28: return .takePaths(try handed())
         case 29: return .checkPaths(try number(UInt64.self))
         case 30: return .letGoStarts
+        case 31: return .pathsGoOn(starts: try starts())
         default: throw .payload
         }
+    }
+    /// How many there may be is for `fits` to say.
+    mutating func starts() throws(Problem) -> [UInt32] {
+        var starts: [UInt32] = []
+        for _ in 0..<(try byte()) { starts.append(try number(UInt32.self)) }
+        return starts
     }
 
     mutating func wholeNumber() throws(Problem) -> Int {
@@ -761,7 +767,7 @@ private struct LabParts: SizesOnly {
         case 21:
             let count = try number(UInt64.self), depth = try byte()
             guard count <= UInt64(MemoryPathsWish.mostPaths), PointerSearchSettings.depths.contains(Int(depth)) else { throw .payload }
-            return .pathsTaken(count: count, depth: depth)
+            return .pathsTaken(count: count, depth: depth, isOtherBuild: try flag())
         default: throw .payload
         }
     }
@@ -870,7 +876,7 @@ private struct LabParts: SizesOnly {
         return ask
     }
     mutating func pathsFound() throws(Problem) -> MemoryPathsFound {
-        let found = MemoryPathsFound(count: try number(UInt64.self), end: try named(MemoryPathsFound.End.self), missing: try number(UInt32.self), changed: try number(UInt32.self))
+        let found = MemoryPathsFound(count: try number(UInt64.self), end: try named(MemoryPathsFound.End.self), missing: try number(UInt32.self), changed: try number(UInt32.self), restAt: try flag() ? try number(UInt16.self) : nil)
         guard found.fits else { throw .payload }
         return found
     }

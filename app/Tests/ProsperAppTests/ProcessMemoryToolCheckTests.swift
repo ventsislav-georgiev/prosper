@@ -135,7 +135,7 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
 
     func testAnotherVersionIsTakenAndALibraryThatIsThereTwiceIsMissing() throws {
         let rig = try rig(twice: true)
-        XCTAssertEqual(try take(Old(uuid: UUID(), more: 1), rig), .pathsTaken(count: 9, depth: UInt8(PointerSearchSettings().depth)))
+        XCTAssertEqual(try take(Old(uuid: UUID(), more: 1), rig), .pathsTaken(count: 9, depth: UInt8(PointerSearchSettings().depth), isOtherBuild: true))
         XCTAssertEqual(try rig.page()?.rows.filter { $0.now == .broken(step: 0) }.count, 2, "both libraries")
         XCTAssertEqual(try check(rig), .started)
         XCTAssertEqual(rig.next(), Self.checked(9, 5, missing: 2, changed: 1))
@@ -345,13 +345,13 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
 
     func testTheWordsAndTheFileOfTheCalls() throws {
         let handed = try LabHanded.madeUp(tempDir(), [UInt8](repeating: 7, count: 211)), taking = LabWire.frame(.call(7, .takePaths(handed)))
-        XCTAssertEqual(taking, [0, 0, 0, 15, 20, 5, 0, 0, 0, 7, 28, 0, 0, 0, 0, 0, 0, 0, 211])
-        XCTAssertEqual(LabWire.frame(.call(7, .checkPaths(0x0102030405060708))), [0, 0, 0, 15, 20, 5, 0, 0, 0, 7, 29, 1, 2, 3, 4, 5, 6, 7, 8])
-        XCTAssertEqual(LabWire.frame(.reply(1, .pathsTaken(count: 258, depth: 5))), [0, 0, 0, 16, 20, 6, 0, 0, 0, 1, 21, 0, 0, 0, 0, 0, 0, 1, 2, 5])
+        XCTAssertEqual(taking, [0, 0, 0, 15, 21, 5, 0, 0, 0, 7, 28, 0, 0, 0, 0, 0, 0, 0, 211])
+        XCTAssertEqual(LabWire.frame(.call(7, .checkPaths(0x0102030405060708))), [0, 0, 0, 15, 21, 5, 0, 0, 0, 7, 29, 1, 2, 3, 4, 5, 6, 7, 8])
+        XCTAssertEqual(LabWire.frame(.reply(1, .pathsTaken(count: 258, depth: 5))), [0, 0, 0, 17, 21, 6, 0, 0, 0, 1, 21, 0, 0, 0, 0, 0, 0, 1, 2, 5, 0])
         let eight = { (number: UInt8) -> [UInt8] in [0, 0, 0, 0, 0, 0, 0, number] }
-        XCTAssertEqual(LabWire.frame(.news(.checkProgress(MemoryPathsCheckProgress(done: 2, all: 3, kept: 1)))), [0, 0, 0, 27, 20, 7, 18] + eight(2) + eight(3) + eight(1))
-        XCTAssertEqual(LabWire.frame(.news(Self.checked(3, 2, missing: 1, changed: 4))), [0, 0, 0, 27, 20, 7, 19] + eight(3) + eight(2) + [0, 0, 0, 1, 0, 0, 0, 4])
-        XCTAssertEqual(LabWire.frame(.news(.checkStopped(.freeSpace, limit: 9))), [0, 0, 0, 12, 20, 7, 20, 2] + eight(9))
+        XCTAssertEqual(LabWire.frame(.news(.checkProgress(MemoryPathsCheckProgress(done: 2, all: 3, kept: 1)))), [0, 0, 0, 27, 21, 7, 18] + eight(2) + eight(3) + eight(1))
+        XCTAssertEqual(LabWire.frame(.news(Self.checked(3, 2, missing: 1, changed: 4))), [0, 0, 0, 27, 21, 7, 19] + eight(3) + eight(2) + [0, 0, 0, 1, 0, 0, 0, 4])
+        XCTAssertEqual(LabWire.frame(.news(.checkStopped(.freeSpace, limit: 9))), [0, 0, 0, 12, 21, 7, 20, 2] + eight(9))
         XCTAssertEqual([LabNo.checkRuns, .notInMemory].map(\.rawValue), [39, 40])
         for call in [LabCall.takePaths(handed), .checkPaths(1)] {
             XCTAssertFalse(call.isOnlyReading, "\(call)")

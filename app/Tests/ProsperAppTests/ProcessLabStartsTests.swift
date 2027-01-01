@@ -288,6 +288,91 @@ final class ProcessLabStartsTests: XCTestCase {
         XCTAssertEqual(s.starts.starts.count, 2)
     }
 
+    /// #3628: the tool let go of them at the stop, so they are handed over once more, and no other.
+    func testAStoppedSearchGoesOnWithTheSameStarts() async {
+        let s = await two()
+        func stop(_ count: UInt64, _ end: MemoryPathsFound.End, restAt: UInt16?) async {
+            await s.rig.answer(.success(.started))
+            await s.rig.say(.pathsFound(MemoryPathsFound(count: count, end: end, restAt: restAt)))
+            await until("the list is asked for") { s.tool.startsAsked.last == .paths && !s.tool.givers.isEmpty }
+            await s.give(5000)
+            await until("the list is kept") { s.starts.list?.count == count && !s.starts.isBusy }
+        }
+        await beginSearch(s)
+        await stop(5, .cancelled, restAt: 400)
+        XCTAssertTrue(s.model.canGoOn)
+        for isRefused in [true, false] {
+            let handed = s.tool.startsAsked.count
+            s.model.goOn()
+            XCTAssertEqual(s.line.state, .searching)
+            await until("the start is handed in") { !s.tool.tellers.isEmpty }
+            XCTAssertEqual(Array(s.tool.startsAsked.dropFirst(handed)), [.start(1, 0x1000, 320_000_000)])
+            s.tool.tell(.success(.startTaken(isOtherBuild: false)))
+            await until("it goes on") { s.tool.asked.last == .goOnPaths(starts: [1]) && !s.tool.open.isEmpty }
+            guard isRefused else { continue }
+            await s.rig.answer(.failure(.busy))
+            await until("over") { !s.starts.isBusy }
+            XCTAssertEqual(s.starts.list?.count, 5, "what was found is still there")
+            XCTAssertEqual(s.model.countWords, "5 ways, each held in 2 starts, cancelled: there may be more")
+            XCTAssertTrue(s.model.canGoOn)
+        }
+        await stop(9, .done, restAt: nil)
+        XCTAssertEqual(s.model.countWords, "9 ways, each held in 2 starts")
+        XCTAssertFalse(s.model.canGoOn)
+
+        await beginSearch(s)
+        await stop(5, .cancelled, restAt: 400)
+        s.starts.press(.forget)
+        XCTAssertFalse(s.model.canGoOn, "its starts are gone")
+    }
+
+    /// #3617: the ways of an earlier start stay when a search did not even begin.
+    func testARefusedSearchKeepsTheWaysOfTheEarlierStart() async {
+        let s = await third()
+        type(s, 0x3000)
+        s.model.search()
+        await until("a map") { if case .makeMap? = s.tool.asked.last { true } else { false } }
+        await map(s)
+        await until("the search") { if case .findPaths? = s.tool.asked.last { true } else { false } }
+        await s.rig.answer(.failure(.busy))
+        XCTAssertFalse(s.model.isBusy)
+        XCTAssertEqual(s.starts.list?.count, 37)
+        XCTAssertEqual(s.line.state, .mayCheck)
+        // One that began and failed: those are gone in the tool too.
+        s.model.search()
+        await until("the search") { !s.tool.open.isEmpty }
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.pathsStopped(words: "No room."))
+        XCTAssertTrue(s.starts.list == nil)
+    }
+
+    /// #3616: said before the check, which then keeps fewer ways.
+    func testAListOfAnotherVersionSaysSo() async {
+        let s = await third()
+        s.model.isVisible = true
+        await until("the list is handed in") { !s.tool.tellers.isEmpty }
+        s.tool.tell(.success(.pathsTaken(count: 37, depth: 5, isOtherBuild: true)))
+        await until("taken") { !s.starts.isBusy }
+        XCTAssertEqual(s.line.sentence, "These ways held in 2 starts. The program was updated since. Find the value again and check them.")
+        await check(s, kept: 3, takes: false)
+        XCTAssertEqual(s.line.sentence, "3 of 37 ways still hold. They have held in 3 starts. The program was updated since.")
+        s.starts.press(.forget)
+        XCTAssertFalse(s.line.sentence.contains("updated"))
+    }
+
+    /// A map that was refused for another reason than the one before it.
+    func testAFullDiskIsNotSaidOfTheNextRefusal() async {
+        let s = await stage(), session = s.rig.session
+        await beginSave(s, 0x1000)
+        await s.rig.answer(.success(.started))
+        await s.rig.say(.mapStopped(words: "no room", isFull: true))
+        XCTAssertTrue(session.mapWasFull)
+        XCTAssertNotNil(session.findTexts(readOnlyToo: false, least: 4, typed: ""))
+        session.makeMap()
+        XCTAssertEqual(session.pointersMap, .failed(MemoryNo.textsRun.words ?? ""))
+        XCTAssertFalse(session.mapWasFull)
+    }
+
     func testNoRoomOnTheDiskKeepsTheOthers() async {
         let s = await stage()
         await save(s, 0x1000)

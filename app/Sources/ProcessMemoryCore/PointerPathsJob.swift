@@ -8,6 +8,23 @@ extension PointerMapRoom {
     }
 }
 
+/// #3628: what is left of a search that was stopped, for as long as its map and its list are there. It is never written: a few KB, and the paths
+/// that were found but had no room in the list any more, a few thousand at most.
+package struct PointerPathsRest: Sendable, PointerMapPrivate {
+    package let wish: MemoryPathsWish
+    /// In thousandths, as MemoryPathsProgress.
+    package let share: UInt16
+    /// Without branches: the map and the starts it was begun with.
+    let mark: PointerSearchRest
+    /// nil: all was gone through, and only `more` is left.
+    let search: PointerSearchRest?
+    let more: [PointerPath]
+    /// Where the libraries of the list and their segments are in the map.
+    let sources: [PointerResultsWriter.Source]
+    /// To go on is the answer "go on" to the limit it ended at.
+    let limits: PointerResultsWriter.Limits, most: Int
+}
+
 /// #3478: one search for paths on an open map, from its start to the open file of what was found. It works on the map alone and never
 /// asks the program for anything. `run` works on the caller's thread until it ends, once; the rest is for any thread.
 ///
@@ -16,6 +33,8 @@ extension PointerMapRoom {
 package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
     private let map: PointerMap, comparison: PointerComparison?, wish: MemoryPathsWish, room: PointerMapRoom, workers: Int
     private let limits: PointerResultsWriter.Limits
+    /// #3628: what it goes on from. The list is only read.
+    private let from: (rest: PointerPathsRest, held: PointerPathsHeld)?
     private let calls: PointerMapCalls
     /// A block of the writer. For tests.
     var block = 1 << 20
@@ -42,9 +61,17 @@ package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
         self.init(comparison.searched, comparison, wish, room, limits, workers, freeSpace)
     }
 
+    /// #3628: goes on with what another one has left. Its list begins with the paths of `held`, the one that other one made. The same map, and the
+    /// same starts in the same order. Any error, also a cancel while the paths are copied, leaves both as they are.
+    package convenience init(_ map: PointerMap, _ comparison: PointerComparison?, goingOn rest: PointerPathsRest, after held: PointerPathsHeld, room: PointerMapRoom,
+                             workers: Int = PointerSearchCrew.usualWorkers, freeSpace: @escaping @Sendable () -> UInt64) {
+        self.init(map, comparison, rest.wish, room, rest.limits, workers, freeSpace, (rest, held))
+    }
+
     private init(_ map: PointerMap, _ comparison: PointerComparison?, _ wish: MemoryPathsWish, _ room: PointerMapRoom,
-                 _ limits: PointerResultsWriter.Limits, _ workers: Int, _ freeSpace: @escaping @Sendable () -> UInt64) {
-        (self.map, self.comparison, self.wish, self.room, self.limits, self.workers) = (map, comparison, wish, room, limits, workers)
+                 _ limits: PointerResultsWriter.Limits, _ workers: Int, _ freeSpace: @escaping @Sendable () -> UInt64,
+                 _ from: (rest: PointerPathsRest, held: PointerPathsHeld)? = nil) {
+        (self.map, self.comparison, self.wish, self.room, self.limits, self.workers, self.from) = (map, comparison, wish, room, limits, workers, from)
         var calls = PointerMapCalls()
         calls.free = { _ in freeSpace() }
         self.calls = calls
@@ -57,9 +84,12 @@ package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
         gate.withLock {
             guard waiting == nil else { return nil }
             let now = crew?.progress
-            return MemoryPathsProgress(addresses: UInt64(clamping: now?.addresses ?? 0), paths: UInt64(clamping: kept),
-                                       share: UInt16(clamping: Int((min(max(now?.share ?? 0, 0), 1) * 1000).rounded(.down))))
+            return MemoryPathsProgress(addresses: UInt64(clamping: now?.addresses ?? 0), paths: UInt64(clamping: kept), share: share(now))
         }
+    }
+    private func share(_ now: PointerSearchCrewProgress?) -> UInt16 {
+        guard let now else { return from?.rest.share ?? 0 }
+        return UInt16(clamping: Int((min(max(now.share, 0), 1) * 1000).rounded(.down)))
     }
 
     /// What was found stays. While it waits for an answer: that is enough.
@@ -91,8 +121,9 @@ package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
         }
     }
 
-    /// `onAsk`, on the caller's thread: from here on it waits.
-    package func run(onAsk: (MemoryPathsAsk) -> Void) throws(PointerMapFault) -> (held: PointerPathsHeld, end: MemoryPathsFound.End) {
+    /// `onAsk`, on the caller's thread: from here on it waits. `rest`: nil when nothing is left, or no list could take more.
+    /// #3628: `missing`: what it goes on from is of another map, or of other starts.
+    package func run(onAsk: (MemoryPathsAsk) -> Void) throws(PointerMapFault) -> (held: PointerPathsHeld, end: MemoryPathsFound.End, rest: PointerPathsRest?) {
         guard wish.makesSense else { throw .notWhole }
         var open = wish.settings
         open.mostPaths = .max
@@ -101,52 +132,120 @@ package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
             let from = PointerSearchBranch(address: wish.target)
             if let comparison { search = try PointerSearch(comparison, from: from, settings: open) } else { search = try PointerSearch(map, from: from, settings: open) }
         } catch { throw .notWhole }
-        let file = room.newFile(), crew = PointerSearchCrew(search, workers: workers)
-        let writer = try PointerResultsWriter(file: file, map: map, target: wish.target, settings: wish.settings, starts: comparison?.starts ?? 1,
+        let file = room.newFile(), crew: PointerSearchCrew?
+        if let from, !from.rest.mark.isOfSame(PointerSearchRest(search, progress: .init(), parts: [])) { throw .missing }
+        if let rest = from?.rest.search {
+            do throws(PointerSearchRestFault) { crew = try PointerSearchCrew(search, from: rest, workers: workers) } catch { throw .missing }
+        } else { crew = from == nil ? PointerSearchCrew(search, workers: workers) : nil }
+        var stand = Stand(limits: limits, most: from?.rest.most ?? wish.settings.mostPaths), settings = wish.settings
+        settings.mostPaths = stand.most
+        let writer = try PointerResultsWriter(file: file, map: map, target: wish.target, settings: settings, starts: comparison?.starts ?? 1,
                                               limits: limits, block: block, calls: calls)
         // After an end without paths its file goes at once, not with this job. After a good one this does nothing.
         defer { writer.discard() }
         let isWanted = gate.withLock {
             (self.crew, self.writer) = (crew, writer)
             // One that came before did not know them.
-            if isCancelled { crew.cancel() }
+            if isCancelled { crew?.cancel() }
             return !isDiscarded
         }
         guard isWanted else { throw .cancelled }
 
-        var stand = Stand(limits: limits, most: wish.settings.mostPaths), fault: PointerMapFault?, enough: MemoryPathsFound.End?
-        let outcome: PointerSearchCrewOutcome
-        do throws(PointerSearchCrewFault) {
-            outcome = try crew.run(found: { paths in
-                do throws(PointerMapFault) {
-                    enough = try take(paths, writer, &stand, onAsk)
-                } catch { fault = error }
-                return fault == nil && enough == nil
-            })
-        } catch { throw .closed }
-        if let fault { throw fault }
-        let end: MemoryPathsFound.End = enough ?? (outcome.end == .done ? .done : .cancelled)
+        var fault: PointerMapFault?, enough: MemoryPathsFound.End?, left = from?.rest.search, isDone = true
+        if let from {
+            try copy(from.held.results, from.rest.sources, writer, &stand)
+            enough = try take(from.rest.more, writer, &stand, onAsk)
+        }
+        if let crew, enough == nil {
+            let outcome: PointerSearchCrewOutcome
+            do throws(PointerSearchCrewFault) {
+                outcome = try crew.run(found: { paths in
+                    // #3628: after "enough" it is cancelled, not refused: then it tells what it has not gone through, and what it still gives is kept.
+                    guard enough == nil else {
+                        stand.more += paths
+                        return true
+                    }
+                    do throws(PointerMapFault) {
+                        enough = try take(paths, writer, &stand, onAsk)
+                        if enough != nil { crew.cancel() }
+                    } catch { fault = error }
+                    return fault == nil
+                })
+            } catch { throw .closed }
+            if let fault { throw fault }
+            (left, isDone) = (crew.rest, outcome.end == .done)
+        }
+        let end: MemoryPathsFound.End = enough ?? (isDone ? .done : .cancelled), count = writer.count
         try writer.finish(PointerResultsEnd(end))
         let results = try room.openPaths(file)
         if gate.withLock({ isDiscarded }) { throw .cancelled }
-        return (PointerPathsHeld(results, map), end)
+        return (PointerPathsHeld(results, map), end, count < MemoryPathsWish.mostPaths ? rest(left, stand, writer, end, PointerSearchRest(search, progress: .init(), parts: [])) : nil)
     }
 
     /// The limits as they stand now.
     private struct Stand {
         var limits: PointerResultsWriter.Limits
         var most: Int
+        /// #3628: found, but there was no room for them.
+        var more: [PointerPath] = []
+
+        mutating func raiseFile() {
+            let (more, over) = limits.file.multipliedReportingOverflow(by: 2)
+            limits.file = over ? .max : more
+        }
+        /// `most` is below 2^27, so this does not run over.
+        mutating func raiseMost() { most = min(most * 2, MemoryPathsWish.mostPaths) }
     }
 
-    /// Takes all of them, however often it has to ask. Not nil: it is enough, at this limit.
+    /// #3628
+    private func rest(_ left: PointerSearchRest?, _ stand: Stand, _ writer: PointerResultsWriter, _ end: MemoryPathsFound.End, _ mark: PointerSearchRest) -> PointerPathsRest? {
+        guard left != nil || !stand.more.isEmpty else { return nil }
+        var stand = stand
+        switch end {
+        case .paths: stand.raiseMost()
+        case .size: stand.raiseFile()
+        case .done, .cancelled, .freeSpace: break
+        }
+        return PointerPathsRest(wish: wish, share: share(gate.withLock { crew }?.progress), mark: mark, search: left, more: stand.more, sources: writer.sources,
+                                limits: stand.limits, most: stand.most)
+    }
+
+    /// #3628: the paths that are there, in their order. Nothing is asked: what stops it leaves the old list, which has them all.
+    private func copy(_ old: PointerResults, _ sources: [PointerResultsWriter.Source], _ writer: PointerResultsWriter, _ stand: inout Stand) throws(PointerMapFault) {
+        var at = 0
+        while at < old.count {
+            guard !gate.withLock({ isCancelled }) else { throw .cancelled }
+            var paths: [PointerPath] = []
+            for row in at..<min(at + 4096, old.count) {
+                guard let path = old.row(row), sources.indices.contains(path.library), sources[path.library].segments.indices.contains(path.segment) else { throw .damaged }
+                let source = sources[path.library]
+                paths.append(PointerPath(start: PointerMapSpot(library: source.library, segment: source.segments[path.segment], offset: path.offset), offsets: path.offsets))
+            }
+            try writer.add(paths)
+            at = writer.count
+            gate.withLock { kept = at }
+            switch writer.lack {
+            case nil: break
+            case .free: throw .diskFull
+            case .file:     // the old one fitted; the larger number of the most paths can take a byte more
+                stand.raiseFile()
+                try writer.goOn(limits: stand.limits, mostPaths: stand.most)
+            }
+        }
+    }
+
+    /// Takes all of them, however often it has to ask. Not nil: it is enough, at this limit, and the others are in `stand`.
     private func take(_ paths: [PointerPath], _ writer: PointerResultsWriter, _ stand: inout Stand, _ onAsk: (MemoryPathsAsk) -> Void) throws(PointerMapFault) -> MemoryPathsFound.End? {
         var left = paths[...]
+        func enough(_ end: MemoryPathsFound.End) -> MemoryPathsFound.End {
+            stand.more += left
+            return end
+        }
         while !left.isEmpty {
             let before = writer.count
             guard before < stand.most else {
-                guard stand.most < MemoryPathsWish.mostPaths, waits(.paths, UInt64(stand.most), before, onAsk) else { return .paths }
-                // Below 2^27, so this does not run over.
-                stand.most = min(stand.most * 2, MemoryPathsWish.mostPaths)
+                guard stand.most < MemoryPathsWish.mostPaths, waits(.paths, UInt64(stand.most), before, onAsk) else { return enough(.paths) }
+                stand.raiseMost()
                 try writer.goOn(limits: stand.limits, mostPaths: stand.most)
                 continue
             }
@@ -157,11 +256,10 @@ package final class PointerPathsJob: @unchecked Sendable, PointerMapPrivate {
             switch writer.lack {
             case nil: continue
             case .file:
-                let (more, over) = stand.limits.file.multipliedReportingOverflow(by: 2)
-                guard waits(.size, stand.limits.file, after, onAsk) else { return .size }
-                stand.limits.file = over ? .max : more
+                guard waits(.size, stand.limits.file, after, onAsk) else { return enough(.size) }
+                stand.raiseFile()
             case .free:
-                guard waits(.freeSpace, stand.limits.free, after, onAsk) else { return .freeSpace }
+                guard waits(.freeSpace, stand.limits.free, after, onAsk) else { return enough(.freeSpace) }
             }
             try writer.goOn(limits: stand.limits, mostPaths: stand.most)
         }

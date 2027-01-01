@@ -59,6 +59,7 @@ extension MemoryAsk: SizesOnly {
         case .makeMap(let wish): "makeMap, step \(wish.step)"
         case .findPaths(let wish, let starts): "findPaths, depth \(wish.settings.depth)" + (starts.isEmpty ? "" : ", \(starts.count) starts")
         case .checkPaths: "checkPaths"
+        case .goOnPaths(let starts): "goOnPaths" + (starts.isEmpty ? "" : ", \(starts.count) starts")
         case .answerPaths(let number, let goOn): "answerPaths, \(number), \(goOn)"
         case .paths(let from, let count, let bytes): "paths, \(count) from \(from), \(bytes) bytes each"
         case .findTexts(let wish): "findTexts, \(wish.sizes)"
@@ -89,7 +90,7 @@ extension MemoryAnswer: SizesOnly {
         case .paths(let page): "paths, \(page.rows.count) of \(page.count)"
         case .texts(let page): "texts, \(page.sizes)"
         case .startTaken(let isOtherBuild): "startTaken, \(isOtherBuild)"
-        case .pathsTaken(let count, let depth): "pathsTaken, \(count), depth \(depth)"
+        case .pathsTaken(let count, let depth, let isOtherBuild): "pathsTaken, \(count), depth \(depth), \(isOtherBuild)"
         }
     }
 }

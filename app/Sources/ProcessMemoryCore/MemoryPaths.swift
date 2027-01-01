@@ -68,14 +68,19 @@ package struct MemoryPathsFound: Equatable, Sendable {
     package let end: End
     /// #3615: libraries of the program that at least one of the starts does not have, and that at least one has in another version.
     package let missing: UInt32, changed: UInt32
-    package init(count: UInt64, end: End, missing: UInt32 = 0, changed: UInt32 = 0) { (self.count, self.end, self.missing, self.changed) = (count, end, missing, changed) }
+    /// #3628: not nil: this search can go on from where it stopped. How much of it is done, in thousandths, a guess as in MemoryPathsProgress.
+    package let restAt: UInt16?
+    package init(count: UInt64, end: End, missing: UInt32 = 0, changed: UInt32 = 0, restAt: UInt16? = nil) {
+        (self.count, self.end, self.missing, self.changed, self.restAt) = (count, end, missing, changed, restAt)
+    }
+    package var withoutRest: MemoryPathsFound { MemoryPathsFound(count: count, end: end, missing: missing, changed: changed) }
 
     /// There may be paths that were not found.
     package var mayHaveMore: Bool { end != .done }
-    package var fits: Bool { count <= UInt64(MemoryPathsWish.mostPaths) }
+    package var fits: Bool { count <= UInt64(MemoryPathsWish.mostPaths) && restAt.map { $0 <= 1000 && mayHaveMore } ?? true }
 }
 
-/// Why there are no paths. The end of the program is the end of the tool and says so itself.
+/// Why there are no paths. #3628: of a search that went on: why it did not. Then the list and the rest are as they were. The end of the program is the end of the tool and says so itself.
 package enum MemoryPathsStop: UInt8, Sendable, CaseIterable {
     /// Not even a file without paths has room.
     case freeSpace = 1
@@ -84,12 +89,14 @@ package enum MemoryPathsStop: UInt8, Sendable, CaseIterable {
     case tooManyStarts, sameStart, otherProgram, otherMask, startAddress, otherStep
     /// While that was looked at. Later what was found stays, as ever (MemoryPathsFound).
     case cancelled
+    /// #3628: it was begun with other ones.
+    case otherStarts
 
     /// Then `limit` is the number of that start.
     package var isOfStart: Bool {
         switch self {
         case .sameStart, .otherProgram, .otherMask, .startAddress, .otherStep: true
-        case .freeSpace, .file, .tooManyStarts, .cancelled: false
+        case .freeSpace, .file, .tooManyStarts, .cancelled, .otherStarts: false
         }
     }
 
@@ -105,6 +112,7 @@ package enum MemoryPathsStop: UInt8, Sendable, CaseIterable {
         case .startAddress: PointerCompareWords.fault(.address(0))
         case .otherStep: PointerCompareWords.fault(.otherStep(0))
         case .cancelled: PointerCompareWords.fault(.cancelled)
+        case .otherStarts: "This search was begun with other saved starts, so it cannot go on."
         }
     }
 }

@@ -53,6 +53,8 @@ final class ProcessLabPaths: ObservableObject {
     @Published private(set) var made: (map: MemoryMapMade, at: Date?)?
     /// What was found; nil: there is no list.
     @Published private(set) var found: MemoryPathsFound?
+    /// #3628: the search that found them was stopped and can go on: how much of it is done, in thousandths.
+    @Published private(set) var restAt: UInt16?
     /// Steps of the search the list is of.
     @Published private(set) var depth = PointerSearchSettings().depth
     /// Goes up with each other list and each other type: what was asked before does not count.
@@ -135,6 +137,7 @@ final class ProcessLabPaths: ObservableObject {
         (pending, afterMap, openProgram, made, hasApple, isFinding, note, keeping, copying) = (nil, nil, nil, nil, false, false, nil, nil, nil)
         starts.programGone()
         if work != .none { work = .none }
+        if restAt != nil { restAt = nil }
         dropList()
         goTo.leave()
         form = form.kept
@@ -259,6 +262,22 @@ final class ProcessLabPaths: ObservableObject {
         followPaths()
     }
 
+    /// #3628: the search that was stopped goes on: to the address it was begun for and with its options, whatever stands in the window now.
+    var canGoOn: Bool { stand == .open && restAt != nil && !isBusy && !starts.isBusy && starts.canGoOn }
+    var goOnHint: String { "Searches on from where it stopped, for the same address and with the same options. About \(percent(Double(restAt ?? 0) / 1000)) is done." }
+    func goOn() {
+        guard canGoOn else { return }
+        pressTurn += 1
+        (note, trouble) = (nil, nil)
+        if starts.restRuns.isEmpty { findMore() } else { starts.goOn() }
+    }
+    func findMore(starts: [Int] = []) {
+        (running, isFinding) = (depth, true)
+        dropList()
+        session.goOnPaths(starts: starts)
+        followPaths()
+    }
+
     private func followMap() {
         switch session.pointersMap {
         case .running(let now):
@@ -291,6 +310,8 @@ final class ProcessLabPaths: ObservableObject {
     private func followPaths() {
         let isMapping = if case .map = work { true } else { false }
         func set(_ new: Work) { if work != new, new != .none || !isMapping { work = new } }
+        let rest: UInt16? = if case .there(let found) = session.pointerPaths { found.restAt } else { nil }
+        if restAt != rest { restAt = rest }
         switch session.pointerPaths {
         case .none: set(.none)
         case .running(let now): set(.search(now))
@@ -300,7 +321,7 @@ final class ProcessLabPaths: ObservableObject {
             let wasFinding = isFinding
             if isFinding { trouble = why }
             isFinding = false
-            if wasFinding { starts.searchEnded(.failed) }
+            if wasFinding { starts.searchEnded(session.pathsWereRefused ? .refused : .failed) }
         case .there(let new):
             set(.none)
             let wasFinding = isFinding, wasRefused = session.pointersNo != nil
