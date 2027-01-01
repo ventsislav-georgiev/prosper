@@ -135,7 +135,11 @@ struct WebTestCertificate: Sendable {
         let named, other, expired: WebTestCertificate
         let folder: URL, took: Duration
     }
-    private static let made = Result { try make() }
+    /// The openssl of macOS writes a key that begins with a zero one byte too short, one in about 200, and CryptoKit refuses it: once more then.
+    private static let made = Result { () throws -> Made in
+        for _ in 0..<3 { if let made = try? make() { return made } }
+        return try make()
+    }
     static func all() throws -> Made { try made.get() }
 
     let der: Data
