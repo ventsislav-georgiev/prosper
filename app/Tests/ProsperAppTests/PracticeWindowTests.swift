@@ -119,7 +119,7 @@ final class PracticeWindowTests: XCTestCase {
             (Ours.kind, control(.kind)), (Ours.hex, control(.hex)), (Ours.rounding, control(.rounding)),
             (Ours.float, ScanWords.name(ValueShape.float)), (Ours.double, ScanWords.name(ValueShape.double)), (Ours.whole8, ScanWords.name(ValueShape.whole8)),
             (Ours.several, ScanWords.name(ValueShape.together)), (Ours.text, ScanWords.name(ValueShape.text)),
-            (Ours.still, KeptHoldWay.still.title), (Ours.address, KeptAddressWindow.item), (Ours.follow, KeptAddressWindow.follow),
+            (Ours.still, KeptHoldWay.still.title), (Ours.address, KeptAddressWindow.item), (Ours.follow, KeptAddressWindow.follow), (Ours.asType, KeptWords.show(.usual)),
             (Ours.structure, ProcessLabStructures.addTitle), (Ours.differences, ProcessLabStructuresView.differencesTitle),
         ] {
             XCTAssertEqual(ours, labs)
@@ -128,7 +128,7 @@ final class PracticeWindowTests: XCTestCase {
         // These stand in the lab where they are used.
         for (ours, file, place) in [
             (Ours.keep, "ProcessLabHitsTable.swift", "ProcessMenuItem(title: \"Keep\")"), (Ours.change, "ProcessLabHitsTable.swift", "ProcessMenuItem(title: \"Change Value\\u{2026}\")"),
-            (Ours.hold, "KeptTableView.swift", "ProcessHeaderCell(textCell: \"Hold\")"), (Ours.addStep, "KeptAddressWindow.swift", "NSButton(title: \"Add Step\""),
+            (Ours.hold, "KeptTableView.swift", "ProcessHeaderCell(textCell: \"Hold\")"), (Ours.showValue, "KeptTableView.swift", "addMenu(\"Show Value\","), (Ours.addStep, "KeptAddressWindow.swift", "NSButton(title: \"Add Step\""),
             (Ours.addresses, "ProcessLabStructuresView.swift", "ProcessButton(title: \"Addresses \\u{25BE}\")"),
             (Ours.group, "ProcessLabStructuresActs.swift", "below(\"Group\","), (Ours.newGroup, "ProcessLabStructuresActs.swift", "item(\"New Group\\u{2026}\")"),
         ] {
@@ -399,7 +399,7 @@ final class PracticeWindowTests: XCTestCase {
 
     func testVoiceOverHearsEachValue() throws {
         let rig = Rig(), window = host(rig.model, PracticeSize.usual.usualWindow)
-        for (step, label, value) in [(1, "Points", "100"), (3, "Fuel", "41.25"), (4, "Held", "0 of 10"), (5, "Middle", "30"), (6, "Sign", "closed"), (7, "Coins", "250"),
+        for (step, label, value) in [(1, "Points", "100"), (3, "Fuel", "41.25"), (4, "Held", "0 of 10"), (5, "Middle", "30"), (6, "Sign", "closed"), (7, "Coins", "184,250"),
                                      (8, "Moves", "0 of 5"), (9, "Cleo", "Energy 97.75, Not yours")] {
             rig.model.open(step)
             _ = try element("\(label), \(value)", in: window)

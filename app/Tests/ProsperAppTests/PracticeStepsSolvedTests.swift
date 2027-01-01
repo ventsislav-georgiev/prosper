@@ -58,7 +58,7 @@ final class PracticeStepsSolvedTests: XCTestCase {
             let end = ContinuousClock.now + .seconds(seconds)
             while try await !isSo() {
                 guard ContinuousClock.now < end else {
-                    throw Trouble(description: "step \(step), not within \(Int(seconds)) s: \(what). The lab says: \(session.status ?? "nothing"), the list: \(kept.problem ?? "nothing")")
+                    throw Trouble(description: "step \(step), not within \(Int(seconds)) s: \(what). The lab says: \(session.status ?? "nothing"), the list: \(kept.problem ?? "nothing"), its rows: \(kept.list.children(of: nil).map { kept.list.text(of: $0, locale: kept.locale) ?? "-" })")
                 }
                 try await Task.sleep(for: .milliseconds(5))
             }
@@ -327,6 +327,7 @@ final class PracticeStepsSolvedTests: XCTestCase {
                 throw Trouble(description: "no row that follows pointers: \(s.kept.problem ?? "no word")")
             }
             s.kept.setKind([key], .number(.int32))
+            s.kept.setShow([key], .usual)   // found by a search in hex, and kept so
             s.kept.onScreen = { [key] }     // no table here that says which rows are seen; only those are read
             s.kept.setOnScreen(true)        // the person sees where it leads before it is changed
             try await s.until("the row shows the key") { s.kept.list.text(of: key, locale: s.kept.locale) == "731900" }

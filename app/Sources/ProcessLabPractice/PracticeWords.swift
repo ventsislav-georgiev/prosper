@@ -10,10 +10,10 @@ enum PracticeLabWords {
     static let float = "Decimal, 4 bytes (Float)", double = "Decimal, 8 bytes (Double)", whole8 = "Whole number, 8 bytes"
     static let several = "Several Values", text = "Text"
     static let keep = "Keep", change = "Change Value\u{2026}", hold = "Hold", still = "Hold Still"
-    static let address = "Change Address\u{2026}", follow = "Follow Pointers", addStep = "Add Step"
+    static let address = "Change Address\u{2026}", follow = "Follow Pointers", addStep = "Add Step", showValue = "Show Value", asType = "As Its Type"
     static let structure = "Add to Structures", addresses = "Addresses", group = "Group", newGroup = "New Group\u{2026}", differences = "Only Differences"
     static let all = [exactly, unknown, down, up, same, first, next, new, kind, hex, rounding, float, double, whole8, several, text, keep, change,
-                      hold, still, address, follow, addStep, structure, addresses, group, newGroup, differences]
+                      hold, still, address, follow, addStep, showValue, asType, structure, addresses, group, newGroup, differences]
 }
 
 /// #3556: every text of the practice program. Short sentences. A word of the lab stands in quotes, a button of this window does not.
@@ -77,7 +77,7 @@ struct PracticeWords {
         case 5: "These three stand side by side. Each of them also lies in many other places. Make the middle one \(number(99))."
         case 6: "The sign says closed. Make it say opened."
         case 7: "The program keeps your coins twice. \(Self.name(.check)) compares the two. If they differ, the old number comes back. Have \(number(9_000)) coins after \(Self.name(.check))."
-        case 8: "Each \(Self.name(.move)) puts the key at a new place, and it is \(number(50)) again. Then press \(Self.name(.moveFive)). The key has to be \(number(777)) after each of the five moves."
+        case 8: "Each \(Self.name(.move)) puts the key at a new place, and it is \(number(731_900)) again. Then press \(Self.name(.moveFive)). The key has to be \(number(777)) after each of the five moves."
         default: "Four figures, each with its energy. Ada and Bo are yours. Make Cleo yours too. \(Self.name(.round)) takes energy from all four."
         }
     }
@@ -108,15 +108,15 @@ struct PracticeWords {
         case 6: ["Set \(lab(Lab.kind)) to \(lab(Lab.text)) and look for closed.",
                  "There may be more than one. Change one and look at the sign here.",
                  "Both words have six letters, so nothing behind them has to change."]
-        case 7: ["Look for \(lab(Lab.exactly)) \(number(250)).",
+        case 7: ["Look for \(lab(Lab.exactly)) \(number(184_250)).",
                  "Two of the results belong together. Choose \(lab(Lab.keep)) for both.",
                  "Select both rows, choose \(lab(Lab.change)) and type \(number(9_000)).",
                  "Then press \(Self.name(.check)) here."]
-        case 8: ["Look for \(lab(Lab.exactly)) \(number(50)), press \(Self.name(.move)) and search for it anew. The place is another one. From now on do not press \(Self.name(.move)).",
-                 "Search for the address of the key: \(lab(Lab.kind)) \(lab(Lab.whole8)), with \(lab(Lab.hex)). The result is a pointer to the key.",
+        case 8: ["Look for \(lab(Lab.exactly)) \(number(731_900)), press \(Self.name(.move)) and search for it anew. The place is another one. From now on do not press \(Self.name(.move)).",
+                 "Search for the address of the key: \(lab(Lab.kind)) \(lab(Lab.whole8)), with \(lab(Lab.hex)). The result is a pointer to the key. If there are more, one of them leads on.",
                  "Search for the address of that pointer in the same way. The new result never moves.",
                  "Keep it. Choose \(lab(Lab.address)) for its row, tick \(lab(Lab.follow)) and press \(lab(Lab.addStep)) once, so that there are two steps of +0.",
-                 "Set the type of the row back to 4 bytes, change it to \(number(777)) and choose \(lab(Lab.still)) under \(lab(Lab.hold)).",
+                 "Set the type of the row back to 4 bytes and \(lab(Lab.showValue)) to \(lab(Lab.asType)), since a search in hex is kept in hex. Change it to \(number(777)) and choose \(lab(Lab.still)) under \(lab(Lab.hold)).",
                  "Now press \(Self.name(.moveFive))."]
         default: ["Look for the four energies, one after the other, as \(lab(Lab.float)).",
                   "Choose \(lab(Lab.structure)) for each of them.",
