@@ -89,4 +89,57 @@ final class WebAgentHostsTests: XCTestCase {
         }
         XCTAssertEqual(kind("https://myaccount.google.com/?user_code=1", marked: true), .never, "never wins")
     }
+
+    /// #3675: where a company's own page sends the person back to Google, and nothing beside it.
+    func testTheWayBackOfACompanyToGoogle() {
+        for address in ["https://www.google.com/a/acme.example/acs", "https://WWW.google.com./a/acme.example/acs/?x=1", "https://www.google.com//a/acme.example/./acs"] {
+            XCTAssertEqual(kind(address), .signIn, address)
+        }
+        for address in ["https://www.google.com/", "https://www.google.com/a/acs", "https://www.google.com/a/acme.example", "https://www.google.com/a/acme.example/x/acs", "https://www.google.com/a/acme.example/acs/x",
+                        "https://www.google.com/a/acme.example/acs/../x", "https://www.google.com/b/acme.example/acs", "https://google.com/a/acme.example/acs", "https://mail.google.com/a/acme.example/acs",
+                        "https://www.google.com.example.test/a/acme.example/acs"] {
+            XCTAssertNil(kind(address), address)
+        }
+    }
+
+    /// #3684: the same at GitHub, for an organization and for an enterprise.
+    func testTheWayBackOfACompanyToGitHub() {
+        for address in ["https://github.com/orgs/acme/saml/consume", "https://github.com/enterprises/acme/saml/consume", "https://GitHub.com./Orgs/acme//saml/./consume/?x=1"] {
+            XCTAssertEqual(kind(address), .signIn, address)
+        }
+        for address in ["https://github.com/orgs/acme/saml", "https://github.com/orgs/saml/consume", "https://github.com/orgs/acme/x/saml/consume", "https://github.com/orgs/acme/saml/consume/x", "https://github.com/orgs/acme/saml/consume/../x",
+                        "https://github.com/users/acme/saml/consume", "https://github.com/orgs/acme/x/consume", "https://www.github.com/orgs/acme/saml/consume", "https://gitlab.com/orgs/acme/saml/consume"] {
+            XCTAssertNil(kind(address), address)
+        }
+    }
+
+    /// #3684: two closed groups, by site.
+    func testTheSignInHostsOfOneProvider() {
+        for (site, others) in [("youtube.com", ["google.com"]), ("google.com", ["product.test", "youtube.com"]), ("live.com", ["microsoftonline.com"]), ("microsoft.com", ["live.com"])] as [(String, Set<String>)] {
+            XCTAssertTrue(WebAgentHosts.isOneProvider(site, others), site)
+        }
+        for (site, others) in [("youtube.com", ["live.com"]), ("google.de", ["google.com"]), ("product.test", ["product.test"]), ("google.com", [])] as [(String, Set<String>)] {
+            XCTAssertFalse(WebAgentHosts.isOneProvider(site, others), site)
+        }
+    }
+
+    func testForWhichProductAnAddressBeginsASignIn() {
+        func product(_ rest: String) -> [String]? { URL(string: "https://id.example.test/" + rest).flatMap { WebAgentHosts.product(of: $0) } }
+        for rest in ["", "?client_id=a", "?code=1&state=2", "?SAMLResponse=x"] { XCTAssertNil(product(rest), rest) }
+        for rest in ["?response_type=code&client_id=a", "?CLIENT%5Fid=%61&redirect_uri=x", "#/go?client_id=a&response_type=code", "?response_type=code#/client_id=a"] {
+            XCTAssertEqual(product(rest), ["client_id=a"], rest)
+        }
+        XCTAssertEqual(product("?SAMLRequest=a/b=&RelayState=1"), ["samlrequest=a/b="], "a value can have a slash")
+        XCTAssertEqual(product("?SAMLRequest=a%2Fb%3D"), ["samlrequest=a/b="])
+        XCTAssertEqual(product("?user_code=AB-CD"), ["user_code=AB-CD"])
+        XCTAssertEqual(product("?response_type=code&client_id=b&client_id=a"), ["client_id=b", "client_id=a"], "in their order")
+    }
+
+    /// Products of anybody are at the hosts of the last three: those sites are no service's own.
+    @MainActor func testTheFamilies() {
+        for site in ["google.de", "amazon.co.uk", "amazon.de", "microsoft365.com", "live.net", "microsoftonline.us", "azure.us", "sharepoint.us", "blogger.com", "blogspot.com", "ghe.com", "okta-gov.com", "site.com", "visualforce.com"] {
+            XCTAssertTrue(WebLeftovers.isOfFamily(site), site)
+        }
+        for site in ["product.test", "notamazon.com", "firebaseapp.com", "appspot.com", "amazoncognito.com"] { XCTAssertFalse(WebLeftovers.isOfFamily(site), site) }
+    }
 }

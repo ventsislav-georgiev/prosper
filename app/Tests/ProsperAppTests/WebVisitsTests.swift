@@ -44,12 +44,12 @@ import XCTest
     }
 
     /// A button of the person that the page itself never gets; then they give the page back, so the agent may go on.
-    func personPresses() throws {
+    func personPresses(gives: Bool = true) throws {
         let view = try block().view
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .otherMouseDown, location: view.convert(NSPoint(x: 5, y: 5), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         view.input.noted(event)
-        XCTAssertTrue(commands.giveBack(id))
+        if gives { XCTAssertTrue(commands.giveBack(id)) }
     }
 
     /// name=value of every cookie of the store.
@@ -60,6 +60,12 @@ import XCTest
 
 private extension ControlReply {
     subscript(_ key: String) -> ControlJSON? { if case .object(let o)? = result { o[key] } else { nil } }
+    func ref(_ name: String, line: UInt = #line) -> String {
+        guard case .array(let all)? = self["nodes"] else { XCTFail("no nodes in \(self)", line: line); return "none" }
+        for case .object(let node) in all where node["label"] == .string(name) { if case .string(let ref)? = node["ref"] { return ref } }
+        XCTFail("no node \(name) in \(self)", line: line)
+        return "none"
+    }
 }
 
 /// #3267. Every name leads to the row's own server, and nothing is looked up. `B` and `beside` are two hosts of one site.
@@ -74,7 +80,7 @@ private extension ControlReply {
         let setting = EngineSettings.Key.agentControlEnabled
         EngineHost.current.defaults.removeObject(forKey: setting)
         let server = try server { r, done in
-            if r.path == "/never" { return }
+            if r.path == "/never", r.method == "GET" { return }
             if r.path == "/loop" { return done(.init(status: "302 Found", headers: ["Location: /loop"])) }
             let set = r.query("c").split(separator: "|").map { "Set-Cookie: \($0)" }, to = r.query("to")
             if !to.isEmpty { return done(.init(status: "302 Found", headers: set + ["Location: \(to)"])) }
@@ -250,13 +256,14 @@ private extension ControlReply {
         try await moves(r, to: Self.address(Self.B, "/done", set: ["in=1"]))
         try r.personPresses()
         try await moves(r, to: Self.address(Self.spared, "/callback", set: ["session=1"]))
-        XCTAssertTrue(visits.isOn && visits.isUsed, "a sign-in page of the visit does not end it")
+        XCTAssertTrue(visits.isOn && visits.isUsed && !visits.isOutside, "a sign-in page of the visit does not end it, and is no third site")
         try await moves(r, to: Self.address(Self.home, "/back", set: ["mine=1"]))
         try await rests(r)
         XCTAssertEqual(visited.value, 1)
         try await assertCookies(r, ["product=1", "session=1", "mine=1"])
     }
 
+    /// It can be a page in the middle too, so the visit goes on until an agent opens something.
     func testAThirdSiteAtTheEnd() async throws {
         let r = try rig()
         try await opens(r, Self.address(Self.home, "/home", set: ["mine=1; HttpOnly"]))
@@ -269,6 +276,9 @@ private extension ControlReply {
         try r.personPresses()
         let third = Self.address(Self.third, "/third", set: ["third=1"])
         try await moves(r, to: Self.address(Self.home, "/through", set: ["login=1"], to: third), end: third)
+        XCTAssertTrue(try r.visits().isOutside)
+        try await assertCookies(r, ["mine=1", "in=1", "login=1", "third=1"])
+        try await opens(r, Self.home + "/more")
         try await rests(r)
         try await assertCookies(r, ["mine=1", "login=1", "third=1"])
     }
@@ -425,16 +435,712 @@ private extension ControlReply {
         }
     }
 
-    /// The company's own page is on no list and ends the first visit. In the second one the person presses nothing.
+    // MARK: a third site in the middle (#3675)
+
+    /// `names`: what the sign-in page is asked for. Its cookie is for the whole site.
+    private func atThird(_ r: VisitRig, _ names: String = "state=1", press: Bool = true, line: UInt = #line) async throws {
+        r.blocks.closeAll()
+        r.id = "w-none"
+        try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]), line: line)
+        try await moves(r, to: Self.address(Self.B, "/authorize?" + names, set: ["in=1; HttpOnly; Domain=okta-emea.com"]), line: line)
+        if press { try r.personPresses() }
+        try await moves(r, to: Self.address(Self.third, "/company", set: ["company=1"]), line: line)
+        XCTAssertTrue(try r.visits().isOn, line: line)
+        try await assertCookies(r, ["mine=1", "in=1", "company=1"], line: line)
+    }
+
+    /// The company's own page is on no list. The service wants its own cookie at the way back. In the second visit the person presses nothing.
     func testACompanysOwnPageInTheMiddle() async throws {
         let r = try rig()
-        try await atSignIn(r)
-        try await moves(r, to: Self.address(Self.third, "/company", set: ["company=1"]))
-        try await rests(r)
-        try await moves(r, to: Self.address(Self.B, "/done", set: ["in=2"]))
+        try await atThird(r)
+        let visits = try r.visits(), block = try r.block()
+        for (name, args) in [("web.snapshot", [:]), ("web.wait", ["text": "page", "timeout": 1]), ("web.console", [:]), ("web.reload", [:])] as [(String, [String: Any])] {
+            let reply = try await r.send(name, args)
+            XCTAssertEqual(reply.ok, true, "\(name) \(reply)")
+            XCTAssertTrue(visits.isOutside && visits.clearing == nil, name)
+        }
+        try await assertCookies(r, ["mine=1", "in=1", "company=1"], "looking changes nothing")
+        let wayBack = Self.address(Self.B, "/resume?SAMLResponse=x", set: ["in=2; Domain=okta-emea.com"])
+        _ = await js(block.view, Self.form(wayBack))
+        await arrives(block, wayBack)
+        XCTAssertEqual(sent(r, "/resume"), "Cookie: in=1")
+        XCTAssertFalse(visits.isOutside)
         try await moves(r, to: Self.address(Self.home, "/back", set: ["login=1"]))
         try await rests(r)
-        try await assertCookies(r, ["mine=1", "company=1", "login=1"])
+        try await assertCookies(r, ["mine=1", "login=1"])
+        try await moves(r, to: Self.address(Self.B, "/second", set: ["in=3"]))
+        try await moves(r, to: Self.home + "/back")
+        try await rests(r)
+        try await assertCookies(r, ["mine=1", "login=1"])
+    }
+
+    func testAnAgentsActAtAThirdSiteClearsFirst() async throws {
+        let r = try rig()
+        for command in ["web.click", "web.steps"] {
+            try await atThird(r)
+            let block = try r.block(), visits = try r.visits(), isHeld = holds(visits)
+            _ = await js(block.view, "document.body.innerHTML='<a href=\"\(Self.ownSite)/mail\" style=\"font-size:40px\">Mail</a>',1")
+            func acts() async throws -> ControlReply {
+                let ref = try await r.send("web.snapshot").ref("Mail")
+                return try await r.send(command, command == "web.click" ? ["ref": ref] : ["steps": [["click": ref]]])
+            }
+            try r.personPresses(gives: false)
+            let taken = try await r.send("web.click", ["ref": "s1:e1"])
+            XCTAssertEqual(taken.code, "busy", "\(taken)")
+            XCTAssertTrue(visits.isOutside && visits.clearing == nil, "what is refused clears nothing")
+            XCTAssertTrue(r.commands.giveBack(r.id))
+            block.view.input.now = { .now + .seconds(60) }
+
+            let act = Task { @MainActor in try await acts() }
+            let clears = await until { visits.clearing != nil }
+            XCTAssertTrue(clears, command)
+            let other = try await r.send("web.snapshot")
+            XCTAssertEqual(other.code, "busy", "\(other)")
+            XCTAssertEqual(r.server.saw("/mail"), command == "web.click" ? 0 : 1)
+            isHeld.value = false
+            let reply = try await act.value
+            XCTAssertEqual(reply.ok, true, "\(reply)")
+            await arrives(block, Self.ownSite + "/mail")
+            XCTAssertEqual(sent(r, "/mail"), "", command)
+            try await assertCookies(r, ["mine=1", "company=1"], command)
+        }
+    }
+
+    /// It can be a page of the agent's that only waited.
+    func testAThirdPageThatMovesItselfToTheService() async throws {
+        let r = try rig(), mail = Self.ownSite + "/mail"
+        for way in ["script", "form", "redirect", "reload", "first site"] {
+            try await atThird(r)
+            let block = try r.block()
+            switch way {
+            case "script": try await moves(r, to: mail)
+            case "form": _ = await js(block.view, Self.form(mail))
+            case "redirect": try await moves(r, to: Self.address(Self.third, "/go", to: mail), end: mail)
+            case "reload":
+                _ = await js(block.view, "history.pushState(null,'','\(Self.address("", "/go", to: mail))'),1")
+                _ = try await r.send("web.reload")
+            default: try await moves(r, to: Self.address(Self.home, "/go", to: mail), end: mail)
+            }
+            await arrives(block, mail)
+            XCTAssertEqual(sent(r, "/mail"), "", way)
+            XCTAssertEqual(r.server.requests.last { $0.path == "/mail" }?.body, way == "form" ? "a=1" : "", way)
+            try await rests(r)
+            try await assertCookies(r, ["mine=1", "company=1"], way)
+        }
+        // A third site was only on the way, before the person signed in. Then the service's own page asks.
+        r.blocks.closeAll()
+        r.id = "w-none"
+        try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+        try await moves(r, to: Self.B + "/in")
+        let there = Self.address(Self.B, "/again", set: ["in=1; Domain=okta-emea.com"])
+        try await moves(r, to: Self.address(Self.third, "/go", to: there), end: there)
+        try r.personPresses()
+        XCTAssertFalse(try r.visits().isBlind)
+        try await moves(r, to: mail)
+        XCTAssertEqual(sent(r, "/mail"), "", "on the way")
+        try await rests(r)
+        try await assertCookies(r, ["mine=1"], "on the way")
+    }
+
+    /// Before a third site came the service's own pages have the login; a step back to one from there does not.
+    func testBackFromAThirdSiteToTheService() async throws {
+        let r = try rig(), own = Self.ownSite + "/own"
+        try await opens(r, Self.home + "/home")
+        try await moves(r, to: Self.address(Self.B, "/in", set: ["in=1; Domain=okta-emea.com"]))
+        try r.personPresses()
+        try await moves(r, to: own)
+        XCTAssertEqual(sent(r, "/own"), "Cookie: in=1")
+        try await moves(r, to: Self.third + "/company")
+        XCTAssertTrue(r.commands.back(r.id))
+        await arrives(try r.block(), own)
+        XCTAssertEqual(r.server.saw("/own"), 2, "loaded again")
+        XCTAssertEqual(sent(r, "/own"), "")
+        try await assertCookies(r, [])
+    }
+
+    func testAThirdPageToTheServiceForAnotherProduct() async throws {
+        let r = try rig(), a = "response_type=code&client_id=a"
+        for (began, asks, passes) in [(a, a + "&prompt=none", true), (a, "response_type=code&client_id=b", false), (a, a + "&client_id=b", false), (a, "code=1", true), (a, "user_code=AB-CD", false),
+                                      ("SAMLRequest=x/1", "SAMLRequest=x/1&RelayState=2", true), ("SAMLRequest=x/1", "SAMLRequest=x/2", false), ("state=1", a, false)] {
+            let note = "\(began), then \(asks)"
+            try await atThird(r, began)
+            try await moves(r, to: Self.address(Self.B, "/again?" + asks, set: ["in=2; Domain=okta-emea.com"]))
+            XCTAssertEqual(sent(r, "/again"), passes ? "Cookie: in=1" : "", note)
+            try await assertCookies(r, ["mine=1", "in=2", "company=1"], note)
+            XCTAssertTrue(try r.visits().isUsed, note)
+            try await moves(r, to: Self.address(passes ? Self.home : Self.third, "/back"))
+            try await rests(r)
+            try await assertCookies(r, passes ? ["mine=1"] : ["mine=1", "company=1"], "\(note): the new visit began at the third site")
+        }
+    }
+
+    /// Or the other product would be open with that login, and its pages are for agents.
+    func testWhatCannotBeRemovedKeepsAThirdPageAwayToo() async throws {
+        let r = try rig()
+        try await atThird(r, "response_type=code&client_id=a")
+        let visits = try r.visits(), block = try r.block(), here = block.shown
+        visits.clears = { _, _, _, _ in ["okta-emea.com"] }
+        for path in ["/one", "/two"] {
+            block.blocked(nil)
+            _ = await js(block.view, "location.href='\(Self.B)\(path)?response_type=code&client_id=b',1")
+            let isBlocked = await until { block.blockedHost == "acme.okta-emea.com" }
+            XCTAssertTrue(isBlocked, path)
+            XCTAssertEqual(r.server.saw(path), 0)
+            XCTAssertEqual(block.shown, here)
+        }
+    }
+
+    /// Of product `a`, which the service sends back to its own site.
+    private static let asksA = "response_type=code&client_id=a&redirect_uri=http%3A%2F%2Fapp.product.test%2Fcb", other = "http://www.other.test"
+
+    /// The page that is there stays, `host` was never asked, and the line says why.
+    private func assertStopped(_ r: VisitRig, _ host: String, left: Set<String>, _ note: String, line: UInt = #line) async throws {
+        let block = try r.block(), isBlocked = await until { block.blockedHost == host && !block.view.isLoading }
+        XCTAssertTrue(isBlocked, "\(note): \(block.blockedHost ?? "nothing") blocked", line: line)
+        try await rests(r, line: line)
+        XCTAssertEqual(r.server.saw("/x"), 0, note, line: line)
+        XCTAssertEqual(r.commands.notice(of: r.id), .signIn, note, line: line)
+        XCTAssertNotNil(block.shown, note, line: line)
+        try await assertCookies(r, left, note, line: line)
+    }
+
+    /// It begins another product by a name only the service knows, and names the one the person signed in for.
+    private static let names = "/o/saml2/initsso?spid=x&client_id=a&response_type=code"
+
+    /// #3675, E1 to E3: an address that names no product can begin any, and so can one that names the right one. The way out tells, and nothing is
+    /// asked for there. "its way back": the site its redirect_uri names, which is the word of whoever wrote the address.
+    func testAnAddressThatNamesNoProductLeadsToNoOther() async throws {
+        let r = try rig(), x = Self.other + "/x"
+        for way in ["a form", "a path", "redirects", "from its page", "a form on", "another sign-in", "its way back", "the same product named"] {
+            try await atThird(r, Self.asksA)
+            let block = try r.block(), sso = Self.address(Self.B, "/o/saml2/initsso", to: x)
+            switch way {
+            case "its way back": _ = await js(block.view, "location.href='\(Self.address(Self.B, "/acs", to: "http://login.product.test/x"))',1")
+            case "the same product named": _ = await js(block.view, "location.href='\(Self.address(Self.B, Self.names, to: x))',1")
+            case "a form": _ = await js(block.view, Self.form(Self.address(Self.B, "/acs", to: x)))
+            case "redirects": _ = await js(block.view, "location.href='\(Self.address(Self.third, "/go", to: Self.address(Self.B, "/one", to: sso)))',1")
+            case "from its page", "a form on":
+                try await moves(r, to: Self.B + "/o/saml2/initsso")
+                XCTAssertTrue(try r.visits().isBlind, way)
+                _ = await js(block.view, way == "a form on" ? Self.form(x) : "location.href='\(x)',1")
+            case "another sign-in": _ = await js(block.view, "location.href='\(Self.address(Self.B, "/acs", to: Self.spared + "/x"))',1")
+            default: _ = await js(block.view, "location.href='\(sso)',1")
+            }
+            let host = ["another sign-in": "acme.b2clogin.com", "its way back": "login.product.test"][way] ?? "www.other.test"
+            try await assertStopped(r, host, left: ["from its page", "a form on"].contains(way) ? ["mine=1"] : ["mine=1", "company=1"], way)
+        }
+    }
+
+    /// The product's own sign-in has no page: it sends the person to the service, and takes them back.
+    func testASiteThatOnlyLeadsToTheServiceIsAWayBack() async throws {
+        let r = try rig(), broker = "http://login.product.test"
+        for isForm in [false, true] {
+            r.blocks.closeAll()
+            r.id = "w-none"
+            try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+            let block = try r.block(), there = Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=1; Domain=okta-emea.com"])
+            let begins = Self.address(broker, "/begin", to: there)
+            _ = await js(block.view, isForm ? Self.form(begins) : "location.href='\(begins)',1")
+            await arrives(block, there)
+            try r.personPresses()
+            try await moves(r, to: Self.third + "/company")
+            _ = await js(block.view, Self.form(Self.address(Self.B, "/acs", to: Self.address(broker, "/cb", to: Self.home + "/back"))))
+            await arrives(block, Self.home + "/back")
+            XCTAssertEqual(sent(r, "/acs"), "Cookie: in=1", "form \(isForm)")
+            XCTAssertEqual(r.commands.notice(of: r.id), nil, "form \(isForm)")
+            try await opens(r, Self.home + "/more")
+            try await rests(r)
+            try await assertCookies(r, ["mine=1"], "form \(isForm)")
+        }
+    }
+
+    /// What a move that brought no page said of the way back is nothing: the agent's page sends it to X, whose sign-in begins at the service, and
+    /// then at once asks there for its own product. "the person's": they open X and then the agent's page, in a block where they signed in before.
+    func testAMoveThatBroughtNoPageNamesNoWayBack() async throws {
+        let r = try rig(), mine = Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=1; Domain=okta-emea.com"])
+        let theirs = Self.address(Self.B, "/never?response_type=code&client_id=x", set: ["in=1; Domain=okta-emea.com"]), begins = Self.address(Self.other, "/login", to: theirs)
+        for way in ["a link", "a form", "the same address", "the person's", "the person's, at the company's site"] {
+            r.blocks.closeAll()
+            r.id = "w-none"
+            try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+            let block = try r.block(), seen = r.server.saw("/never")
+            var opened: Task<Void, Never>?
+            if way.hasPrefix("the person's") {
+                try await moves(r, to: Self.B + "/before")
+                try r.personPresses()
+                try await moves(r, to: Self.home + "/home")
+                try await rests(r)
+                opened = Task { @MainActor in _ = await r.commands.go(r.id, to: begins) }
+            } else { _ = await js(block.view, "location.href='\(begins)',1") }
+            let isAsked = await until { r.server.saw("/never") > seen }
+            XCTAssertTrue(isAsked && block.shown?.host() == URL(string: Self.home)?.host(), way)
+            switch way {
+            case "a link": try await moves(r, to: mine)
+            case "a form", "the same address":
+                _ = await js(block.view, Self.form(way == "a form" ? mine : theirs))
+                await arrives(block, way == "a form" ? mine : theirs)
+            default:
+                let answer = await r.commands.go(r.id, to: (way == "the person's" ? "http://www.agents.test" : Self.third) + "/agents")
+                XCTAssertEqual(answer, .loaded(r.id))
+                await opened?.value
+                try await moves(r, to: mine)
+            }
+            try r.personPresses()
+            try await moves(r, to: Self.address(Self.third, "/company", set: ["company=1"]))
+            if way == "the person's, at the company's site" {
+                // The sign-in began at that site, so this page is its end: another product opens, and the login is gone before the service is asked.
+                let y = Self.other + "/y"
+                try await moves(r, to: Self.address(Self.B, "/o/saml2/initsso", to: y), end: y)
+                XCTAssertEqual(sent(r, "/o/saml2/initsso"), "", way)
+                try await assertCookies(r, ["mine=1", "company=1"], way)
+                continue
+            }
+            _ = await js(block.view, "location.href='\(Self.address(Self.B, "/o/saml2/initsso", to: Self.other + "/x"))',1")
+            try await assertStopped(r, "www.other.test", left: ["mine=1", "company=1"], way)
+        }
+    }
+
+    /// X was there before anybody signed in, and then the agent's page asked for a sign-in of its own: X is no way back from that one. The agent's
+    /// page can be at a third site, or a sign-in page at a service that many share, which the person went back to.
+    func testWhatWasThereBeforeTheSignInIsNoWayBack() async throws {
+        let r = try rig()
+        for isShared in [false, true] {
+            r.blocks.closeAll()
+            r.id = "w-none"
+            try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+            let block = try r.block(), theirs = Self.B + "/in?response_type=code&client_id=x"
+            if isShared {
+                let page = "http://evil.b2clogin.com/login", answer = await r.commands.go(r.id, to: page)
+                XCTAssertEqual(answer, .loaded(r.id))
+                try await moves(r, to: Self.address(Self.other, "/login", to: theirs), end: theirs)
+                XCTAssertTrue(r.commands.back(r.id))
+                await arrives(block, page)
+            } else {
+                try await moves(r, to: theirs)
+                try await moves(r, to: Self.other + "/shown")
+                try await moves(r, to: "http://www.agents.test/agents")   // not of the company's site, or the company's page is the end of the way
+            }
+            XCTAssertTrue(try r.visits().isOn && !r.visits().isUsed)
+            try await moves(r, to: Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=1; Domain=okta-emea.com"]))
+            try r.personPresses()
+            try await moves(r, to: Self.address(Self.third, "/company", set: ["company=1"]))
+            _ = await js(block.view, "location.href='\(Self.address(Self.B, "/o/saml2/initsso", to: Self.other + "/x"))',1")
+            try await assertStopped(r, "www.other.test", left: ["mine=1", "company=1"], "shared \(isShared)")
+        }
+    }
+
+    /// The guard is asked about a redirect as about any other move, and only the first goes on from the address before it.
+    func testOnlyARedirectGoesOnFromTheAddressBefore() throws {
+        func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
+        let agents = try url(Self.home + "/agents"), x = try url(Self.other + "/login"), service = try url(Self.B + "/authorize?" + Self.asksA)
+        let company = try url(Self.third + "/company"), store = WKWebsiteDataStore.nonPersistent()
+        for (way, starts, isPost, isThere, isWayBack) in [("a redirect", true, false, true, true), ("before its start", false, false, true, false),
+                                                          ("another move", true, false, false, false), ("a form", true, true, true, false)] {
+            let visits = WebVisits(store)
+            visits.personSignsIn()
+            visits.goes(from: agents, to: x, inHistory: false)
+            if starts { visits.starts() }
+            visits.goes(from: agents, to: service, inHistory: false, isPost: isPost, isThere: isThere)
+            visits.comes(service)
+            visits.goes(from: service, to: company, inHistory: false)
+            visits.comes(company)
+            visits.goes(from: company, to: service, inHistory: false)
+            XCTAssertTrue(visits.isBlind, way)
+            visits.starts()
+            XCTAssertEqual(visits.goes(from: company, to: try url(Self.other + "/x"), inHistory: false, isThere: true), isWayBack, way)
+        }
+        let visits = WebVisits(store)
+        visits.loads(service, from: agents)
+        visits.comes(agents, isEarly: true)
+        visits.goes(from: agents, to: service, inHistory: false)
+        XCTAssertFalse(visits.isOn, "an older page came first, and it is still the address the app was asked for")
+        visits.loads(try url(Self.B), from: agents)
+        visits.goes(from: agents, to: try url(Self.B + "/"), inHistory: false, isThere: true)
+        XCTAssertFalse(visits.isOn, "WebKit spells it in its own way")
+    }
+
+    /// E4: the real ways back. Then the mark is over, and the login still goes at the end.
+    func testTheWaysBackFromAnAddressThatNamesNoProduct() async throws {
+        let r = try rig()
+        for (way, out) in [("first site", Self.home + "/back"), ("seen", Self.third + "/again")] {
+            for isForm in [false, true] {
+                let note = "\(way), form \(isForm)"
+                try await atThird(r, Self.asksA)
+                let block = try r.block(), acs = Self.address(Self.B, "/acs", to: out)
+                _ = await js(block.view, isForm ? Self.form(acs) : "location.href='\(acs)',1")
+                await arrives(block, out)
+                XCTAssertEqual(sent(r, "/acs"), "Cookie: in=1", note)
+                XCTAssertFalse(try r.visits().isBlind, note)
+                if way != "first site" {
+                    XCTAssertTrue(try r.visits().isOutside, note)
+                    try await moves(r, to: Self.home + "/back")
+                }
+                try await rests(r)
+                try await assertCookies(r, ["mine=1"], note)
+                XCTAssertTrue(r.commands.notice(of: r.id) == nil, note)
+            }
+        }
+    }
+
+    /// A second sign-in for the same product, after the first is over. It has the login, and leads home only.
+    func testASecondSignInForTheSameProduct() async throws {
+        let r = try rig()
+        try await atThird(r, Self.asksA)
+        for path in ["/one", "/two"] {
+            try await moves(r, to: Self.address(Self.B, "/acs", to: Self.home + path), end: Self.home + path)
+            try await rests(r)
+            try await moves(r, to: Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=2; Domain=okta-emea.com"]))
+            try await moves(r, to: Self.third + "/company")
+        }
+        try await moves(r, to: Self.B + "/authorize?" + Self.asksA + "&prompt=none")
+        XCTAssertEqual(sent(r, "/authorize"), "Cookie: in=2")
+        XCTAssertTrue(try r.visits().isBlind)
+        try await moves(r, to: Self.home + "/three")
+        try await rests(r)
+        try await assertCookies(r, ["mine=1"])
+    }
+
+    func testThePersonsOwnOpenWhileItIsBlindGoesOnWithoutTheLogin() async throws {
+        let r = try rig()
+        for (address, path) in [(Self.other + "/x", "/x"), (Self.ownSite + "/mail", "/mail")] {
+            try await atThird(r, Self.asksA)
+            try await moves(r, to: Self.B + "/acs")
+            XCTAssertTrue(try r.visits().isBlind, path)
+            let answer = await r.commands.go(r.id, to: address)
+            XCTAssertEqual(answer, .loaded(r.id))
+            XCTAssertEqual(sent(r, path), "", path)
+            try await rests(r)
+            try await assertCookies(r, ["mine=1"], path)
+        }
+    }
+
+    /// #3684: the person was at another product after the sign-in, and goes back to the agent's page, which then asks the service for that product.
+    func testWhatWasThereBeforeAStepBackIsNoWayOut() async throws {
+        let r = try rig()
+        try await atThird(r, Self.asksA)
+        let block = try r.block(), agents = try XCTUnwrap(block.shown?.absoluteString)
+        try await moves(r, to: Self.other + "/public")
+        XCTAssertTrue(r.commands.back(r.id))
+        await arrives(block, agents)
+        XCTAssertTrue(try r.visits().isOutside)
+        try await assertCookies(r, ["mine=1", "in=1", "company=1"])
+        _ = await js(block.view, "location.href='\(Self.address(Self.B, "/o/saml2/initsso", to: Self.other + "/x"))',1")
+        try await assertStopped(r, "www.other.test", left: ["mine=1", "company=1"], "")
+    }
+
+    /// The step itself is judged by what was there before it.
+    func testBackToTheCompanysPageWhileItIsBlind() async throws {
+        let r = try rig()
+        try await atThird(r, Self.asksA)
+        let block = try r.block(), company = try XCTUnwrap(block.shown?.absoluteString)
+        try await moves(r, to: Self.B + "/acs")
+        XCTAssertTrue(try r.visits().isBlind)
+        XCTAssertTrue(r.commands.back(r.id))
+        await arrives(block, company)
+        XCTAssertTrue(r.commands.notice(of: r.id) == nil)
+        XCTAssertTrue(try r.visits().isOutside && !r.visits().isBlind)
+        try await assertCookies(r, ["mine=1", "in=1", "company=1"])
+        try await moves(r, to: Self.address(Self.B, "/acs", to: company), end: company)
+        XCTAssertEqual(sent(r, "/acs"), "Cookie: in=1", "it came again, so it is a way out again")
+        try await moves(r, to: Self.home + "/back")
+        try await rests(r)
+        try await assertCookies(r, ["mine=1"])
+    }
+
+    /// A step to a page from before the visit is a way out too; one to the page it began at ends it.
+    func testBackWhileItIsBlind() async throws {
+        let r = try rig()
+        for isFar in [true, false] {
+            r.blocks.closeAll()
+            r.id = "w-none"
+            try await opens(r, Self.other + "/old")
+            try await moves(r, to: Self.home + "/home")
+            try await moves(r, to: Self.address(Self.B, "/in", set: ["in=1"]))
+            try r.personPresses()
+            try await moves(r, to: Self.third + "/company")
+            try await moves(r, to: Self.B + "/acs")
+            XCTAssertTrue(try r.visits().isBlind)
+            let block = try r.block(), list = block.view.backForwardList.backList
+            let to = try XCTUnwrap(list.last { $0.url.absoluteString == (isFar ? Self.other + "/old" : Self.home + "/home") })
+            block.view.go(to: to)
+            if isFar {
+                let isBlocked = await until { block.blockedHost == "www.other.test" && !block.view.isLoading }
+                XCTAssertTrue(isBlocked)
+                XCTAssertEqual(block.shown?.absoluteString, Self.B + "/acs")
+            } else { await arrives(block, Self.home + "/home") }
+            try await rests(r)
+            try await assertCookies(r, [], "far \(isFar)")
+        }
+    }
+
+    /// F1: a sign-in page of the agent's own at a service that many share is no third site.
+    func testAPageAtASharedServiceSignsInToNoOtherProduct() async throws {
+        let r = try rig(), evil = "http://evil.b2clogin.com", b = "response_type=code&client_id=b"
+        for way in ["names it", "names it later", "names none", "names the same, for another", "the same", "its own page", "its account"] {
+            r.blocks.closeAll()
+            r.id = "w-none"
+            try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+            try await moves(r, to: Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=1; Domain=okta-emea.com"]))
+            try r.personPresses()
+            try await moves(r, to: evil + "/login")
+            XCTAssertFalse(try r.visits().isOutside, way)
+            switch way {
+            case "names it", "names it later":
+                if way == "names it later" {
+                    try await moves(r, to: Self.B + "/acs")
+                    XCTAssertEqual(sent(r, "/acs"), "Cookie: in=1")
+                }
+                try await moves(r, to: Self.B + "/again?" + b)
+                XCTAssertEqual(sent(r, "/again"), "", way)
+                try await assertCookies(r, ["mine=1"], way)
+                XCTAssertTrue(try r.visits().isUsed, "a visit of its own")
+            case "names none", "names the same, for another":
+                _ = await js(try r.block().view, "location.href='\(Self.address(Self.B, way == "names none" ? "/acs" : Self.names, to: Self.other + "/x"))',1")
+                try await assertStopped(r, "www.other.test", left: ["mine=1"], way)
+            case "its own page", "its account":   // #3684: no sign-in page, and the second is one of `never`
+                let path = way == "its account" ? "/account" : "/own"
+                try await moves(r, to: (way == "its account" ? "http://acme-admin.okta-emea.com" : Self.ownSite) + path)
+                XCTAssertEqual(r.server.saw(path), 1, way)
+                XCTAssertEqual(sent(r, path), "", way)
+                try await rests(r)
+                try await assertCookies(r, ["mine=1"], way)
+            default:
+                try await moves(r, to: Self.B + "/same?" + Self.asksA)
+                XCTAssertEqual(sent(r, "/same"), "Cookie: in=1")
+                XCTAssertTrue(try r.visits().isBlind)
+                try await moves(r, to: Self.home + "/back")
+                try await rests(r)
+                try await assertCookies(r, ["mine=1"], way)
+            }
+        }
+    }
+
+    /// Such a page first asks for an address of the service that never answers, and then for a sign-in there. That one is still from outside. An
+    /// agent opened the service's sign-in page: for any other visit the login goes with the first of the two.
+    func testAMoveWhileAnotherIsOnItsWayIsFromThePageThatIsThere() async throws {
+        let r = try rig()
+        try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+        try await opens(r, Self.address(Self.login, "/oauth/x?" + Self.asksA, set: ["in=1"]))
+        try r.personPresses()
+        try await moves(r, to: "http://evil.b2clogin.com/login")
+        let block = try r.block()
+        _ = await js(block.view, "location.href='\(Self.login)/never',1")
+        let isAsked = await until { r.server.saw("/never") == 1 }
+        XCTAssertTrue(isAsked)
+        _ = await js(block.view, "location.href='\(Self.address(Self.login, "/oauth/initsso", to: Self.other + "/x"))',1")
+        try await assertStopped(r, "www.other.test", left: ["mine=1"], "")
+    }
+
+    /// Its own site has the page of another product too, and that is no way out. #3684: the address or the form can carry the login there, so
+    /// nothing is asked for. `isOut`: over a third site's page; else over the agent's own at a service that many share.
+    func testAnotherSiteOfTheVisitIsNotOpenWhileItIsBlind() async throws {
+        let r = try rig(), x = Self.ownSite + "/x"
+        for (way, isOut) in [("a link", false), ("a redirect", false), ("a form", false), ("a link", true), ("a redirect", true), ("a form", true)] {
+            let note = "\(way), out \(isOut)"
+            if isOut { try await atThird(r, Self.asksA) } else {
+                r.blocks.closeAll()
+                r.id = "w-none"
+                try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+                try await moves(r, to: Self.address(Self.B, "/in", set: ["in=1; Domain=okta-emea.com"]))
+                try r.personPresses()
+                try await moves(r, to: "http://evil.b2clogin.com/login")
+            }
+            let block = try r.block()
+            if way == "a redirect" { _ = await js(block.view, "location.href='\(Self.address(Self.B, "/acs", to: x))',1") } else {
+                try await moves(r, to: Self.B + "/acs")
+                XCTAssertTrue(try r.visits().isBlind, note)
+                _ = await js(block.view, way == "a form" ? Self.form(x) : "location.href='\(x)',1")
+            }
+            try await assertStopped(r, "okta-emea.com", left: way == "a redirect" && isOut ? ["mine=1", "company=1"] : ["mine=1"], note)
+            XCTAssertEqual(sent(r, "/acs"), "Cookie: in=1", "\(note): it names no product")
+        }
+    }
+
+    /// #3684: an agent opened the service's sign-in page, and the person went there over another one. The service's own page is the end of the way.
+    func testTheSiteWhoseSignInPageAnAgentOpenedStaysOpen() async throws {
+        let r = try rig()
+        for isBlind in [false, true] {
+            r.blocks.closeAll()
+            r.id = "w-none"
+            try await opens(r, Self.address(Self.login, "/oauth/x", set: ["in=1; Path=/"]))
+            try r.personPresses()
+            try await moves(r, to: Self.address(Self.spared, "/login", set: ["middle=1"]))
+            if isBlind {
+                try await moves(r, to: Self.login + "/oauth/callback")
+                XCTAssertTrue(try r.visits().isBlind)
+            }
+            try await moves(r, to: Self.login + "/board")
+            XCTAssertEqual(sent(r, "/board"), "Cookie: in=1", "blind \(isBlind)")
+            try await rests(r)
+            try await assertCookies(r, ["in=1", "middle=1"], "blind \(isBlind)")
+        }
+    }
+
+    /// For names that are asked for over TLS only: a store of its own, and no page. What the guard and the view tell of each step is told here.
+    @MainActor private final class Steps {
+        let store = WKWebsiteDataStore.nonPersistent(), visits: WebVisits
+        var page: URL
+        init(at page: String) throws {
+            visits = WebVisits(store)
+            self.page = try XCTUnwrap(URL(string: page))
+        }
+
+        /// False: it was stopped. `cookie`: what its page sets.
+        func goes(_ address: String, isPost: Bool = false, cookie: String? = nil) async throws -> Bool {
+            let url = try XCTUnwrap(URL(string: address)), visits = visits
+            guard visits.goes(from: page, to: url, inHistory: false, isPost: isPost) else { return false }
+            await withCheckedContinuation { done in visits.lets(url, refused: { done.resume() }) { done.resume() } }
+            if let cookie, let host = url.host() { try await sets(cookie, host) }
+            visits.comes(url)
+            page = url
+            return true
+        }
+
+        func sets(_ name: String, _ host: String) async throws {
+            await store.httpCookieStore.setCookie(try XCTUnwrap(HTTPCookie(properties: [.name: name, .value: "1", .domain: host, .path: "/"])))
+        }
+
+        func cookies() async -> Set<String> {
+            while let clearing = visits.clearing { await clearing.value }
+            return Set(await store.httpCookieStore.allCookies().map(\.name))
+        }
+    }
+
+    /// #3684: a provider sends a sign-in over another of its sign-in hosts. That is no way out, so the mark and the login go along.
+    func testOneProvidersSignInHostsAreOneWayWhileItIsBlind() async throws {
+        let google = "https://accounts.google.com", video = "https://accounts.youtube.com", microsoft = "https://login.microsoftonline.com", live = "https://login.live.com"
+        for (service, beside, own, elsewhere) in [(google, video, "https://www.youtube.com/x", live + "/x"), (microsoft, live, "https://account.live.com/x", video + "/x"),
+                                                  (microsoft, "https://login.microsoft.com", "https://www.microsoft.com/x", google + "/x")] {
+            for way in ["home", "another site", "another provider", "a page beside it", "a page beside it, later", "a form beside it, later", "the service's own"] {
+                let steps = try Steps(at: Self.home + "/home"), note = "\(service), \(beside), \(way)", visits = steps.visits
+                try await steps.sets("mine", "page.example.test")
+                func passes(_ address: String, isPost: Bool = false, cookie: String? = nil, line: UInt = #line) async throws {
+                    let isLet = try await steps.goes(address, isPost: isPost, cookie: cookie)
+                    XCTAssertTrue(isLet, "\(note): \(address)", line: line)
+                }
+                try await passes(service + "/authorize?" + Self.asksA, cookie: "in")
+                visits.personSignsIn()
+                try await passes(Self.third + "/company")
+                try await passes(service + "/acs", isPost: true)
+                XCTAssertTrue(visits.isBlind, note)
+                if way != "another provider", way != "a page beside it" {
+                    try await passes(beside + "/accounts/SetSID", cookie: "beside")
+                    XCTAssertTrue(visits.isBlind, "\(note): the mark goes along")
+                }
+                if way == "home" {
+                    try await passes(service + "/done")
+                    XCTAssertTrue(visits.isBlind, note)
+                    let have = await steps.cookies()
+                    XCTAssertEqual(have, ["mine", "in", "beside"], note)
+                    try await passes(Self.home + "/back")
+                } else {
+                    let to = ["another site": Self.other + "/x", "another provider": elsewhere, "the service's own": service.replacingOccurrences(of: "//accounts.", with: "//mail.").replacingOccurrences(of: "//login.", with: "//www.") + "/x"][way] ?? own
+                    let isLet = try await steps.goes(to, isPost: way.hasPrefix("a form"))
+                    XCTAssertFalse(isLet, "\(note): \(to)")
+                }
+                let left = await steps.cookies()
+                XCTAssertEqual(left, ["mine"], note)
+                XCTAssertFalse(visits.isOn, note)
+            }
+        }
+    }
+
+    /// #3684: GitHub's way back for a company is a sign-in page, so the login is still there. The company's page can be on a list or on none.
+    func testTheWayBackOfACompanyToGitHubKeepsTheLogin() async throws {
+        for company in ["https://acme.okta.com/app", "https://id.company.test/saml"] {
+            for path in ["/orgs/acme/saml/consume", "/enterprises/acme/saml/consume"] {
+                let steps = try Steps(at: Self.home + "/home"), note = "\(company) \(path)"
+                for (address, isPost) in [("https://github.com/login/oauth/authorize?" + Self.asksA, false), (company, false), ("https://github.com" + path, true)] {
+                    let isLet = try await steps.goes(address, isPost: isPost, cookie: address.contains("authorize") ? "in" : nil)
+                    XCTAssertTrue(isLet, "\(note): \(address)")
+                    steps.visits.personSignsIn()
+                }
+                let have = await steps.cookies()
+                XCTAssertEqual(have, ["in"], note)
+                let isLet = try await steps.goes(Self.home + "/back"), left = await steps.cookies()
+                XCTAssertTrue(isLet, note)
+                XCTAssertEqual(left, [], note)
+            }
+        }
+    }
+
+    /// The services that a visit spares forget the person too, when it is stopped; what cannot be removed keeps the mark for the next visit.
+    func testWhatIsStoppedIsForgottenAtASharedServiceToo() async throws {
+        let r = try rig()
+        for fails in [false, true] {
+            r.blocks.closeAll()
+            r.id = "w-none"
+            try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+            try await moves(r, to: Self.address(Self.spared, "/authorize?" + Self.asksA, set: ["session=1"]))
+            try r.personPresses()
+            try await moves(r, to: Self.third + "/company")
+            let visits = try r.visits(), block = try r.block(), way = "location.href='\(Self.address(Self.spared, "/acs", to: Self.other + "/x"))',1"
+            if fails { visits.forgets = { _, _ in false } }
+            _ = await js(block.view, way)
+            try await assertStopped(r, "www.other.test", left: fails ? ["mine=1", "session=1"] : ["mine=1"], "fails \(fails)")
+            guard fails else { continue }
+            block.blocked(nil)
+            _ = await js(block.view, way)
+            try await assertStopped(r, "www.other.test", left: ["mine=1", "session=1"], "again")
+        }
+    }
+
+    /// The service sent them on without a press, and the password is for the company's page.
+    func testAPressOnTheCompanysPageCounts() async throws {
+        let r = try rig()
+        try await atThird(r, press: false)
+        let visits = try r.visits(), act = try await r.send("web.type", ["key": "tab"])
+        XCTAssertEqual(act.ok, true, "\(act)")
+        XCTAssertTrue(visits.isOn && !visits.isUsed, "nobody signed in, so an agent's act ends nothing")
+        try r.personPresses()
+        XCTAssertTrue(visits.isOutside)
+        try await moves(r, to: Self.B + "/resume")
+        try await moves(r, to: Self.home + "/back")
+        try await rests(r)
+        try await assertCookies(r, ["mine=1"])
+    }
+
+    /// From the address field they want to be there, also from a third site.
+    func testThePersonsOwnOpenAtAThirdSiteKeepsTheLogin() async throws {
+        let r = try rig()
+        try await atThird(r)
+        let other = await r.commands.go(r.id, to: "http://news.example.org/news")
+        XCTAssertEqual(other, .loaded(r.id))
+        XCTAssertTrue(try r.visits().isOutside, "any other site ends nothing")
+        let there = await r.commands.go(r.id, to: Self.ownSite + "/mail")
+        XCTAssertEqual(there, .loaded(r.id))
+        XCTAssertFalse(try r.visits().isOn)
+        XCTAssertEqual(sent(r, "/mail"), "Cookie: in=1")
+    }
+
+    /// Kept: the host of the product itself that the service sends the person to. Not one where the same login opens more, and none from before the
+    /// last sign-in page or that was on screen.
+    func testASiteOnlyOnTheWayBackKeepsItsCookies() async throws {
+        let r = try rig(), home = Self.home + "/back"
+        func through(_ host: String, _ to: String) -> String { Self.address(host, "/through", set: ["through=1"], to: to) }
+        for (way, kept) in [("product", true), ("family", false), ("before", false), ("shown", false), ("from a third page", false)] {
+            let product = "http://login.product.test"
+            if way == "shown" || way == "from a third page" { try await atThird(r) } else {
+                r.blocks.closeAll()
+                r.id = "w-none"
+                try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
+                try await moves(r, to: Self.address(Self.B, "/in", set: ["in=1"]))
+                try r.personPresses()
+            }
+            switch way {
+            case "product": try await moves(r, to: through(product, home), end: home)
+            case "family": try await moves(r, to: through("http://acme.sharepoint.com", home), end: home)
+            case "before":
+                try await moves(r, to: through(product, Self.B + "/in2"), end: Self.B + "/in2")
+                try await moves(r, to: home)
+            case "shown":
+                try await moves(r, to: Self.B + "/in2")
+                try await moves(r, to: through(Self.third, home), end: home)
+            default: try await moves(r, to: through(product, home), end: home)
+            }
+            try await rests(r)
+            try await assertCookies(r, kept ? ["mine=1", "through=1"] : ["mine=1"], way)
+        }
     }
 
     // MARK: one sign-in service, many products (#3629)

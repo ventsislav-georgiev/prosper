@@ -10,6 +10,8 @@ public enum WebNotice: Int, Equatable, Sendable {
     case question
     /// A file, which was not downloaded.
     case download
+    /// #3675: a sign-in, which was ended on its way to a site it did not begin for.
+    case signIn
 }
 
 /// The newest of these for a while. A page that asks in a loop keeps one there: the same only lasts longer, and one of less

@@ -820,7 +820,7 @@ import XCTest
         defer { off() }
         let act = WebAct(.clicked, on: "Save"), did = "Claude clicked \u{201C}Save\u{201D}"
         XCTAssertEqual(AgentWebPane.text(of: act), did)
-        for (notice, strict) in [(WebNotice.message, false), (.question, false), (.download, true)] {
+        for (notice, strict) in [(WebNotice.message, false), (.question, false), (.download, true), (.signIn, true)] {
             let words = AgentWebPane.text(of: notice)
             for width in [300, 340, 380, 460, 540, 640, 760, 900, 1500] as [CGFloat] {
                 for on in [false, true] {

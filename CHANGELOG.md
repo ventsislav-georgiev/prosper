@@ -322,7 +322,7 @@ tag from the now-released section and put it on the new top draft.
 - Agents can send a message to a session on another Mac, and start or resume one there with a first message. (#3354)
 - Process Inspector: the question of macOS for "Show Facts of All Programs" and its panel now also say that these
   facts include the files that are read and written by programs. (#3666)
-- Known issue in the browser pane: a sign-in that goes over your company's own sign-in page, such as ADFS or Ping, can fail and ask again. (#3675)
+- Browser pane: a sign-in that goes over your company's own sign-in page, such as ADFS or Ping, now stays whole until you are back at the page where it began, and the sign-in site is forgotten then. If Claude clicks, types or opens another page before that, if Claude opened the sign-in site itself, or if the product takes you back at a site you have not seen on the way, you may still have to start it again. (#3675)
 - Process Inspector: End and Force End now also work for programs of other users and for a few of macOS, such as
   Spotlight and the sound service, while "Show Facts of All Programs" is on, with one administrator's password for all
   the programs you chose. It needs macOS 15.4. (#3670)

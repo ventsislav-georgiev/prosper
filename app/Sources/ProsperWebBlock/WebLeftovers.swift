@@ -40,6 +40,20 @@ struct WebCookieNote: Sendable, PasskeyPrivate {
     /// reload. So these sites stay as they are, until another product asks (#3629).
     nonisolated static let spared: Set<String> = ["auth0.com", "b2clogin.com", "ciamlogin.com"]
 
+    /// #3675: the other sites of those that own a sign-in service. A way through one of them leaves the same login there, so it goes too.
+    nonisolated static let families: Set<String> = [
+        "youtube.com", "gmail.com", "googleusercontent.com", "googleapis.com", "android.com", "withgoogle.com",
+        "microsoft.com", "microsoftonline.com", "live.com", "office.com", "office365.com", "sharepoint.com", "outlook.com", "azure.com", "azure.net",
+        "azurewebsites.net", "windows.net", "windowsazure.com", "dynamics.com", "powerbi.com", "powerapps.com", "visualstudio.com", "cloud.microsoft",
+        "bing.com", "msn.com", "skype.com", "xbox.com", "linkedin.com", "github.com", "gitlab.com",
+        "apple.com", "icloud.com", "openai.com", "chatgpt.com", "claude.ai", "claude.com", "anthropic.com",
+        "atlassian.com", "atlassian.net", "bitbucket.org", "trello.com", "amazon.com", "awsapps.com", "salesforce.com", "force.com",
+        "okta.com", "oktapreview.com", "okta-emea.com", "okta-gov.com", "onelogin.com", "site.com", "visualforce.com",
+        "microsoft365.com", "live.net", "microsoftonline.us", "azure.us", "sharepoint.us", "blogger.com", "blogspot.com", "ghe.com",
+    ]
+    /// Google and Amazon have a name in each country too.
+    nonisolated static func isOfFamily(_ site: String) -> Bool { families.contains(site) || site.hasPrefix("google.") || site.hasPrefix("amazon.") }
+
     static func notes(_ store: WKWebsiteDataStore) async -> WebCookieNote { WebCookieNote(await store.httpCookieStore.allCookies()) }
 
     /// Removes each cookie that is new or changed since `noted`, and all other storage of its site and of `sites`, also what was there before.

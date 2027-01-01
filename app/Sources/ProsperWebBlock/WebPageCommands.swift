@@ -53,6 +53,7 @@ extension WebBlockCommands {
         try checkFree(page)
         try checkActs(page)
         try await asksPerson(page, for: action, until: end)   // #3622
+        try await clearsFirst(page)   // #3675
         let input = page.input, documents = input.documents
         page.run.isOnPassword = false
         // The name as it was told, from before: the page can give the element another one for what was typed.

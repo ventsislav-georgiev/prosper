@@ -54,8 +54,26 @@ enum WebAgentHosts {
             let path = path(of: url)
             if signInPaths.contains(where: { $0.host == host && (path == $0.path || path.hasPrefix($0.path + "/")) }) { return .signIn }
         }
+        if isCompanysWayBack(host, url) { return .signIn }
         return isMarked && givesRights(url) ? .signIn : nil
     }
+
+    /// #3675: www.google.com/a/<domain>/acs, where a company's own sign-in page sends the person back to Google. Nobody has checked that Google
+    /// uses it. #3684: github.com/orgs/<name>/saml/consume, and the same below /enterprises.
+    private static func isCompanysWayBack(_ host: String, _ url: URL) -> Bool {
+        let parts = path(of: url).split(separator: "/")
+        switch host {
+        case "www.google.com": return parts.count == 3 && parts.first == "a" && parts.last == "acs"
+        case "github.com": return parts.count == 4 && ["orgs", "enterprises"].contains(parts.first) && parts.suffix(2) == ["saml", "consume"]
+        default: return false
+        }
+    }
+
+    /// #3684: the sites of one provider, each with a sign-in host in the list above, between which it sends a sign-in on. accounts.google.<country>
+    /// is not among them: that waits for a try by hand.
+    static let providers: [Set<String>] = [["google.com", "youtube.com"], ["microsoftonline.com", "microsoft.com", "live.com"]]
+
+    static func isOneProvider(_ site: String, _ others: Set<String>) -> Bool { providers.contains { $0.contains(site) && !$0.isDisjoint(with: others) } }
 
     static func host(of url: URL) -> String? {
         url.host(percentEncoded: false).flatMap(plain)
@@ -85,6 +103,30 @@ enum WebAgentHosts {
         let names = Set(text.split { "&?;#/".contains($0) }.map { part in decoded(String(part.prefix { $0 != "=" })).lowercased() })
         return names.contains("client_id") && !names.isDisjoint(with: ["redirect_uri", "response_type", "request_uri"])
             || names.contains("samlrequest") || names.contains("user_code")
+    }
+
+    /// #3675: for which product an address begins a sign-in; nil: it begins none that it names, as the way back from a company's page. All that is
+    /// named, in its order: nobody knows which of two the site takes.
+    static func product(of url: URL) -> [String]? {
+        givesRights(url) ? values(of: ["client_id", "samlrequest", "user_code"], in: url).map { $0.name + $0.value } : nil
+    }
+
+    /// Each value with its "=".
+    private static func values(of names: Set<String>, in url: URL) -> [(name: String, value: String)] {
+        var named: [(name: String, value: String)] = []
+        for text in [url.query(percentEncoded: true), url.fragment(percentEncoded: true)].compactMap(\.self) {
+            for part in text.split(whereSeparator: { "&?;#".contains($0) }) {
+                // A name can stand behind a path, and a value can have a "/" too.
+                let bits = part.split(separator: "/", omittingEmptySubsequences: false)
+                for i in bits.indices {
+                    let name = decoded(String(bits[i].prefix { $0 != "=" })).lowercased()
+                    guard names.contains(name) else { continue }
+                    let value = bits[i...].joined(separator: "/").drop { $0 != "=" }
+                    named.append((name, value.removingPercentEncoding ?? String(value)))
+                }
+            }
+        }
+        return named
     }
 
     /// #3629: a host that lets one customer's person into each of its products (WebLeftovers.spared), and the product an address of it asks for.

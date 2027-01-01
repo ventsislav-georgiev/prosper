@@ -40,6 +40,7 @@ struct AgentWebPane: View {
         case .message: "This page showed a message. It was closed."
         case .question: "This page asked a question. The answer was no."
         case .download: "This page has a file to download. Prosper did not download it."
+        case .signIn: "This sign-in was stopped. Start it again from the product."
         }
     }
 

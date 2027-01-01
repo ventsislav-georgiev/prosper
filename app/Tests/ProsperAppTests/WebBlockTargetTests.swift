@@ -92,11 +92,13 @@ final class WebBlockTargetTests: XCTestCase {
 
     /// #2854: only WebBlocks knows which block is hidden from agents, so nothing else writes to the log.
     func testOnlyWebBlocksWritesToTheLog() throws {
-        for (name, text) in try sources() where name != "WebBlocks.swift" {
-            for word in ["logger", "Logger", "OSLog", "os_log", "NSLog", "print(", ".log.", "signpost"] {
-                XCTAssertFalse(text.contains(word), "\(name) contains \(word)")
-            }
+        /// "logger" as a whole word: a host name can end in it (#3675).
+        func found(in text: String) -> [String] {
+            ["Logger", "OSLog", "os_log", "NSLog", "print(", ".log.", "signpost"].filter(text.contains) + (text.contains(/(?:^|[^A-Za-z])logger/) ? ["logger"] : [])
         }
+        for (name, text) in try sources() where name != "WebBlocks.swift" { XCTAssertEqual(found(in: text), [], name) }
+        XCTAssertEqual(found(in: "let log = Logger(subsystem: s, category: c); self.logger.info(a)"), ["Logger", "logger"])
+        XCTAssertEqual(found(in: "\"blogger.com\""), [])
     }
 
     /// #2917: the place for the certificate of a test server is compiled for DEBUG alone, no product file fills it, and what is

@@ -569,12 +569,12 @@ import WebKit
         return true
     }
 
-    /// The guard let a move go on (#3355).
-    func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType) {
+    /// The guard let a move go on (#3355). False: it must not, for the login of a sign-in that is on its way (#3675).
+    func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType, isPost: Bool) -> Bool {
         if inMainFrame { comesBack = type == .backForward } else if hosts?.shutsLater(url) == true { hasOutsideFrame = true }
         if !inMainFrame, WebAgentHosts.kind(of: url) == .never { hasNeverFrame = true }
         if inMainFrame { moves(to: url, isThere: false) }   // #3261: first, so that the page waits for the removal
-        if inMainFrame { visits?.goes(from: committed, to: url, inHistory: type == .backForward) }
+        return !inMainFrame || visits?.goes(from: committed, to: url, inHistory: type == .backForward, isPost: isPost, isThere: view.url == url) != false
     }
 
     /// The guard refused a move of the main frame by the lists. Of a reload and a step WebKit tells no start and no failure.
@@ -624,7 +624,7 @@ import WebKit
         halted = nil
         (asksPart, partMayStart) = (nil, false)
         if !again { leaves = nil }
-        if let new { visits?.trail = new.url }   // #3267
+        if let new { visits?.loads(new.url, from: committed) }   // #3267
     }
 
     /// #3356: the page took the place of the load the app asked for. Where the page may be loaded anew after its move, that start
@@ -981,6 +981,7 @@ import WebKit
         view.handover.started(navigation)   // #3262
         wasDownload = false
         console()?.moveStarts()
+        visits?.starts()
         refusedBefore = port?.refused ?? 0
         let isPart = isAsking && partMayStart
         partMayStart = false
@@ -1176,7 +1177,12 @@ import WebKit
             decisionHandler(.cancel)
             return pageStays(action)
         }
-        block?.passes(url, inMainFrame: action.targetFrame?.isMainFrame != false, action.navigationType)
+        if let block, !block.passes(url, inMainFrame: action.targetFrame?.isMainFrame != false, action.navigationType, isPost: (action.request.httpMethod ?? "GET") != "GET") {   // #3675
+            decisionHandler(.cancel)
+            block.staysOut(of: url, action.navigationType, asked: isAppsLoad(action) ? block.asked : nil)
+            pageStays(action)
+            return block.noted(.signIn)
+        }
         if action.shouldPerformDownload {
             decisionHandler(.cancel)
             block?.downloads(url, .link)
