@@ -993,7 +993,8 @@ import XCTest
             if n > 0 { places[f.lastPathComponent] = n }
         }
         XCTAssertEqual(places, ["WebConsole.swift": 3, "WebStrictCheck.swift": 1, "WebFocus.swift": 1, "WebInput.swift": 2, "WebReader.swift": 1, "WebBlock.swift": 1,
-                                "WebDevicePicture.swift": 1])   // where the page is scrolled to (#3519)
+                                "WebDevicePicture.swift": 1,   // where the page is scrolled to (#3519)
+                                "WebDeviceAct.swift": 1])   // what lies under a finger (#3520)
     }
 }
 
