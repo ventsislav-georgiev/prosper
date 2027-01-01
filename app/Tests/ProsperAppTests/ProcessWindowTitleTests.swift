@@ -547,10 +547,12 @@ final class ProcessWindowTitleWindowTests: XCTestCase {
 
     func testNotRespondingInTheMainListTheLegendAndTheListOfWindows() async throws {
         let (r, model) = try await rig()
+        await r.book.read(titles: false)       // a look is counted before it asks who hangs: one under way would see it already
+        let looks = r.mac.looks
         r.mac.hung = [7]
         let table = try XCTUnwrap(views(ProcessNSTableView.self, in: r.main.window?.contentView).first)
         await r.next()
-        await eventually("the first look") { r.mac.looks == 2 }
+        await eventually("the first look") { r.mac.looks == looks + 1 }
         XCTAssertEqual(text(model, .name), ["Shop", "Writer", "agent"], "once is not enough")
         await r.next()
         await eventually("the second") { self.text(model, .name) == ["Shop (Not Responding)", "Writer", "agent"] }
