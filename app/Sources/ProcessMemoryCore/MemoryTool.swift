@@ -259,8 +259,8 @@ package enum MemoryNews: Equatable, Sendable {
     case mayChange(MemoryMayChange)
     /// This row is not held any more; the others are.
     case letGo(id: UInt32, MemoryObstacle)
-    /// #3467: `words` nil: the person cancelled it.
-    case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade), mapStopped(words: String?)
+    /// #3467: `words` nil: the person cancelled it. #3617: `isFull`: for want of free space.
+    case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade), mapStopped(words: String?, isFull: Bool = false)
     /// #3478
     case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound), pathsStopped(words: String, start: Int? = nil)
     /// #3616: `limit` as in MemoryPathsCheckStop.words.

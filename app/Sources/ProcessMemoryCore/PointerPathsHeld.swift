@@ -18,7 +18,18 @@ package final class PointerPathsHeld: Sendable, PointerMapPrivate {
 
     /// #3613: paths from an earlier start, without a map. `loaded`: the files of the program that runs now, as they lie now
     /// (`PointerMapLibrary.all`). A library that is not among them, or is there twice, leads nowhere.
-    package init(_ results: PointerResults, in loaded: [PointerMapLibrary], mask: UInt64 = PointerMapSettings.addressBits) {
+    package convenience init(_ results: PointerResults, in loaded: [PointerMapLibrary], mask: UInt64 = PointerMapSettings.addressBits) {
+        self.init(results, loaded, mask, Self.order(results, isCancelled: { false }) ?? [])
+    }
+
+    /// #3617: nil: it was cancelled while every row was read for the order, or while that was made.
+    package convenience init?(_ results: PointerResults, in loaded: [PointerMapLibrary], isCancelled: () -> Bool) {
+        guard let order = Self.order(results, isCancelled: isCancelled) else { return nil }
+        self.init(results, loaded, PointerMapSettings.addressBits, order)
+    }
+
+    private init(_ results: PointerResults, _ loaded: [PointerMapLibrary], _ mask: UInt64, _ order: [UInt32]) {
+        self.order = order
         self.results = results
         self.mask = mask
         let match = PointerResultsMatch(results.libraries, loaded)
@@ -30,16 +41,25 @@ package final class PointerPathsHeld: Sendable, PointerMapPrivate {
                 }
             }
         }
-        order = Self.order(results)
     }
 
     /// The main program first, then fewer steps, then the smaller sum of the offsets, each without its sign; then as they were found.
-    private static func order(_ results: PointerResults) -> [UInt32] {
+    private static func order(_ results: PointerResults, isCancelled: () -> Bool) -> [UInt32]? {
         // A search keeps MemoryPathsWish.mostPaths at most.
         var keys: [(key: UInt64, row: UInt32)] = []
         keys.reserveCapacity(results.count)
-        for row in 0..<results.count { keys.append((key(results.row(row), results.libraries), UInt32(clamping: row))) }
-        keys.sort { ($0.key, $0.row) < ($1.key, $1.row) }
+        for row in 0..<results.count {
+            if row % 4096 == 0, isCancelled() { return nil }
+            keys.append((key(results.row(row), results.libraries), UInt32(clamping: row)))
+        }
+        var compared = 0
+        do {
+            try keys.sort {
+                compared &+= 1
+                if compared % 65_536 == 0, isCancelled() { throw PointerMapFault.cancelled }
+                return ($0.key, $0.row) < ($1.key, $1.row)
+            }
+        } catch { return nil }
         return keys.map(\.row)
     }
 

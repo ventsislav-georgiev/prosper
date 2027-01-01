@@ -208,7 +208,7 @@ extension MemoryNews {
         case .news(.letGo(let id, let why)): .letGo(id: id, why)
         case .news(.mapProgress(let now)): .mapProgress(now)
         case .news(.mapMade(let made)): .mapMade(made)
-        case .news(.mapStopped(let why, let limit)): .mapStopped(words: why.words(limit: limit))
+        case .news(.mapStopped(let why, let limit)): .mapStopped(words: why.words(limit: limit), isFull: why == .freeSpace)
         case .news(.repeated(let hits, let set)): .repeated(found: Int(clamping: hits.count), set: Int(set))
         case .news(.forgot(let numbers, let set)): .forgot(numbers.map(Int.init), set: Int(set))
         case .news(.pathsProgress(let now)): .pathsProgress(now)

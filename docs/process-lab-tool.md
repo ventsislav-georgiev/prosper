@@ -105,8 +105,8 @@ next start, once it is a minute old. Nothing in Prosper asks for a map yet.
 ## The open file of the map or of the paths (#3614)
 
 Prosper can hold the file of a saved start open. It never reads that file and never maps it, and of what is in it Prosper hears numbers only.
-One type holds it (`StageFile`): it can look at what the file is, send it and close it, and gives its number to nobody. Nothing in the app asks for
-one yet, and no script, no agent and no `ctl` has a way to it.
+One type holds it (`StageFile`): it can look at what the file is, send it and close it, and gives its number to nobody. Only the
+model of the saved starts asks for one (#3617), and no script, no agent and no `ctl` has a way to it.
 
 Version 17 of the wire. `handMap(address)` and `handPaths` are answered by `handed(size)`, and the open file goes with the first byte of that frame.
 Nothing is made for it, and a map with names that a person gave stays in the tool. Each end looks at the file: open for reading only, a regular file
@@ -127,7 +127,7 @@ were checked, and 10 GB stay free on the disk. None is taken while a search for 
 (`PointerComparison`) is made in the work of the search, where `cancel` ends it too, never in the call. What it cannot compare is said as news
 (`pathsStopped`) with a reason and the number of that start. `pathsFound` says how many libraries a start does not have and how many it has in
 another version. Once the end of a search is said, no start is held any more, named or not, however it ended; they also go when the program is closed.
-A search that is refused leaves them. Nothing in the app hands a start over yet, and no script, no agent and no `ctl` can.
+A search that is refused leaves them. No script, no agent and no `ctl` can hand one over.
 
 ### A list of paths goes back, and is checked (#3616)
 
@@ -140,7 +140,21 @@ one is whole. None is taken while a search for paths or a check runs.
 `checkPaths(address)` (`LabCheck`) keeps the paths that lead to that address now, as a new list. It is one of the long jobs and is told as often as the
 map (`checkProgress`), then `pathsChecked` says how many there were and are, and how many libraries are missing or of another version. It never asks at
 a limit. A cancel, too little free space, the end of the program or a fault of the file end it with `checkStopped`, and the list that was there stays.
-An address where nothing can be read is refused (`notInMemory`). Nothing in the app asks for either yet, and no script, no agent and no `ctl` can.
+An address where nothing can be read is refused (`notInMemory`). No script, no agent and no `ctl` can ask for either.
+
+### The saved starts in the app (#3617)
+
+Version 20 of the wire. The app holds the files (`ProcessLabStarts`, one for each window of the paths) and never reads them: what it has is a
+`MemoryStartFile`, which tells its size. At most 4 starts and 20 GB together. They stay when the program ends, and are closed with Forget Starts, with
+the window of Process Lab, when the lab is switched off and when Prosper ends. They never have a name on the disk. A start is of the program whose path
+macOS gives, never of a name. The same start saved twice replaces the older one.
+
+The way to the tool is `MemoryStartsTool`, apart from `MemoryAsk`, and is there only while the lab's own program is open (`ProcessLabStartsDoor`). An
+access that only reads (`owner` is not the lab) gets `onlyReading`. No script, no agent and no `ctl` can ask for any of it.
+
+`letGoStarts` makes the tool forget too: all starts, and the list when it came from one or a check made it of such a list. A list that a search found in
+the program as it runs stays. A cancel ends a taking (`takePaths`) as well, also one that still waits for its turn: each call knows how many cancels
+there were when it came. The list that was there stays then.
 
 ## The paths in it (#3478)
 

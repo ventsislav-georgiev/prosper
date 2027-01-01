@@ -199,3 +199,32 @@ enum ProcessLabLibraries {
         }.value
     }
 }
+
+/// #3617: sec-1, H6: only the tool of the lab gives files of saved starts and takes them. One that was started as only reading would refuse; it
+/// is not even asked.
+extension ProcessLabOpening: MemoryStartsTool {
+    private var forStarts: Result<any MemoryStartsTool, MemoryNo> {
+        guard owner == .lab else { return .failure(.onlyReading) }
+        switch state {
+        case .made(let tool): return (tool as? any MemoryStartsTool).map { .success($0) } ?? .failure(.cannotHand)
+        case .new, .waiting: return .failure(.notOpen)
+        case .over: return .failure(.over)
+        }
+    }
+
+    func handMap(_ address: UInt64, _ answer: @escaping @Sendable (Result<any MemoryStartFile, MemoryNo>) -> Void) {
+        switch forStarts { case .success(let tool): tool.handMap(address, answer); case .failure(let no): answer(.failure(no)) }
+    }
+    func handPaths(_ answer: @escaping @Sendable (Result<any MemoryStartFile, MemoryNo>) -> Void) {
+        switch forStarts { case .success(let tool): tool.handPaths(answer); case .failure(let no): answer(.failure(no)) }
+    }
+    func takeStart(_ number: Int, address: UInt64, _ file: any MemoryStartFile, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        switch forStarts { case .success(let tool): tool.takeStart(number, address: address, file, answer); case .failure(let no): answer(.failure(no)) }
+    }
+    func takePaths(_ file: any MemoryStartFile, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        switch forStarts { case .success(let tool): tool.takePaths(file, answer); case .failure(let no): answer(.failure(no)) }
+    }
+    func letGoStarts(_ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        switch forStarts { case .success(let tool): tool.letGoStarts(answer); case .failure(let no): answer(.failure(no)) }
+    }
+}

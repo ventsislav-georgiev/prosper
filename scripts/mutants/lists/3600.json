@@ -12,7 +12,7 @@
      "old": "            one.session.clear()\n            return .forgotten", "new": "            sets.drop(number)\n            return .forgotten",
      "expect": "killed", "filter": "ProcessMemoryToolSetsTests/testForgetKeepsTheSetAndItsCounting", "note": "after New Search every search is refused"},
     {"name": "m4_the_second_cancel_is_for_all", "file": "app/Sources/ProcessMemoryToolCore/LabServer.swift",
-     "old": "reads.async { [work] in work?.cancel(set: set) }", "new": "reads.async { [work] in work?.cancel() }",
+     "old": "reads.async { [work] in work?.cancel(set: set, isAgain: true) }", "new": "reads.async { [work] in work?.cancel(isAgain: true) }",
      "expect": "killed", "filter": "ProcessMemoryToolSetsTests/testTheServerKeepsTheNumberOfACancelBothTimes", "note": "a cancel for one set ends the search of another"},
     {"name": "m5_a_dropped_set_does_not_search", "file": "app/Sources/ProcessMemoryToolCore/LabSets.swift",
      "old": "        let gone = lock.withLock { sets.removeValue(forKey: number) }\n", "new": "        let gone = lock.withLock { sets.removeValue(forKey: number) }\n        ended(number)\n",

@@ -140,6 +140,7 @@ final class ProcessLabWindow {
             self?.saving?.sheet.leave()
             self?.writing?.sheet.leave()
             self?.scripts?.scripts.close()      // #3546: what was typed is saved first
+            self?.ways?.model.starts.close()    // #3617: no file of a saved start stays open
             self?.model?.close(isQuitting: true)
         }
         present(window)

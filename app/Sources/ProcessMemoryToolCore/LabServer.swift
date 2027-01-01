@@ -149,18 +149,19 @@ package final class LabServer: @unchecked Sendable {
             case .open:
                 // Now for a scan that runs, and once more behind the calls before this one, which may just start one.
                 work?.cancel(set: set)
-                reads.async { [work] in work?.cancel(set: set) }
+                reads.async { [work] in work?.cancel(set: set, isAgain: true) }
             case .new, .waiting, .leaving, .ended: break
             }
         case .call(let number, let call):
             guard state == .open, let work, calls.count < LabWire.mostOpen, calls.insert(number).inserted else { return finish(.broken) }
             useBegins()
+            let cancels = work.cancels      // #3617: one that comes while this call waits for its turn counts too
             let reply: @Sendable (LabReply?) -> Void = { [weak self] reply in self?.later { $0.answered(number, reply) } }
             // #3559: before anything else is looked at, so that no call for changing comes further.
             guard reach == .lab || call.isOnlyReading else { return answered(number, .refused(.onlyReading)) }
             guard let hand else {
                 guard reach == .onlyReading else { return finish(.broken) }
-                return reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
+                return reads.async { reply(try? work.answer(call, since: cancels)) }   // nil: the target is gone
             }
             switch call {
             case .askToChange: askToChange(number)
@@ -177,8 +178,8 @@ package final class LabServer: @unchecked Sendable {
                 guard let target, !LabBrakes.hold(target.path) else { return answered(number, .refused(.neverPaused)) }
                 hand.pause(mayChange, reply)
             case .goOn: hand.goOn(reply)
-            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths:
-                reads.async { reply(try? work.answer(call)) }   // nil: the target is gone
+            case .regions, .readMany, .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .modulesStamp, .modules, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts:
+                reads.async { reply(try? work.answer(call, since: cancels)) }   // nil: the target is gone
             }
         case .stop: leave(.stopped)
         case .ask, .opened, .reply, .news, .stopped, .failed: finish(.broken)

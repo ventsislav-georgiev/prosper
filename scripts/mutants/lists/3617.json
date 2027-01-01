@@ -1,0 +1,78 @@
+{
+  "entry": 3617,
+  "filter": "ProcessLabStartsTests",
+  "mutants": [
+    {
+      "name": "the-counter-adds-the-same-start-again",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "list.runs.union([run])",
+      "new": "list.runs.union([run, ProcessIdentity(pid: 1, startSeconds: list.runs.count, startMicroseconds: 0)])",
+      "filter": "ProcessLabStartsTests/testHowManyStartsAWayHeldIn",
+      "expect": "killed"
+    },
+    {
+      "name": "the-starts-go-with-the-program",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "if checked?.file == nil { checked = nil }",
+      "new": "(starts, checked) = ([], nil)",
+      "filter": "ProcessLabStartsTests/testTheStartsStayWhenTheProgramEndsAndGoWithForget",
+      "expect": "killed"
+    },
+    {
+      "name": "a-file-is-kept-after-forget",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "(starts, list, checked, program) = ([], nil, nil, nil)",
+      "new": "(list, checked) = (nil, nil)",
+      "filter": "ProcessLabStartsTests/testTheStartsStayWhenTheProgramEndsAndGoWithForget",
+      "expect": "killed"
+    },
+    {
+      "name": "an-access-that-only-reads-hands-over",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
+      "old": "guard owner == .lab else { return .failure(.onlyReading) }",
+      "new": "guard owner == .lab || owner == .inspector else { return .failure(.onlyReading) }",
+      "filter": "ProcessLabStartsTests/testAnAccessThatOnlyReadsHandsNothingOver",
+      "expect": "killed"
+    },
+    {
+      "name": "a-late-file-is-taken",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "let answer = await door.handMap(plan.address)\n        guard turn == mine else { return }",
+      "new": "let answer = await door.handMap(plan.address)",
+      "filter": "ProcessLabStartsTests/testAFileThatComesLateIsClosedAndChangesNothing",
+      "expect": "killed"
+    },
+    {
+      "name": "a-taking-cannot-be-cancelled",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "isClosed || cancelled != since",
+      "new": "isClosed",
+      "filter": "ProcessMemoryToolCheckTests/testACancelEndsATakingAndTheOldListStands",
+      "expect": "killed"
+    },
+    {
+      "name": "a-program-is-told-by-its-name",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "program?.path == session.program?.path",
+      "new": "program?.name == paths?.program",
+      "filter": "ProcessLabStartsTests/testAnotherProgramIsToldByItsPathAndNotByItsName",
+      "expect": "killed"
+    },
+    {
+      "name": "a-fifth-start-is-saved",
+      "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+      "old": "if starts.count >= Self.most, here == nil { return Self.mostWords }",
+      "new": "",
+      "filter": "ProcessLabStartsTests/testAFifthStartIsRefusedAndTheSameOneIsReplaced",
+      "expect": "killed"
+    },
+    {
+      "name": "the-tool-keeps-the-list-after-forget",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "(held, isTaken) = (nil, false)",
+      "new": "isTaken = false",
+      "filter": "ProcessMemoryToolCheckTests/testForgettingLetsGoOfTheListOfAStartAndOfWhatACheckMadeOfIt",
+      "expect": "killed"
+    }
+  ]
+}

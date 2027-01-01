@@ -46,11 +46,12 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
     /// How far the scan, the map or the search for paths or texts is; nil: none runs.
     var telling: LabNews? { map.news ?? paths.news ?? texts.news ?? sets.telling }
     /// #3600: `set` 0: whatever runs. Else the search of this set, and nothing when another one runs.
-    func cancel(set number: UInt32 = 0) {
+    /// `isAgain`: the same one once more, behind the calls that came before it. It ends no taking, which may have been asked for after it.
+    func cancel(set number: UInt32 = 0, isAgain: Bool = false) {
         sets.cancel(number)
         guard number == 0 else { return }
         map.cancel()
-        paths.cancel()
+        paths.cancel(isAgain: isAgain)
         texts.stop(keeps: true)
     }
     func clear() {
@@ -61,8 +62,11 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
         texts.clear()
     }
 
-    /// Throws only `.targetGone`.
-    func answer(_ call: LabCall) throws(ReadFault) -> LabReply {
+    /// #3617: how many came so far.
+    var cancels: Int { paths.cancels }
+
+    /// Throws only `.targetGone`. `since`: `cancels` when the call came; nil: now.
+    func answer(_ call: LabCall, since cancels: Int? = nil) throws(ReadFault) -> LabReply {
         switch call {
         case .regions(let filter, let from):
             do throws(ReadFault) {
@@ -188,7 +192,7 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
         case .takePaths(let handed):
             guard handed.isRight else { return .refused(.cannotTake) }
             if let no = paths.running { return .refused(no) }
-            return try listed { () throws(ProgramModuleFault) in try paths.take(handed, in: source) }
+            return try listed { () throws(ProgramModuleFault) in try paths.take(handed, in: source, since: cancels) }
         case .checkPaths(let address):
             if sets.isSearching { return .refused(.alreadyScanning) }
             if let other { return .refused(other) }
@@ -196,6 +200,9 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             // A broken pointer is 0, so paths through one would all "lead" there, and a wrong address would throw away every path.
             guard try source.isThere(address) else { return .refused(.notInMemory) }
             return paths.check(for: address, in: source, onNews: onScanEnd) ? .started : .refused(paths.running ?? .noPaths)
+        case .letGoStarts:
+            paths.letGoOfStarts()
+            return .forgotten
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }

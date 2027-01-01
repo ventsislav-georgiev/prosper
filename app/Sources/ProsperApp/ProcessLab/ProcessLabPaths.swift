@@ -43,6 +43,8 @@ final class ProcessLabPaths: ObservableObject {
     static let near = 500, mostCopied = 10_000, mostRows = 10_000_000
 
     let locale: Locale, goTo: ProcessLabGoTo
+    /// #3617: they stay when the program goes.
+    let starts: ProcessLabStarts
     @Published private(set) var stand = Stand.none
     /// Cleaned.
     @Published private(set) var program = ""
@@ -72,6 +74,8 @@ final class ProcessLabPaths: ObservableObject {
     private var used = ProcessLabPathsForm()
     /// To search for as soon as the map is there.
     private var pending: (target: UInt64, settings: PointerSearchSettings)?
+    /// #3617: who waits for the new map; told once whether there is one.
+    private var afterMap: (@MainActor (Bool) -> Void)?
     /// Steps of the search that runs, and whether the map that is there has the data of macOS' libraries.
     private var running = 0, hasApple = false, wantsApple = false
     /// The end of my search has not been told yet.
@@ -83,8 +87,9 @@ final class ProcessLabPaths: ObservableObject {
 
     init(session: ProcessLabSession, own: ProcessLabOwnNames, clock: ProcessLabClock = .live, memory: ProcessLabPathsMemory = ProcessLabPathsMemory()) {
         (self.session, self.own, self.clock, self.memory) = (session, own, clock, memory)
-        (locale, goTo) = (session.locale, ProcessLabGoTo(own, stays: true))
+        (locale, goTo, starts) = (session.locale, ProcessLabGoTo(own, stays: true), ProcessLabStarts(session))
         own.goToOfPaths = goTo
+        starts.attach(self)
         goTo.$text.removeDuplicates().sink { [weak self] in self?.asks($0) }.store(in: &watches)
         // All are told a moment before they stand there.
         for one in [session.$pointersMap.map { _ in () }.eraseToAnyPublisher(), session.$pointerPaths.map { _ in () }.eraseToAnyPublisher(), session.$state.map { _ in () }.eraseToAnyPublisher()] {
@@ -111,6 +116,7 @@ final class ProcessLabPaths: ObservableObject {
         program = name.isEmpty ? "Without a name" : name
         used = session.program.flatMap(memory.form) ?? ProcessLabPathsForm()
         form = used
+        starts.programBegan()
     }
 
     /// Nothing of a program stays when it is gone, but why it is.
@@ -126,7 +132,8 @@ final class ProcessLabPaths: ObservableObject {
         pressTurn += 1
         keeping?.cancel()
         copying?.cancel()
-        (pending, openProgram, made, hasApple, isFinding, note, keeping, copying) = (nil, nil, nil, false, false, nil, nil, nil)
+        (pending, afterMap, openProgram, made, hasApple, isFinding, note, keeping, copying) = (nil, nil, nil, nil, false, false, nil, nil, nil)
+        starts.programGone()
         if work != .none { work = .none }
         dropList()
         goTo.leave()
@@ -148,6 +155,7 @@ final class ProcessLabPaths: ObservableObject {
     func close() {
         isVisible = false
         watches = []
+        starts.close()
         forget()
         stand = .none
     }
@@ -157,6 +165,7 @@ final class ProcessLabPaths: ObservableObject {
         asks(goTo.text)
         keepTime()
         if isVisible { again() }
+        starts.look()
     } } }
     private func asks(_ text: String) { own.set(.paths, isVisible: isVisible && !text.allSatisfy(\.isWhitespace)) }
 
@@ -167,7 +176,7 @@ final class ProcessLabPaths: ObservableObject {
     /// Why Search is grey; nil: it is not.
     var whyNotSearch: String? {
         if stand != .open { return "Open a program first" }
-        if isBusy { return "A search runs already" }
+        if isBusy || starts.isBusy { return "A search runs already" }
         if goTo.text.allSatisfy(\.isWhitespace) { return "Type the address first" }
         if goTo.isWrong { return goTo.said }
         return read.wrong.isEmpty ? nil : "Something in the options is wrong"
@@ -206,21 +215,47 @@ final class ProcessLabPaths: ObservableObject {
 
     /// Without a search: the list stays until the next one.
     func newMap() {
-        guard stand == .open, !isBusy else { return }
+        guard stand == .open, !isBusy, !starts.isBusy else { return }
         (pending, note, trouble) = (nil, nil, nil)
         makeMap()
     }
 
-    private func makeMap() {
-        wantsApple = form.inApple
+    /// #3617: where the field leads now; nil: nowhere, and the field says why. Not told when another press or program came meanwhile.
+    func workOut(_ then: @escaping @MainActor (UInt64?) -> Void) {
+        pressTurn += 1
+        let mine = pressTurn
+        var found: UInt64?
+        goTo.onGo = { found = $0 }
+        Task { [weak self, goTo] in
+            await goTo.enter()
+            if let self, pressTurn == mine { then(found) }
+        }
+    }
+    /// #3617: a new map, with the data of macOS' libraries or without.
+    func makeMap(inApple: Bool, then: @escaping @MainActor (Bool) -> Void) {
+        guard stand == .open, !isBusy else { return then(false) }
+        (pending, note, trouble, afterMap) = (nil, nil, nil, then)
+        makeMap(inApple)
+    }
+    /// #3617: whether the tool has a map that can be searched.
+    func hasMap(inApple: Bool) -> Bool { if case .there = session.pointersMap { hasApple || !inApple } else { false } }
+    private func mapEnded(_ isThere: Bool) {
+        let then = afterMap
+        afterMap = nil
+        then?(isThere)
+    }
+
+    private func makeMap(_ inApple: Bool? = nil) {
+        wantsApple = inApple ?? form.inApple
         session.makeMap(MemoryMapWish(systemLibraries: wantsApple))
         followMap()
     }
 
-    private func find(_ address: UInt64, _ settings: PointerSearchSettings) {
+    /// #3617: `starts`: the numbers of those the tool took.
+    func find(_ address: UInt64, _ settings: PointerSearchSettings, starts: [Int] = []) {
         (running, isFinding) = (settings.depth, true)
         dropList()
-        session.findPaths(to: address, settings)
+        session.findPaths(to: address, settings, starts: starts)
         followPaths()
     }
 
@@ -235,16 +270,19 @@ final class ProcessLabPaths: ObservableObject {
             if made == nil, !wasRefused { hasApple = wantsApple }
             if made?.map != map || made?.at != session.mapMadeAt { made = (map, session.mapMadeAt) }
             if case .map = work { work = .none }
+            mapEnded(!wasRefused)
             guard let next = pending else { break }
             pending = nil
             // The old map stands there again: the refusal is what the press came to.
             if !wasRefused { return find(next.target, next.settings) }
         case .failed(let why):
             (made, pending) = (nil, nil)
+            defer { mapEnded(false) }
             if case .map = work { work = .none }
             trouble = why
         case .none:
             (made, pending) = (nil, nil)
+            defer { mapEnded(false) }
             if case .map = work { work = .none }
         }
         if let no = session.pointersNo { note = no }
@@ -259,20 +297,33 @@ final class ProcessLabPaths: ObservableObject {
         case .asks(let question): set(.asks(question))
         case .failed(let why):
             set(.none)
+            let wasFinding = isFinding
             if isFinding { trouble = why }
             isFinding = false
+            if wasFinding { starts.searchEnded(.failed) }
         case .there(let new):
             set(.none)
+            let wasFinding = isFinding, wasRefused = session.pointersNo != nil
             isFinding = false
             guard found == nil else { break }
             if session.pointersNo == nil { depth = running }
             relist()
             found = new
+            if wasFinding { starts.searchEnded(wasRefused ? .refused : .found(new)) }
         }
         if let no = session.pointersNo { note = no }
     }
 
-    func cancel() {
+    /// #3617: the tool has another list: one of an earlier start, or what a check left of it.
+    func showOther(_ new: MemoryPathsFound, depth: Int) {
+        running = depth
+        dropList()
+        followPaths()
+    }
+    func dropShown() { dropList() }
+
+    func cancel() { if starts.isBusy { starts.cancel() } else { cancelWork() } }
+    func cancelWork() {
         switch work {
         case .none: break
         case .map:

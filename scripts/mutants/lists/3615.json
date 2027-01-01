@@ -13,8 +13,8 @@
     {
       "name": "a-start-is-held-on-after-a-cancel",
       "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
-      "old": "        starts.letGo()",
-      "new": "        if !search.isCancelled { starts.letGo() }",
+      "old": "        search.isOver()\n        starts.letGo()",
+      "new": "        search.isOver()\n        if !search.isCancelled { starts.letGo() }",
       "filter": "ProcessMemoryToolStartsTests/testACancelWhileItComparesIsHeardAndSoIsTheEnd",
       "expect": "killed"
     },

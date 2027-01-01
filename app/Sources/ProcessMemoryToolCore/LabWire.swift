@@ -45,7 +45,8 @@ package enum LabWire {
     /// 17, #3614: the open file of a map or of a list of paths, which goes along with the first byte of its frame.
     /// 18, #3615: a saved start that goes to the tool with its open file, the starts a search for paths compares with, and what its end says of them.
     /// 19, #3616: a list of paths that goes back to a tool with its open file, and the check of the list that is there.
-    package static let version: UInt8 = 19
+    /// 20, #3617: all of saved starts that is there goes: letGoStarts.
+    package static let version: UInt8 = 20
     /// #3615: saved starts at a time, and the highest number of one.
     package static let mostStarts = PointerComparison.mostMaps
     /// Of one search: no more are kept at a time (ScanShelf).
@@ -154,6 +155,7 @@ package enum LabWire {
         case .takeStart(let number, let address, let handed): [27] + bytes(number) + bytes(address) + bytes(handed.size)
         case .takePaths(let handed): [28] + bytes(handed.size)
         case .checkPaths(let address): [29] + bytes(address)
+        case .letGoStarts: [30]
         }
     }
 
@@ -635,6 +637,7 @@ private struct LabParts: SizesOnly {
         case 27: return .takeStart(try number(UInt32.self), address: try number(UInt64.self), try handed())
         case 28: return .takePaths(try handed())
         case 29: return .checkPaths(try number(UInt64.self))
+        case 30: return .letGoStarts
         default: throw .payload
         }
     }

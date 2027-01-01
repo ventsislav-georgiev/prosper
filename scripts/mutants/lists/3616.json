@@ -61,8 +61,8 @@
     {
       "name": "it-can-be-asked-when-only-reading",
       "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
-      "old": ".handMap, .handPaths, .takeStart, .takePaths, .checkPaths: false",
-      "new": ".handMap, .handPaths, .takeStart, .takePaths: false\n        case .checkPaths: true",
+      "old": ".handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts: false",
+      "new": ".handMap, .handPaths, .takeStart, .takePaths, .letGoStarts: false\n        case .checkPaths: true",
       "filter": "ProcessMemoryToolCheckTests/testTheWordsAndTheFileOfTheCalls",
       "expect": "killed"
     }

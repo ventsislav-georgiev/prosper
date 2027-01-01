@@ -5,7 +5,20 @@ import Foundation
 import XCTest
 
 /// #3396: a made-up tool. It answers when the test says so. Used on the main thread only.
-final class LabMadeUpTool: MemoryTool, @unchecked Sendable {
+final class LabMadeUpTool: MemoryStartsTool, @unchecked Sendable {
+    /// #3617: what was asked about files of saved starts, in its order; of a file its size. Each waits for `give` or `tell`, letting go for nobody.
+    enum StartsAsk: Equatable { case map(UInt64), paths, start(Int, UInt64, UInt64), list(UInt64), letGo }
+    typealias FileAnswer = Result<any MemoryStartFile, MemoryNo>
+    private(set) var startsAsked: [StartsAsk] = []
+    private(set) var givers: [@Sendable (FileAnswer) -> Void] = [], tellers: [@Sendable (Answer) -> Void] = []
+    func handMap(_ address: UInt64, _ answer: @escaping @Sendable (FileAnswer) -> Void) { startsAsked.append(.map(address)); givers.append(answer) }
+    func handPaths(_ answer: @escaping @Sendable (FileAnswer) -> Void) { startsAsked.append(.paths); givers.append(answer) }
+    func takeStart(_ number: Int, address: UInt64, _ file: any MemoryStartFile, _ answer: @escaping @Sendable (Answer) -> Void) { startsAsked.append(.start(number, address, file.size)); tellers.append(answer) }
+    func takePaths(_ file: any MemoryStartFile, _ answer: @escaping @Sendable (Answer) -> Void) { startsAsked.append(.list(file.size)); tellers.append(answer) }
+    func letGoStarts(_ answer: @escaping @Sendable (Answer) -> Void) { startsAsked.append(.letGo); answer(.success(.forgotten)) }
+    func give(_ answer: FileAnswer) { if !givers.isEmpty { givers.removeFirst()(answer) } }
+    func tell(_ answer: Answer) { if !tellers.isEmpty { tellers.removeFirst()(answer) } }
+
     typealias Answer = Result<MemoryAnswer, MemoryNo>
     /// #3601: of each cancel, whose search. nil: whatever runs.
     private(set) var cancels: [Int?] = []

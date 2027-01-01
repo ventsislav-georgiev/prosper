@@ -143,6 +143,18 @@ final class ProcessLabSession: ObservableObject {
     /// #3497: why the last press for a map or for paths did nothing while what was there before stays; and when the map was made.
     @Published private(set) var pointersNo: String?
     private(set) var mapMadeAt: Date?
+    /// #3617: the last map was not made for want of free space.
+    private(set) var mapWasFull = false
+    /// #3617: the way of the files of saved starts to the tool and back: ProcessLabSessionStarts.
+    let startsDoor = ProcessLabStartsDoor()
+    /// The tool for them, and its turn. nil: no program is open, or this tool has no way for such files.
+    var startsTool: (tool: any MemoryStartsTool, turn: Int)? { state == .open ? (tool as? any MemoryStartsTool).map { ($0, turn) } : nil }
+    func isStill(_ turn: Int) -> Bool { self.turn == turn }
+    /// The tool has another list of paths now than the last search found; nil: none.
+    func hasOtherPaths(_ found: MemoryPathsFound?) {
+        pathsTurn += 1
+        (pointersNo, pointerPaths) = (nil, found.map(PointerPaths.there) ?? .none)
+    }
     /// Goes up with each search for paths: a page of those before it does not count.
     private var pathsTurn = 0
     /// #3451
@@ -237,6 +249,7 @@ final class ProcessLabSession: ObservableObject {
         pause.disagree = { [weak self] in self?.disagree() }
         pause.mayPause = { [weak self] in self?.state == .open && self?.changing == .yes }
         pause.pid = { [weak self] in self?.program?.id.pid }
+        startsDoor.session = self
         follow()
     }
 
@@ -525,6 +538,7 @@ final class ProcessLabSession: ObservableObject {
         if pointersMap != .none { pointersMap = .none }
         (pointersNo, mapMadeAt) = (nil, nil)
         if pointerPaths != .none { pointerPaths = .none }
+        startsDoor.drop()
         changes.forget()
         (afterTexts, textsNumber) = (nil, nil)
         (firstLook, atFirstLook) = (nil, [])
@@ -975,7 +989,7 @@ final class ProcessLabSession: ObservableObject {
         if isFinding { return refuseMap(MemoryNo.pathsRun.words ?? Self.noMap, pointersMap) }
         if isLookingForTexts { return refuseMap(MemoryNo.textsRun.words ?? Self.noMap, pointersMap) }
         let before = pointersMap
-        pointersMap = .running(nil)
+        (mapWasFull, pointersMap) = (false, .running(nil))
         ask(.makeMap(wish)) { session, answer in
             switch answer {
             case .success(.started), .failure(.over): break
@@ -1005,7 +1019,8 @@ final class ProcessLabSession: ObservableObject {
 
     /// #3478: has the tool search the map that is there for the ways to this address; the paths before go. One long job at a time: after a
     /// refusal those that are there stay.
-    func findPaths(to target: UInt64, _ settings: PointerSearchSettings = PointerSearchSettings()) {
+    /// #3617: `starts`: the numbers of those the tool took before.
+    func findPaths(to target: UInt64, _ settings: PointerSearchSettings = PointerSearchSettings(), starts: [Int] = []) {
         guard state == .open, !isFinding else { return }
         pointersNo = nil
         let before = pointerPaths, wish = MemoryPathsWish(target: target, settings: settings)
@@ -1017,7 +1032,7 @@ final class ProcessLabSession: ObservableObject {
         // Now, not with the answer: a short search may be done before that comes.
         pathsTurn += 1
         pointerPaths = .running(nil)
-        ask(.findPaths(wish)) { session, answer in
+        ask(.findPaths(wish, starts: starts)) { session, answer in
             switch answer {
             case .success(.started), .failure(.over): break
             case .success: session.disagree()
@@ -1172,7 +1187,7 @@ final class ProcessLabSession: ObservableObject {
     }
 
     /// The panel shows other hits than the tool holds. Nothing can be said of either any more.
-    private func disagree() { end(MemoryOver(.broken, "Prosper lost track of this search, so the program was closed. Open it again to go on.")) }
+    func disagree() { end(MemoryOver(.broken, "Prosper lost track of this search, so the program was closed. Open it again to go on.")) }
 
     private func hear(_ news: MemoryNews, _ from: Int) {
         if case .over = news { leaving[from] = nil }
@@ -1216,12 +1231,12 @@ final class ProcessLabSession: ObservableObject {
             onLetGo(id, why)
         case .mapProgress(let now): if isMapping { pointersMap = .running(now) }
         case .mapMade(let made): if isMapping { (mapMadeAt, pointersMap) = (now(), .there(made)) }
-        case .mapStopped(let why): if isMapping { pointersMap = why.map(PointersMap.failed) ?? .none }
+        case .mapStopped(let why, let isFull): if isMapping { (mapWasFull, pointersMap) = (isFull, why.map(PointersMap.failed) ?? .none) }
         case .pathsProgress(let now): if case .running = pointerPaths { pointerPaths = .running(now) }
         case .pathsAsk(let question): if isFinding { pointerPaths = .asks(question) }
         case .pathsFound(let found): if isFinding { pointerPaths = .there(found) }
         case .pathsStopped(let why, _): if isFinding { pointerPaths = .failed(why) }
-        case .checkProgress, .pathsChecked, .checkStopped: break   // #3616: nothing here asks for a check yet
+        case .checkProgress, .pathsChecked, .checkStopped: startsDoor.hear(news)
         case .textsProgress, .textsFound, .textsStopped: hearTexts(news)
         case .over(let over):
             tool = nil   // it has ended by itself
@@ -1363,7 +1378,7 @@ final class ProcessLabSession: ObservableObject {
     }
 
     /// Unlike `ask` this always comes back: whoever waits is let go with the tool, which answers every question before it ends.
-    private func reply(_ question: MemoryAsk) async -> Result<MemoryAnswer, MemoryNo>? {
+    func reply(_ question: MemoryAsk) async -> Result<MemoryAnswer, MemoryNo>? {
         guard let tool else { return nil }
         let mine = turn, answer = await withCheckedContinuation { waiting in tool.ask(question) { waiting.resume(returning: $0) } }
         return mine == turn ? answer : nil

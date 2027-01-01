@@ -247,7 +247,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         case (.modules(let from), .modules(let page)): page.fits(from: Int(from))
         case (.paths(let from, let count, let bytes), .paths(let page)): page.fits(from: Int(clamping: from), count: Int(count), bytes: Int(bytes))
         case (.texts(let number, let from, let count), .texts(let page)): page.fits(number: number, from: Int(clamping: from), count: Int(count))
-        case (.takeStart, .startTaken), (.takePaths, .pathsTaken), (.checkPaths, .started): true
+        case (.takeStart, .startTaken), (.takePaths, .pathsTaken), (.checkPaths, .started), (.letGoStarts, .forgotten): true
         case (.handMap, .handed(let got)), (.handPaths, .handed(let got)): got.isRight   // #3614: else its file is closed with the end
         default: false   // the compiler cannot go through all pairs any more; one that is missing above ends the tool
         }

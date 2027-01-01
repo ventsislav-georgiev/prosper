@@ -26,12 +26,14 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
         var more = 0
         /// Where those begin in the data.
         var from: UInt64 = 0x400
+        /// How long the data is.
+        var pages: UInt64 = 2
 
         func write(_ folder: URL) throws -> URL {
             let page = ProcessMemoryToolCheckTests.page, start: UInt64 = 0x1_4000_0000
             func library(_ name: String, _ path: String, _ start: UInt64, _ uuid: UUID? = nil, isProgram: Bool = false) -> PointerMapLibrary {
                 var segments = [PointerMapSegment(name: "__TEXT", start: start, length: page, access: [.read, .run])]
-                if isProgram { segments.append(PointerMapSegment(name: "__DATA", start: start + page, length: 2 * page, access: [.read, .write])) }
+                if isProgram { segments.append(PointerMapSegment(name: "__DATA", start: start + page, length: pages * page, access: [.read, .write])) }
                 return PointerMapLibrary(entry: .init(name: name, path: path, start: start, size: page, isProgram: isProgram), uuid: uuid, isApple: false, segments: segments)
             }
             let writer = try PointerMapRig.writer(folder.appendingPathComponent("\(UUID().uuidString).map"), mask: PointerMapSettings.addressBits)
@@ -40,7 +42,7 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
             try second.add([PointerPair(place: start + page, value: start + page)])
             try second.finish(libraries: [library("Secret", path, start, uuid, isProgram: true), library("libOwn.dylib", ProcessMemoryToolCheckTests.own, start + 0x1000_0000),
                                           library("libGone.dylib", ProcessMemoryToolCheckTests.gone, start + 0x2000_0000)],
-                              regions: [.init(start: start + page, length: 2 * page, tag: .other, access: [.read, .write])], names: [])
+                              regions: [.init(start: start + page, length: pages * page, tag: .other, access: [.read, .write])], names: [])
             func way(_ library: Int, _ offset: UInt64, _ offsets: [Int64]) -> PointerPath { PointerPath(start: PointerMapSpot(library: library, segment: library == 0 ? 1 : 0, offset: offset), offsets: offsets) }
             var all = Tool.known.map { way(0, $0.distance - page, $0.offsets) } + [way(1, 0x200, [0x20]), way(0, 0x48, [0x10]), way(2, 0x100, [8])]
             if let only { all = only.map { all[$0] } }
@@ -343,13 +345,13 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
 
     func testTheWordsAndTheFileOfTheCalls() throws {
         let handed = try LabHanded.madeUp(tempDir(), [UInt8](repeating: 7, count: 211)), taking = LabWire.frame(.call(7, .takePaths(handed)))
-        XCTAssertEqual(taking, [0, 0, 0, 15, 19, 5, 0, 0, 0, 7, 28, 0, 0, 0, 0, 0, 0, 0, 211])
-        XCTAssertEqual(LabWire.frame(.call(7, .checkPaths(0x0102030405060708))), [0, 0, 0, 15, 19, 5, 0, 0, 0, 7, 29, 1, 2, 3, 4, 5, 6, 7, 8])
-        XCTAssertEqual(LabWire.frame(.reply(1, .pathsTaken(count: 258, depth: 5))), [0, 0, 0, 16, 19, 6, 0, 0, 0, 1, 21, 0, 0, 0, 0, 0, 0, 1, 2, 5])
+        XCTAssertEqual(taking, [0, 0, 0, 15, 20, 5, 0, 0, 0, 7, 28, 0, 0, 0, 0, 0, 0, 0, 211])
+        XCTAssertEqual(LabWire.frame(.call(7, .checkPaths(0x0102030405060708))), [0, 0, 0, 15, 20, 5, 0, 0, 0, 7, 29, 1, 2, 3, 4, 5, 6, 7, 8])
+        XCTAssertEqual(LabWire.frame(.reply(1, .pathsTaken(count: 258, depth: 5))), [0, 0, 0, 16, 20, 6, 0, 0, 0, 1, 21, 0, 0, 0, 0, 0, 0, 1, 2, 5])
         let eight = { (number: UInt8) -> [UInt8] in [0, 0, 0, 0, 0, 0, 0, number] }
-        XCTAssertEqual(LabWire.frame(.news(.checkProgress(MemoryPathsCheckProgress(done: 2, all: 3, kept: 1)))), [0, 0, 0, 27, 19, 7, 18] + eight(2) + eight(3) + eight(1))
-        XCTAssertEqual(LabWire.frame(.news(Self.checked(3, 2, missing: 1, changed: 4))), [0, 0, 0, 27, 19, 7, 19] + eight(3) + eight(2) + [0, 0, 0, 1, 0, 0, 0, 4])
-        XCTAssertEqual(LabWire.frame(.news(.checkStopped(.freeSpace, limit: 9))), [0, 0, 0, 12, 19, 7, 20, 2] + eight(9))
+        XCTAssertEqual(LabWire.frame(.news(.checkProgress(MemoryPathsCheckProgress(done: 2, all: 3, kept: 1)))), [0, 0, 0, 27, 20, 7, 18] + eight(2) + eight(3) + eight(1))
+        XCTAssertEqual(LabWire.frame(.news(Self.checked(3, 2, missing: 1, changed: 4))), [0, 0, 0, 27, 20, 7, 19] + eight(3) + eight(2) + [0, 0, 0, 1, 0, 0, 0, 4])
+        XCTAssertEqual(LabWire.frame(.news(.checkStopped(.freeSpace, limit: 9))), [0, 0, 0, 12, 20, 7, 20, 2] + eight(9))
         XCTAssertEqual([LabNo.checkRuns, .notInMemory].map(\.rawValue), [39, 40])
         for call in [LabCall.takePaths(handed), .checkPaths(1)] {
             XCTAssertFalse(call.isOnlyReading, "\(call)")
@@ -437,5 +439,97 @@ final class ProcessMemoryToolCheckTests: XCTestCase {
 
         let now = MemoryPathsCheckProgress(done: 2, all: 3, kept: 1), checked = MemoryPathsChecked(before: 3, kept: 2, missing: 1, changed: 1)
         XCTAssertEqual([LabNews.checkProgress(now), .pathsChecked(checked), .checkStopped(.freeSpace, limit: 5)].map { MemoryNews(.news($0)) }, [.checkProgress(now), .pathsChecked(checked), .checkStopped(.freeSpace, limit: 5)])
+    }
+
+    // MARK: #3617: a cancel of a taking, and forgetting
+
+    func testACancelEndsATakingAndTheOldListStands() throws {
+        let rig = try rig(), target = rig.program.target
+        XCTAssertEqual(try take(Old(), rig), .pathsTaken(count: 8, depth: UInt8(PointerSearchSettings().depth)))
+        let list = try XCTUnwrap(rig.work.paths.found), stop = ReadStop(), armed = Shared(true), size: UInt64
+        do {
+            let other = try Old(more: 20).handed(tempDir()), answer = Shared<LabReply?>(nil), isDone = DispatchSemaphore(value: 0), work = rig.work
+            size = other.size
+            target.onRead = { _ in if armed.change({ defer { $0 = false }; return $0 }) { stop.hold() } }
+            DispatchQueue.global().async {
+                answer.value = try? work.answer(.takePaths(other))
+                isDone.signal()
+            }
+            XCTAssertTrue(stop.waitUntilHeld())
+            rig.work.cancel()
+            stop.letGo()
+            XCTAssertEqual(isDone.wait(timeout: .now() + 60), .success)
+            XCTAssertEqual(answer.value, .refused(.cannotTake))
+            XCTAssertTrue(rig.work.paths.found === list)
+            XCTAssertEqual(open(size), 1, "this row's own, and no clone")
+
+            // One that came while the call waited for its turn; the same cancel once more behind it does not count again.
+            var since = rig.work.cancels
+            rig.work.cancel()
+            XCTAssertEqual(try rig.work.answer(.takePaths(other), since: since), .refused(.cannotTake))
+            since = rig.work.cancels
+            rig.work.cancel(isAgain: true)
+            rig.work.cancel(set: 3)
+            XCTAssertEqual(try rig.work.answer(.takePaths(other), since: since), .pathsTaken(count: 28, depth: UInt8(PointerSearchSettings().depth)))
+        }
+        XCTAssertEqual(open(size), 1, "the clone")
+        XCTAssertEqual(rig.names(), [])
+    }
+
+    func testTheOrderOfALongListHearsACancel() throws {
+        let rig = try rig()
+        XCTAssertEqual(try take(Old(only: [], more: 70_000, from: 0, pages: 64), rig), .pathsTaken(count: 70_000, depth: UInt8(PointerSearchSettings().depth)))
+        let results = try XCTUnwrap(rig.work.paths.found).results
+        // It is asked once for each 4096 rows that are read, and from then on while it sorts.
+        for last in [0, 17, 18] {
+            var asked = 0
+            XCTAssertTrue(PointerPathsHeld(results, in: [], isCancelled: { asked += 1; return asked > last }) == nil, "\(last)")
+            XCTAssertEqual(asked, last + 1)
+        }
+        XCTAssertEqual(PointerPathsHeld(results, in: [], isCancelled: { false })?.count, 70_000)
+    }
+
+    func testForgettingLetsGoOfTheListOfAStartAndOfWhatACheckMadeOfIt() throws {
+        let rig = try rig(), size = Shared<UInt64>(0)
+        func taken(_ more: Int) throws {
+            let old = try Old(more: more).handed(tempDir())
+            size.value = old.size
+            XCTAssertEqual(try rig.work.answer(.takePaths(old)), .pathsTaken(count: UInt64(8 + more), depth: UInt8(PointerSearchSettings().depth)))
+        }
+        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten, "nothing is there")
+        try taken(31)
+        XCTAssertEqual(open(size.value), 1)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+        XCTAssertTrue(rig.work.paths.found == nil)
+        XCTAssertEqual(open(size.value), 0)
+
+        try taken(32)
+        XCTAssertEqual(try check(rig), .started)
+        XCTAssertEqual(rig.next(), Self.checked(40, 6))
+        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+        XCTAssertTrue(rig.work.paths.found == nil, "what a check made of it")
+
+        // While the check runs, also when its list is whole already.
+        for moment in [Moment.begins, .isWhole] {
+            try taken(33)
+            let stop = hold(rig, at: moment)
+            XCTAssertEqual(try check(rig), .started)
+            XCTAssertTrue(stop.waitUntilHeld())
+            XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+            stop.letGo()
+            XCTAssertEqual(rig.next(), .checkStopped(.cancelled, limit: 0), "\(moment)")
+            XCTAssertTrue(rig.work.paths.found == nil, "\(moment)")
+            XCTAssertEqual(open(size.value), 0)
+            (rig.work.paths.onChecking, rig.work.paths.onChecked) = ({}, {})
+        }
+        XCTAssertEqual(rig.names(), [])
+
+        // A list of a search of this start is nobody else's, and a check of it neither.
+        try rig.makeMap()
+        XCTAssertEqual(try rig.work.answer(.pathsStart(Tool.wish(1_000_000))), .started)
+        XCTAssertTrue(rig.next() != nil)
+        let own = try XCTUnwrap(rig.work.paths.found)
+        XCTAssertEqual(try rig.work.answer(.letGoStarts), .forgotten)
+        XCTAssertTrue(rig.work.paths.found === own)
     }
 }

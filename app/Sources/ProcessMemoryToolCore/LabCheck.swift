@@ -60,7 +60,8 @@ final class LabCheck: @unchecked Sendable {   // all that changes under `lock`
         switch job.run() {
         case .done(let done):
             guard let results = try? room.openPaths(file) else { return .stopped(.file, limit: 0) }
-            return .done(PointerPathsHeld(results, in: ground.libraries),
+            guard let held = PointerPathsHeld(results, in: ground.libraries, isCancelled: { [self] in isCancelled }) else { return .stopped(.cancelled, limit: 0) }
+            return .done(held,
                          MemoryPathsChecked(before: UInt64(clamping: done.before), kept: UInt64(clamping: done.kept), missing: UInt32(clamping: done.missing.count), changed: UInt32(clamping: done.changed.count)))
         case .stopped(.cancelled): return .stopped(.cancelled, limit: 0)
         case .stopped(.targetGone): return .stopped(.programEnded, limit: 0)
@@ -83,6 +84,7 @@ final class LabCheck: @unchecked Sendable {   // all that changes under `lock`
         guard let ground = try source.ground(for: results, isCancelled: isCancelled) else { return .failure(No(why: .unreadable)) }
         guard results.isOf(ground.program) else { return .failure(No(why: .otherProgram)) }
         guard (try? results.check(isCancelled: isCancelled)) != nil else { return .failure(No(why: .cannotTake)) }
-        return .success(PointerPathsHeld(results, in: ground.libraries))
+        guard let held = PointerPathsHeld(results, in: ground.libraries, isCancelled: isCancelled) else { return .failure(No(why: .cannotTake)) }
+        return .success(held)
     }
 }

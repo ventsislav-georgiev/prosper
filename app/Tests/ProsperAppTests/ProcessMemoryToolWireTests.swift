@@ -105,7 +105,7 @@ final class ProcessMemoryToolWireTests: XCTestCase {
             .call(34, .handMap(0x0102030405060708)), .reply(35, .refused(.cannotHand)),
             .call(36, .pathsStart(MemoryPathsWish(target: 7), starts: [1, 2])), .reply(37, .startTaken(isOtherBuild: true)), .news(.pathsStopped(.otherMask, limit: 2)),
             // #3616
-            .call(38, .checkPaths(0x0102030405060708)), .reply(39, .pathsTaken(count: 5, depth: 4)), .news(.pathsChecked(MemoryPathsChecked(before: 5, kept: 4, missing: 1))), .news(.checkStopped(.freeSpace, limit: 5)),
+            .call(38, .checkPaths(0x0102030405060708)), .call(40, .letGoStarts), .reply(39, .pathsTaken(count: 5, depth: 4)), .news(.pathsChecked(MemoryPathsChecked(before: 5, kept: 4, missing: 1))), .news(.checkStopped(.freeSpace, limit: 5)),
             .call(16, .pause), .call(17, .goOn), .reply(18, .paused(true)), .reply(19, .paused(false)), .reply(20, .refused(.neverPaused)),
             .call(21, .mapStart(MemoryMapWish(step: 4, mappedFiles: true))), .reply(22, .refused(.mapRuns)), .news(.mapStopped(.freeSpace, limit: 5)),
             .news(.mapProgress(MemoryMapProgress(done: 5, all: 9, pointers: 3))), .news(.mapMade(MemoryMapMade(pointers: 5, size: 1 << 40, hasGaps: true, hasLoaded: false))),

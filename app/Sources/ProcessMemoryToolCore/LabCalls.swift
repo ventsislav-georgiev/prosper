@@ -202,18 +202,21 @@ package enum LabCall: Equatable, Sendable {
     /// As `results`: the texts of the start with this number, each read now.
     case texts(number: UInt32, from: UInt64, count: UInt16)
     /// #3614: the open file of the map that is there, when this address lies in it, or of the list of paths that is there. Nothing is made for
-    /// it, and both stay as they are. Nothing in the app asks yet, and no MemoryAsk does: no script, no agent and no ctl has a way here.
+    /// it, and both stay as they are. Only the window of the paths asks (#3617), and no MemoryAsk does: no script, no agent and no ctl has a way here.
     case handMap(UInt64), handPaths
     /// #3615: the open file of a map that an earlier tool made of an earlier start of this program, and the address the value had then, for the next
     /// search for paths. Its number is from 1 to LabWire.mostStarts; the one that has it already goes. The file goes with the first byte of the
-    /// frame. Nothing in the app calls it yet, and no MemoryAsk does.
+    /// frame. No MemoryAsk does this.
     case takeStart(UInt32, address: UInt64, LabHanded)
     /// #3616: the open file of a list of paths of an earlier start of this program. It takes the place of the list that is there, each path followed
-    /// in the program as it runs now. As with `takeStart`, nothing in the app calls it yet, and no MemoryAsk does.
+    /// in the program as it runs now. As with `takeStart`, no MemoryAsk does this. A `cancel` that comes after it ends it (#3617).
     case takePaths(LabHanded)
     /// Keeps the paths of the list that lead to this address now, as a new list. The end comes as LabNews.pathsChecked or checkStopped; `cancel` ends
     /// it, and then, as after any other stop, the list is as it was. It never asks at a limit.
     case checkPaths(UInt64)
+    /// #3617: the person forgets the saved starts: those that are held here go, and the list of paths when it was taken from one or a check made it of
+    /// such a list. What works on them ends and says so. The answer is `forgotten`, also when there was nothing.
+    case letGoStarts
 
     /// #3559: what a tool that was started as only reading answers; any other call is refused. A list of what is allowed, without a default: a
     /// new call does not compile until somebody decides.
@@ -221,7 +224,7 @@ package enum LabCall: Equatable, Sendable {
         switch self {
         case .regions, .readMany, .textsStart, .textsStop, .texts: true
         case .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn,
-             .mapStart, .pathsStart, .pathsAnswer, .paths, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths: false
+             .mapStart, .pathsStart, .pathsAnswer, .paths, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts: false
         }
     }
 
@@ -229,7 +232,7 @@ package enum LabCall: Equatable, Sendable {
     package var fits: Bool {
         switch self {
         case .scanUndo(let set), .forget(let set), .dropSet(let set): set != 0
-        case .regions, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop, .handMap, .handPaths, .takePaths, .checkPaths: true
+        case .regions, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop, .handMap, .handPaths, .takePaths, .checkPaths, .letGoStarts: true
         case .textsStart(let wish): wish.typed.utf8.count <= LabWire.longestFilter
         case .texts(_, _, let count): (1...MemoryTextsPage.most).contains(Int(count))
         case .pathsStart(let wish, let starts):
@@ -257,7 +260,7 @@ package enum LabCall: Equatable, Sendable {
         case .mapStart(let wish): wish.makesSense
         case .pathsStart(let wish, _): wish.makesSense
         case .textsStart(let wish): wish.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths: true
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths, .letGoStarts: true
         }
     }
 }

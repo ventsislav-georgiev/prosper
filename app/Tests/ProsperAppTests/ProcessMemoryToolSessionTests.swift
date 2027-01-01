@@ -80,7 +80,7 @@ final class ProcessMemoryToolSessionTests: XCTestCase {
         for step in [0, 1, 5, 16, 300, -8] { XCTAssertEqual(no(.makeMap(MemoryMapWish(step: step))), .scan(.badStep), "\(step)") }
         XCTAssertEqual([LabNews.mapProgress(far), .mapMade(made)].map { MemoryNews(.news($0)) }, [.mapProgress(far), .mapMade(made)])
         for why in MemoryMapStop.allCases {
-            guard case .mapStopped(let words) = MemoryNews(.news(.mapStopped(why, limit: .max))) else { return XCTFail("\(why)") }
+            guard case .mapStopped(let words, _) = MemoryNews(.news(.mapStopped(why, limit: .max))) else { return XCTFail("\(why)") }
             XCTAssertEqual(words?.hasSuffix("."), why == .cancelled ? nil : true, "\(why)")
         }
         // #3478: the paths in it.

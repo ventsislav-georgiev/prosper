@@ -81,13 +81,13 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
     private func size(_ message: LabMessage?) -> UInt64? { if case .reply(_, .handed(let handed))? = message { handed.size } else { nil } }
 
     /// The bytes of an answer with a file; the file itself is not in them.
-    private func frame(_ size: Int, number: UInt8 = 1) -> [UInt8] { [0, 0, 0, 15, 19, 6, 0, 0, 0, number, 19, 0, 0, 0, 0, 0, 0, 0, UInt8(size)] }
+    private func frame(_ size: Int, number: UInt8 = 1) -> [UInt8] { [0, 0, 0, 15, 20, 6, 0, 0, 0, number, 19, 0, 0, 0, 0, 0, 0, 0, UInt8(size)] }
 
     // MARK: the words
 
     func testTheWordsOnTheWire() throws {
-        XCTAssertEqual(LabWire.frame(.call(7, .handMap(0x0102030405060708))), [0, 0, 0, 15, 19, 5, 0, 0, 0, 7, 25, 1, 2, 3, 4, 5, 6, 7, 8])
-        XCTAssertEqual(LabWire.frame(.call(7, .handPaths)), [0, 0, 0, 7, 19, 5, 0, 0, 0, 7, 26])
+        XCTAssertEqual(LabWire.frame(.call(7, .handMap(0x0102030405060708))), [0, 0, 0, 15, 20, 5, 0, 0, 0, 7, 25, 1, 2, 3, 4, 5, 6, 7, 8])
+        XCTAssertEqual(LabWire.frame(.call(7, .handPaths)), [0, 0, 0, 7, 20, 5, 0, 0, 0, 7, 26])
         let paper = try Paper(tempDir())
         XCTAssertEqual(LabWire.frame(.reply(1, .handed(try paper.handed()))), frame(3))
         XCTAssertEqual([LabNo.notInMap, .noPaths, .cannotHand].map(\.rawValue), [31, 32, 33])
@@ -475,16 +475,20 @@ final class ProcessMemoryToolHandedTests: XCTestCase {
             return all.filter { file in parts.contains { file.value.contains($0) } && file.value.contains(whole) }.keys.sorted()
         }
         let tool = "ProcessMemoryToolCore/", app = "ProcessMemoryToolAppSide/", stage = "ProsperAppStageCore/"
+        // #3617: the door of the session, the model of the saved starts, and the tool until there is one. Who has those: the window of the paths.
+        let starts = "ProcessMemoryCore/MemoryStarts.swift", lab = ["ProcessLabSessionStarts", "ProcessLabStarts", "ProcessLabTool"].map { "ProsperApp/ProcessLab/" + $0 + ".swift" }
+        XCTAssertEqual(try naming("ProcessLabStarts|ProcessLabStartsDoor|startsDoor|startsTool"), ["ProcessLabPaths", "ProcessLabSession", "ProcessLabSessionStarts", "ProcessLabStarts"].map { "ProsperApp/ProcessLab/" + $0 + ".swift" }, "no ctl, no agent and no script")
+        XCTAssertEqual(try naming("MemoryStartsTool|MemoryStartFile|MemoryHeldFile"), [starts, app + "MemoryToolClient+Starts.swift", "ProsperApp/ProcessLab/ProcessLabSession.swift"] + lab)
         XCTAssertEqual(try naming("StageFile"), [tool + "LabHanded.swift", tool + "LabWire.swift", stage + "StageFile.swift"])
-        XCTAssertEqual(try naming("LabHanded"), [app + "MemoryToolClient+Session.swift"] + ["LabCalls", "LabCheck", "LabHanded", "LabPaths", "LabSizes", "LabStarts", "LabWire", "LabWork"].map { tool + $0 + ".swift" })
+        XCTAssertEqual(try naming("LabHanded"), [app + "MemoryToolClient+Session.swift", app + "MemoryToolClient+Starts.swift"] + ["LabCalls", "LabCheck", "LabHanded", "LabPaths", "LabSizes", "LabStarts", "LabWire", "LabWork"].map { tool + $0 + ".swift" })
         // #3615: the way back, from Prosper to the next tool. Only the tool gets a number of its own for the file.
-        XCTAssertEqual(try naming("takeStart"), ["MemoryToolClient+Session", "MemoryToolClient"].map { app + $0 + ".swift" } + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" }, "no window, no ctl, no agent and no script")
-        // #3616: and a list of paths. A check is a question of its own (MemoryAsk), which nothing in the app asks yet.
-        XCTAssertEqual(try naming("takePaths"), ["ProcessMemoryCore/PointerHanded.swift"] + ["MemoryToolClient+Session", "MemoryToolClient"].map { app + $0 + ".swift" } + ["LabCalls", "LabCheck", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" }, "no window, no ctl, no agent and no script")
-        XCTAssertEqual(try naming("checkPaths"), ["MemoryTool", "SizesOnly"].map { "ProcessMemoryCore/" + $0 + ".swift" } + ["MemoryToolClient+Session", "MemoryToolClient"].map { app + $0 + ".swift" } + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" }, "no window, no ctl, no agent and no script")
+        XCTAssertEqual(try naming("takeStart"), [starts] + ["MemoryToolClient+Session", "MemoryToolClient+Starts", "MemoryToolClient"].map { app + $0 + ".swift" } + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" } + lab, "no window, no ctl, no agent and no script")
+        // #3616: and a list of paths. A check is a question of its own (MemoryAsk), which only the door of the session asks.
+        XCTAssertEqual(try naming("takePaths"), [starts, "ProcessMemoryCore/PointerHanded.swift"] + ["MemoryToolClient+Session", "MemoryToolClient+Starts", "MemoryToolClient"].map { app + $0 + ".swift" } + ["LabCalls", "LabCheck", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" } + lab, "no window, no ctl, no agent and no script")
+        XCTAssertEqual(try naming("checkPaths"), ["MemoryTool", "SizesOnly"].map { "ProcessMemoryCore/" + $0 + ".swift" } + ["MemoryToolClient+Session", "MemoryToolClient"].map { app + $0 + ".swift" } + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" } + lab.prefix(1), "no window, no ctl, no agent and no script")
         XCTAssertEqual(try naming("copyForTheTool"), [tool + "LabCheck.swift", tool + "LabStarts.swift", stage + "StageFile.swift"])
         XCTAssertEqual(try naming("receiveLoad|StageLoad|StageCargo"), [app + "MemoryToolClient.swift", tool + "LabServer.swift", tool + "LabWire.swift", stage + "StageFile.swift", stage + "StagePeer.swift"])
-        XCTAssertEqual(try naming("handMap|handPaths"), [app + "MemoryToolClient.swift"] + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" }, "no window, no ctl, no agent and no script")
+        XCTAssertEqual(try naming("handMap|handPaths"), [starts, app + "MemoryToolClient+Starts.swift", app + "MemoryToolClient.swift"] + ["LabCalls", "LabServer", "LabSizes", "LabWire", "LabWork"].map { tool + $0 + ".swift" } + lab, "no window, no ctl, no agent and no script")
         for (file, text) in all where file.hasPrefix(tool) || file.hasPrefix(app) {
             XCTAssertFalse(text.contains("StagePipe.receive(") || text.contains("recv("), "\(file): a plain read leaves a file open")
         }

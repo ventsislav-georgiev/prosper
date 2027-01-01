@@ -50,7 +50,7 @@ final class ProcessMemoryToolSizesTests: XCTestCase {
             .askToChange, .takeBack, .change([change]), .hold(holds), .letGo([1]), .modulesStamp, .modules(from: 1), .pause, .goOn, .mapStart(MemoryMapWish()),
             .pathsStart(MemoryPathsWish(target: number, settings: secret)), .pathsAnswer(1, goOn: true), .paths(from: 1, count: 2, bytes: 4),
             .textsStart(look), .textsStop(keeps: true), .texts(number: 1, from: 1, count: 2), .handMap(number), .handPaths,
-            .pathsStart(MemoryPathsWish(target: number, settings: secret), starts: [1, 2]), .takeStart(1, address: number, handed), .takePaths(handed), .checkPaths(number)]
+            .pathsStart(MemoryPathsWish(target: number, settings: secret), starts: [1, 2]), .takeStart(1, address: number, handed), .takePaths(handed), .checkPaths(number), .letGoStarts]
         let page = ProgramModulePage(stamp: number, count: 2, cache: ProgramSharedCache(id: UUID(), slide: number), files: [ProgramModuleFound(path: "/" + text, header: number, isMain: true)])
         let system = LabSystem(readPort: { _ in (KERN_FAILURE, 0) }, controlPort: { _ in (KERN_FAILURE, 0) })
         let hand = LabHand(TargetIdentity(pid: 7, version: 1), system: system, limits: LabServerLimits(), onNews: { _ in }, onFailure: { _ in })

@@ -20,6 +20,9 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     private let queue = DispatchQueue(label: "eu.illegible.prosper.memory-tool.paths", qos: .userInitiated)
     private let over = DispatchGroup()
     private let lock = NSLock()
+    /// #3617: `held` was taken from an earlier start, or a check made it of such a one.
+    private var isTaken = false
+    private var cancelled = 0
     /// Never both.
     private var search: LabPathsSearch?, check: LabCheck?
     private var held: PointerPathsHeld?
@@ -47,7 +50,7 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         if chosen.isEmpty { search.goesOn(with: PointerPathsJob(map, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace)) }
         let isFirst = lock.withLock {
             guard self.search == nil, check == nil, !isClosed else { return false }
-            (self.search, held) = (search, nil)
+            (self.search, held, isTaken) = (search, nil, false)
             return true
         }
         guard isFirst else { return false }
@@ -113,16 +116,16 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     // MARK: #3616
 
     /// One after the other, never while something runs. `handed` was looked at (LabHanded.isRight). The list that is there goes when the new one is
-    /// whole, and stays when that is refused.
-    func take(_ handed: LabHanded, in source: PointerMapJob.Source) throws(ProgramModuleFault) -> LabReply {
-        let new: PointerPathsHeld
-        switch try LabCheck.take(handed, in: source, settings, isCancelled: { [self] in lock.withLock { isClosed } }) {
+    /// whole, and stays when that is refused. `since`: `cancels` when it was asked for; any that came later ends it (#3617).
+    func take(_ handed: LabHanded, in source: PointerMapJob.Source, since: Int? = nil) throws(ProgramModuleFault) -> LabReply {
+        let new: PointerPathsHeld, since = since ?? cancels, isCancelled: () -> Bool = { [self] in lock.withLock { isClosed || cancelled != since } }
+        switch try LabCheck.take(handed, in: source, settings, isCancelled: isCancelled) {
         case .success(let held): new = held
         case .failure(let no): return .refused(no.why)
         }
         let isTaken = lock.withLock {
-            guard search == nil, check == nil, !isClosed else { return false }
-            held = new
+            guard search == nil, check == nil, !isClosed, cancelled == since else { return false }
+            (held, self.isTaken) = (new, true)
             return true
         }
         return isTaken ? .pathsTaken(count: UInt64(new.count), depth: UInt8(clamping: new.results.settings.depth)) : .refused(.cannotTake)
@@ -167,10 +170,27 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
 
     // MARK: the end
 
-    func cancel() {
+    /// #3617: how many there were. Only for whoever takes a list.
+    var cancels: Int { lock.withLock { cancelled } }
+
+    func cancel(isAgain: Bool = false) {
+        if !isAgain { lock.withLock { cancelled += 1 } }
         let (search, check) = lock.withLock { (self.search, self.check) }
         search?.cancel()
         check?.cancel()
+    }
+
+    /// #3617: the person forgets the saved starts. A search without one goes on, and what it found stays.
+    func letGoOfStarts() {
+        let search = lock.withLock {
+            if isTaken {
+                check?.cancel()     // in here: at its end it asks for that under this lock, and would put its list there
+                (held, isTaken) = (nil, false)
+            }
+            return self.search
+        }
+        if let search, !search.starts.isEmpty { search.cancel() }
+        starts.letGo()
     }
 
     /// false: no search waits for the answer to this question.
