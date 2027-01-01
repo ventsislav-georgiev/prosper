@@ -217,6 +217,9 @@ final class ProcessSmallWindowTests: XCTestCase {
         let main = ProcessInspectorWindow(), feed = SmallFeed(), list: ProcessFeed, mac = FakeMac(), history: MacHistory, fake: FakeSignals
         var layout = ProcessSmallLayout(), kept: [ProcessSmallLayout] = [], presented = 0, mainPresented = 0, covered = false
         var click: ((NSPoint, NSWindow?) -> Void)?, unwatched = 0
+        /// #3492: a press outside of Prosper with its number, the event the item is told of, and the wait of a dragged window and of a restart.
+        var press: ((NSPoint, NSEvent) -> Void)?, event: NSEvent?
+        let drag = HandClock(), restart = HandClock()
         var small: ProcessSmallWindow { main.small }
         var model: ProcessSmallModel? { small.model }
         static let item = NSRect(x: 600, y: 876, width: 30, height: 24), screen = NSRect(x: 0, y: 0, width: 1_440, height: 875)
@@ -232,13 +235,19 @@ final class ProcessSmallWindowTests: XCTestCase {
             small.present = { [unowned self] _ in presented += 1 }
             small.isCovered = { [unowned self] _ in covered }
             small.screens = { [Rig.screen] }
-            small.watchClicks = { [unowned self] tell in click = { tell($0, $1) }; return { [weak self] in self?.unwatched += 1 } }
+            small.watchClicks = { [unowned self] tell in
+                click = { tell($0, $1, nil) }
+                press = { tell($0, nil, ProcessSmallWindow.Press($1)) }
+                return { [weak self] in self?.unwatched += 1 }
+            }
+            small.currentEvent = { [unowned self] in event }
+            small.pause = { [drag] in try await drag.wait($0) }
             small.makeModel = { [unowned self] in
-                let feed = feed
+                let feed = feed, restart = restart
                 return ProcessSmallModel(source: feed.source, history: history, machine: FakeMac.machine, layout: layout,
                                          keep: { [weak self] in self?.layout = $0; self?.kept.append($0) }, signals: fake.signals,
                                          icons: ProcessIcons(fetch: { _, _ in nil }), interval: { .seconds(5) }, pause: { try await feed.pause($0) },
-                                         ending: { _ in try await Task.sleep(for: .seconds(3_600)) })
+                                         ending: { try await restart.wait($0) })
             }
             main.extLive = true
         }
@@ -475,6 +484,127 @@ final class ProcessSmallWindowTests: XCTestCase {
         XCTAssertTrue(r.small.panel == nil, "Command-W, also when pinned")
     }
 
+    private func mouse(_ kind: NSEvent.EventType, _ number: Int, at time: TimeInterval) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: .zero, modifierFlags: [], timestamp: time, windowNumber: 0, context: nil,
+                                         eventNumber: number, clickCount: 1, pressure: 1))
+    }
+
+    /// #3492: the watcher hears the press first and takes it for one elsewhere.
+    func testThePressThatClosedItDoesNotOpenIt() throws {
+        let top = NSPoint(x: Rig.item.midX, y: Rig.item.maxY), moved = NSPoint(x: Rig.item.maxX + 40, y: Rig.item.midY)
+        for (what, place) in [("the top edge of the screen", top), ("the item has moved", moved)] {
+            let r = rig(three), button = NSStatusBarButton()
+            r.open()
+            r.press?(place, try mouse(.leftMouseDown, 7, at: 10))
+            XCTAssertTrue(r.small.panel == nil, what)
+            r.event = try mouse(.leftMouseUp, 7, at: 10.6)
+            XCTAssertTrue(r.small.clicked(button, .disk), "that was all: no main window")
+            XCTAssertTrue(r.small.panel == nil, what)
+            XCTAssertEqual(r.presented, 1)
+            r.event = try mouse(.leftMouseUp, 8, at: 10.7)
+            XCTAssertTrue(r.small.clicked(button, .disk))
+            XCTAssertTrue(r.small.panel != nil, "a quick second press opens it")
+            // Closed by a press elsewhere, and then the item is pressed.
+            r.press?(NSPoint(x: 20, y: 20), try mouse(.leftMouseDown, 9, at: 11))
+            r.event = try mouse(.leftMouseUp, 10, at: 11.2)
+            XCTAssertTrue(r.small.clicked(button, .disk))
+            XCTAssertTrue(r.small.panel != nil, "another press")
+            // Presses without numbers of their own.
+            r.press?(place, try mouse(.leftMouseDown, 0, at: 12))
+            r.event = try mouse(.leftMouseUp, 0, at: 12.1)
+            XCTAssertTrue(r.small.clicked(button, .disk))
+            XCTAssertTrue(r.small.panel == nil, what)
+            r.event = try mouse(.leftMouseUp, 0, at: 13)
+            XCTAssertTrue(r.small.clicked(button, .disk))
+            XCTAssertTrue(r.small.panel != nil, "one press is held back, not two")
+            r.small.close()
+        }
+    }
+
+    /// #3492: closed, it would not open the app again.
+    func testAnAwaitedRestartKeepsItOpen() async throws {
+        let r = rig(three), button = NSStatusBarButton()
+        r.fake.bundles = [7: URL(fileURLWithPath: "/Applications/Seven.app")]
+        r.open()
+        await eventually("the rows") { r.pids == [7, 6, 5] }
+        let panel = try XCTUnwrap(r.small.panel), actions = try XCTUnwrap(r.model?.actions)
+        XCTAssertTrue(r.small.take(try key(125)))
+        actions.ask(.restart, [three[2].id])
+        XCTAssertTrue(actions.question != nil)
+        actions.answer(true)
+        await eventually("asked to quit") { r.restart.waits.count == 1 }
+        XCTAssertEqual(r.fake.sent, ["7 QUIT"])
+        XCTAssertTrue(r.small.take(try key(36, "\r")))
+        await eventually("it goes there all the same") { r.main.model?.actions.selected.map(\.pid) == [7] }
+        XCTAssertTrue(r.small.panel === panel, "Return")
+        r.model?.goToProcess(three[2].id)
+        XCTAssertTrue(r.small.panel === panel, "Go to Process")
+        XCTAssertTrue(r.small.take(try key(53, "\u{1b}")))
+        XCTAssertTrue(r.small.panel === panel, "Esc")
+        r.event = try mouse(.leftMouseUp, 1, at: 1)
+        XCTAssertTrue(r.small.clicked(button, .disk))
+        XCTAssertTrue(r.small.panel === panel, "the item")
+        r.click?(NSPoint(x: 20, y: 20), nil)
+        XCTAssertTrue(r.small.panel === panel, "a click elsewhere")
+        r.fake.end(7)
+        r.restart.go()
+        await eventually("opened again") { r.fake.opened == ["Seven.app"] && actions.restarting.isEmpty }
+        XCTAssertTrue(r.small.panel === panel)
+        // From now on as before.
+        r.model?.goToProcess(three[1].id)
+        XCTAssertTrue(r.small.panel == nil, "Go to Process")
+        r.open()
+        XCTAssertTrue(r.small.take(try key(53, "\u{1b}")))
+        XCTAssertTrue(r.small.panel == nil, "Esc")
+        r.open()
+        XCTAssertTrue(r.small.clicked(button, .disk))
+        XCTAssertTrue(r.small.panel == nil, "the item")
+    }
+
+    func testCommandWGivesUpAnAwaitedRestart() async throws {
+        let r = rig(three)
+        r.fake.bundles = [7: URL(fileURLWithPath: "/Applications/Seven.app")]
+        r.open()
+        await eventually("the rows") { r.pids == [7, 6, 5] }
+        r.model?.actions.ask(.restart, [three[2].id])
+        r.model?.actions.answer(true)
+        await eventually("asked to quit") { r.restart.waits.count == 1 }
+        XCTAssertTrue(r.small.take(try key(13, "w", .command)))
+        XCTAssertTrue(r.small.panel == nil)
+        await eventually("nobody waits") { r.restart.cancelled == 1 }
+        XCTAssertEqual(r.fake.opened, [])
+    }
+
+    /// #3492: a drag has a step for each picture of the screen.
+    func testADragIsKeptAtItsEnd() async throws {
+        let r = rig(three), centre = NotificationCenter()
+        r.small.centre = centre
+        r.open()
+        r.small.togglePin()
+        let panel = try XCTUnwrap(r.small.panel), before = r.kept.count
+        func move(to x: CGFloat) {
+            panel.setFrameOrigin(NSPoint(x: x, y: 50))
+            centre.post(name: NSWindow.didMoveNotification, object: panel)
+        }
+        for step in 1...50 { move(to: CGFloat(100 + step)) }
+        await eventually("one wait") { r.drag.waits == [ProcessSmallWindow.keepStep] }
+        XCTAssertEqual(r.kept.count, before, "nothing is written while it moves")
+        r.drag.go()
+        await eventually("kept") { r.kept.count > before }
+        XCTAssertEqual(r.kept.count, before + 1)
+        XCTAssertEqual(r.layout.place, CGPoint(x: 150, y: 50))
+        move(to: 200)
+        await eventually("a second wait") { r.drag.waits.count == 2 }
+        centre.post(name: NSApplication.willTerminateNotification, object: nil)
+        XCTAssertEqual(r.layout.place, CGPoint(x: 200, y: 50), "Prosper quits")
+        move(to: 300)
+        centre.post(name: NSWindow.willCloseNotification, object: panel)
+        XCTAssertEqual(r.layout.place, CGPoint(x: 300, y: 50), "the window closes")
+        XCTAssertEqual(r.kept.count, before + 3)
+        XCTAssertTrue(r.small.panel == nil)
+        r.small.centre = .default
+    }
+
     func testWhereItStandsAndWhatIsKept() throws {
         let r = rig(three), scale = ThemeRuntime.scale
         r.open()
@@ -482,9 +612,9 @@ final class ProcessSmallWindowTests: XCTestCase {
         var panel = try XCTUnwrap(r.small.panel)
         panel.setFrame(NSRect(x: 100, y: 50, width: 500 * scale, height: 400 * scale), display: false)
         NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: panel)
+        r.small.close()
         XCTAssertEqual(r.layout.place, CGPoint(x: 100, y: 50))
         XCTAssertEqual(r.layout.size.width, 500, accuracy: 0.5)
-        r.small.close()
         r.open()
         panel = try XCTUnwrap(r.small.panel)
         XCTAssertEqual(panel.frame.origin, CGPoint(x: 100, y: 50), "where it was left")

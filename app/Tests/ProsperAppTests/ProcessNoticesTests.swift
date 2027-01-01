@@ -20,10 +20,13 @@ final class ProcessNoticesTests: XCTestCase {
     @MainActor private final class Rig {
         let mac = LogMac(), disk = Disk(), main = ProcessInspectorWindow(), feed: ProcessFeed
         var look: ProcessLook = .ended
-        var sent: [ProcessNotice] = [], answer = true, mayAsk = true, asked = 0, uptime = 100.0, now = Date(timeIntervalSince1970: 1_000_000)
+        var sent: [ProcessNotice] = [], answer = true, mayAsk = true, asked = 0, looked = 0, uptime = 100.0, now = Date(timeIntervalSince1970: 1_000_000)
         var kept: ProcessNoticeChoice?, known: ProcessNoticeServices.Known?, timers: [(wait: Double, run: () -> Void)] = [], cancelled = 0
         var changed: (() -> Void)?, watches = 0, stops = 0, opened: [NSWindow] = []
         var question: CheckedContinuation<Bool, Never>?, holdsQuestion = false
+        /// #3492: where Prosper hears that it is in front.
+        let centre = NotificationCenter()
+        func toFront() { centre.post(name: NSApplication.didBecomeActiveNotification, object: nil) }
         var notices: ProcessNotices { main.notices }
 
         init(_ rows: [ProcessRow] = [fakeProcess(7)], known: ProcessNoticeServices.Known? = nil) {
@@ -49,12 +52,13 @@ final class ProcessNoticesTests: XCTestCase {
                     if holdsQuestion { return await withCheckedContinuation { self.question = $0 } }
                     return answer
                 },
-                isAllowed: { [unowned self] in answer },
+                isAllowed: { [unowned self] in looked += 1; return answer },
                 send: { [unowned self] in
                     guard answer else { return false }
                     sent.append($0)
                     return true
                 },
+                centre: centre,
                 load: { [unowned self] in kept ?? ProcessNoticeChoice() }, keep: { [unowned self] in kept = $0 },
                 uptime: { [unowned self] in uptime }, now: { [unowned self] in now },
                 after: { [unowned self] wait, run in timers.append((wait, run)); return { [weak self] in self?.cancelled += 1; self?.timers = [] } },
@@ -76,11 +80,11 @@ final class ProcessNoticesTests: XCTestCase {
             await eventually("macOS has answered") { self.notices.isAllowed != nil }
             await rest()
         }
-        func run(_ pids: some Sequence<Int32>, _ path: String, parent: Int32 = 1) async {
+        func run(_ pids: some Sequence<Int32>, _ path: String, parent: Int32 = 1, start: Int = 1_001) async {
             for _ in 0..<10 where mac.planned > 0 { mac.pass(); await rest() }
             mac.pass()
             await rest()
-            mac.run(pids, path, parent: parent, start: 1_001)
+            mac.run(pids, path, parent: parent, start: start)
             await rest()
         }
         func fire() async {
@@ -183,6 +187,65 @@ final class ProcessNoticesTests: XCTestCase {
         XCTAssertEqual(r.sent, [])
     }
 
+    /// #3492: without the settings page.
+    func testAllowedAgainItSpeaksAgain() async {
+        let r = rig(known: .init(at: Date(timeIntervalSince1970: 900_000), files: [:]))
+        r.disk.files = [a: "com.example.a"]
+        r.answer = false
+        await r.on(.started, .added)
+        XCTAssertEqual(r.looked, 0)
+        for time in 1...2 {
+            r.toFront()
+            r.toFront()         // the page asks at the same moment
+            await eventually("asked") { r.looked == time }
+            await r.rest()
+            XCTAssertEqual(r.looked, time, "still refused: once for each time")
+            XCTAssertTrue(r.notices.isIdle)
+        }
+        r.mac.run([20], "/opt/a/early", start: 999)
+        r.answer = true         // in System Settings
+        r.toFront()
+        await eventually("it runs") { r.main.log.book.isOn && r.known?.files.count == 1 }
+        await r.rest()
+        await r.run([21], "/opt/a/late")
+        await eventually("the notice") { !r.sent.isEmpty }
+        XCTAssertEqual(r.sent.map(\.title), ["Started: late"], "nothing of the time between")
+        XCTAssertEqual([r.asked, r.looked], [1, 3])
+        r.toFront()
+        await r.rest()
+        XCTAssertEqual(r.looked, 3, "allowed, nobody asks")
+        // macOS says no to a notice.
+        r.answer = false
+        r.uptime += 5
+        await r.run([22], "/opt/a/unheard")
+        await eventually("it stopped") { r.notices.isIdle && r.mac.closed == 1 }
+        r.mac.now = 1_002       // those of before are old then
+        r.answer = true
+        r.toFront()
+        await eventually("it runs again") { r.main.log.book.isOn }
+        await r.rest()
+        r.uptime += 5
+        await r.run([23], "/opt/a/heard", start: 1_003)
+        await eventually("the next one") { r.sent.count == 2 }
+        XCTAssertEqual(r.sent.last?.title, "Started: heard")
+    }
+
+    func testNothingIsAskedWhileNoKindIsOn() async {
+        let r = rig()
+        r.main.extLive = true
+        r.toFront()
+        r.answer = false
+        await r.on(.started)
+        r.notices.set(.started, false)
+        r.toFront()
+        r.notices.set(.started, true)
+        await r.rest()
+        r.main.extLive = false
+        r.toFront()
+        await r.rest()
+        XCTAssertEqual(r.looked, 0)
+    }
+
     func testTheAnswerComesLate() async {
         let r = rig()
         r.holdsQuestion = true
@@ -273,7 +336,7 @@ final class ProcessNoticesTests: XCTestCase {
         let r = rig()
         await r.on(.started)
         await r.run([20], "/opt/a/first")
-        await r.run(Int32(100)..<114, "/opt/a/tool")
+        await r.run(Int32(100_100)..<100_114, "/opt/a/tool")
         XCTAssertEqual(r.sent.count, 1)
         XCTAssertEqual(r.timers.map(\.wait), [5])
         r.uptime += 5

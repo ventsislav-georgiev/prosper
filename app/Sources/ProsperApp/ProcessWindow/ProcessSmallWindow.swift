@@ -7,7 +7,10 @@ import SwiftUI
 @MainActor
 final class ProcessSmallWindow {
     static var shared: ProcessSmallWindow { ProcessInspectorWindow.shared.small }
+    typealias Press = PopoverOutsideClickDismisser.ClickStamp
     static let gap: CGFloat = 4, margin: CGFloat = 8
+    /// How long the place of a dragged window waits before it is kept: at most two writes in a second.
+    static let keepStep = Duration.milliseconds(500)
 
     var extLive = false { didSet { if !extLive { close() } } }
     private(set) var panel: ProcessSmallPanel?
@@ -16,6 +19,10 @@ final class ProcessSmallWindow {
     private var anchor: NSRect?
     private var observers: [NSObjectProtocol] = [], unwatch: (() -> Void)?
     private var isPlacing = false
+    /// The press that closed the window from outside, until the item is used again (#3492).
+    private var closedBy: Press?
+    /// Runs while the place of a dragged window is not kept yet (#3492).
+    private var writing: Task<Void, Never>?
     private weak var main: ProcessInspectorWindow?
 
     // Seams: a row orders no window front, watches no click, keeps nothing and reads nothing of this Mac.
@@ -33,18 +40,21 @@ final class ProcessSmallWindow {
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var screens: () -> [NSRect] = { NSScreen.screens.map(\.visibleFrame) }
+    var currentEvent: () -> NSEvent? = { NSApp?.currentEvent }
+    var pause: ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }
+    var centre = NotificationCenter.default
     /// Calls the block with the place of each click that is not in a window of Prosper; gives back what stops it. A click in another
-    /// window of Prosper comes with that window.
-    var watchClicks: (@escaping @MainActor (NSPoint, NSWindow?) -> Void) -> () -> Void = { tell in
+    /// window of Prosper comes with that window. The stamp tells the press from every other one.
+    var watchClicks: (@escaping @MainActor (NSPoint, NSWindow?, Press?) -> Void) -> () -> Void = { tell in
         let kinds: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         @MainActor func place(_ event: NSEvent) -> NSPoint { event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow }
         let others = NSEvent.addGlobalMonitorForEvents(matching: kinds) { event in
             nonisolated(unsafe) let event = event       // AppKit calls it on the main thread
-            MainActor.assumeIsolated { tell(place(event), nil) }
+            MainActor.assumeIsolated { tell(place(event), nil, Press(event)) }
         }
         let own = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
             nonisolated(unsafe) let event = event
-            MainActor.assumeIsolated { tell(place(event), event.window) }
+            MainActor.assumeIsolated { tell(place(event), event.window, Press(event)) }
             return event
         }
         return { for monitor in [others, own] { if let monitor { NSEvent.removeMonitor(monitor) } } }
@@ -60,19 +70,23 @@ final class ProcessSmallWindow {
         return open(under: place, section: section)
     }
 
-    /// A click on the item (#3440). true: that was all, also when it closed the window.
+    /// A click on the item (#3440). true: that was all, also when it closed the window. The watcher hears the press before the
+    /// item does and may have closed the window by it: at the top edge of the screen, or when the item has moved since the
+    /// opening. That press opens nothing (#3492, as in PopoverOutsideClickDismisser); the next one does.
     func clicked(_ button: NSStatusBarButton, _ section: ProcessMenuBarSection) -> Bool {
         guard extLive else { return false }
+        defer { closedBy = nil }
+        if PopoverOutsideClickDismisser.isSameClick(closedBy, Press(currentEvent())) { return true }
         open(from: button, section: ProcessSmallSection(rawValue: section.rawValue))
         return true
     }
 
-    /// false: it was open and is closed now, or the extension is off.
+    /// false: it was open and is closed now, or stays for a restart; or the extension is off.
     @discardableResult
     func open(under anchor: NSRect?, section: ProcessSmallSection? = nil) -> Bool {
         guard extLive else { return false }
         if panel != nil {
-            close()
+            if !awaitsRestart { close() }
             return false
         }
         let model = makeModel()
@@ -99,7 +113,7 @@ final class ProcessSmallWindow {
             return main.goToPrograms(ids)
         }
         model.onPin = { [weak self] in self?.togglePin() }
-        model.onGone = { [weak self] in if self?.model?.layout.isPinned == false { self?.close() } }
+        model.onGone = { [weak self] in if self?.staysOpen == false { self?.close() } }
         let actions = model.actions
         actions.properties = { [weak self] in self?.main?.details.open($0, $1) }
         actions.stuck = { [weak self] in self?.main?.details.stuck.open($0) }
@@ -151,7 +165,20 @@ final class ProcessSmallWindow {
         }
     }
 
+    /// Every step of a drag comes here. The place at the end of the wait is kept, and closing or quitting keeps it at once.
+    private func moved() {
+        guard model?.layout.isPinned == true, writing == nil else { return }
+        let pause = pause
+        writing = Task { [weak self] in
+            do { try await pause(Self.keepStep) } catch { return }
+            if !Task.isCancelled { self?.keepPlace() }
+        }
+    }
+    private func keepLast() { if writing != nil { keepPlace() } }
+
     private func keepPlace() {
+        writing?.cancel()
+        writing = nil
         guard !isPlacing, let panel, let model else { return }
         let scale = max(ThemeRuntime.scale, 0.1)
         model.keep(size: CGSize(width: panel.frame.width / scale, height: panel.frame.height / scale), place: model.layout.isPinned ? panel.frame.origin : nil)
@@ -175,33 +202,39 @@ final class ProcessSmallWindow {
 
     // MARK: what closes it
 
-    /// Not while it is pinned, nor while a program that was asked to restart is awaited: closed, it would not open it again.
-    private var staysOpen: Bool { model.map { $0.layout.isPinned || !$0.actions.restarting.isEmpty } ?? true }
+    /// A program that was asked to restart is awaited: closed, the window would not open it again, and the question told the
+    /// person to keep it open. Only Command-W and the end of the extension close it then.
+    private var awaitsRestart: Bool { model?.actions.restarting.isEmpty == false }
+    /// Not while it is pinned, nor while a restart is awaited.
+    private var staysOpen: Bool { model.map { $0.layout.isPinned || awaitsRestart } ?? true }
 
-    func clicked(at point: NSPoint, in window: NSWindow?) {
+    func clicked(at point: NSPoint, in window: NSWindow?, by press: Press? = nil) {
         guard let panel, !staysOpen, model?.isInMenu == false, window !== panel, anchor?.contains(point) != true else { return }
+        closedBy = press
         close()
     }
 
     private func watch(_ panel: NSPanel) {
         func watch(_ name: Notification.Name, _ object: Any?, _ run: @escaping @MainActor () -> Void) {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { _ in MainActor.assumeIsolated { run() } })
+            observers.append(centre.addObserver(forName: name, object: object, queue: nil) { _ in MainActor.assumeIsolated { run() } })
         }
         watch(NSWindow.willCloseNotification, panel) { [weak self] in self?.closed() }
         watch(NSWindow.didChangeOcclusionStateNotification, panel) { [weak self] in
             guard let self, let panel = self.panel else { return }
             model?.isCovered = isCovered(panel)
         }
-        watch(NSWindow.didMoveNotification, panel) { [weak self] in if self?.model?.layout.isPinned == true { self?.keepPlace() } }
+        watch(NSWindow.didMoveNotification, panel) { [weak self] in self?.moved() }
         watch(NSWindow.didEndLiveResizeNotification, panel) { [weak self] in self?.keepPlace() }
+        watch(NSApplication.willTerminateNotification, nil) { [weak self] in self?.keepLast() }
         // Any menu: that of a row, and the two of the bar.
         watch(NSMenu.didBeginTrackingNotification, nil) { [weak self] in self?.model?.isInMenu = true }
         watch(NSMenu.didEndTrackingNotification, nil) { [weak self] in self?.model?.isInMenu = false }
-        unwatch = watchClicks { [weak self] in self?.clicked(at: $0, in: $1) }
+        unwatch = watchClicks { [weak self] in self?.clicked(at: $0, in: $1, by: $2) }
     }
 
     private func closed() {
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        keepLast()
+        for observer in observers { centre.removeObserver(observer) }
         unwatch?()
         model?.stop()
         let gone = panel
@@ -227,7 +260,7 @@ final class ProcessSmallWindow {
         }
         switch (event.keyCode, held) {
         case (53, []):
-            if !model.layout.isPinned, !event.isARepeat { close() }
+            if !staysOpen, !event.isARepeat { close() }
             return true
         case (125, []): model.move(by: 1)
         case (126, []): model.move(by: -1)

@@ -1,0 +1,27 @@
+{
+ "entry": 3492,
+ "filter": "ProcessSmallWindowTests|ProcessNoticesTests",
+ "mutants": [
+  {"name": "the-press-that-closed-it-opens-it", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
+   "old": "        closedBy = press\n", "new": "",
+   "filter": "ProcessSmallWindowTests/testThePressThatClosedItDoesNotOpenIt", "expect": "killed", "note": "P1: closed and open again by one click"},
+  {"name": "every-later-press-is-held-back", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
+   "old": "        defer { closedBy = nil }\n", "new": "",
+   "filter": "ProcessSmallWindowTests/testThePressThatClosedItDoesNotOpenIt", "expect": "killed", "note": "P1: the item opens nothing any more"},
+  {"name": "going-to-the-process-gives-up-the-restart", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
+   "old": "in if self?.staysOpen == false { self?.close() } }", "new": "in if self?.model?.layout.isPinned == false { self?.close() } }",
+   "filter": "ProcessSmallWindowTests/testAnAwaitedRestartKeepsItOpen", "expect": "killed", "note": "P2: the app quits and is not opened again"},
+  {"name": "the-item-gives-up-the-restart", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
+   "old": "            if !awaitsRestart { close() }\n", "new": "            close()\n",
+   "filter": "ProcessSmallWindowTests/testAnAwaitedRestartKeepsItOpen", "expect": "killed", "note": "P2: the same by a click on the item"},
+  {"name": "refused-once-silent-for-good", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNotices.swift",
+   "old": "        hearFront(extLive && isAllowed == false && !choice.on.isEmpty)\n", "new": "",
+   "filter": "ProcessNoticesTests/testAllowedAgainItSpeaksAgain", "expect": "killed", "note": "P3: only the settings page looks again"},
+  {"name": "what-was-refused-is-told-later", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNotices.swift",
+   "old": "        if isNew, !new { services.forget() }\n", "new": "",
+   "filter": "ProcessNoticesTests/testAllowedAgainItSpeaksAgain", "expect": "killed", "note": "P3: the services of the time between"},
+  {"name": "every-step-of-a-drag-is-written", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
+   "old": "in self?.moved() }", "new": "in self?.keepPlace() }",
+   "filter": "ProcessSmallWindowTests/testADragIsKeptAtItsEnd", "expect": "killed", "note": "P4"}
+ ]
+}

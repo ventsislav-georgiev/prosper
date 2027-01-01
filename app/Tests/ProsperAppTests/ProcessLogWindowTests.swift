@@ -65,6 +65,7 @@ final class ProcessLogWindowTests: XCTestCase {
             mac.pass()
             await rest()
         }
+        /// Many of them begin at 100,100, above every number macOS gives: the watch leaves out the number of the test program itself.
         func run(_ pids: some Sequence<Int32>, _ path: String = "/opt/a/shop", start: Int = 1_001) async {
             await pass()
             mac.run(pids, path, start: start)
@@ -174,7 +175,7 @@ final class ProcessLogWindowTests: XCTestCase {
         let r = rig(), (model, table, _) = try await opened(r)
         await r.pass()
         let before = model.draws
-        r.mac.run(100..<5_400, "/opt/a/shop", start: 1_001)
+        r.mac.run(100_100..<105_400, "/opt/a/shop", start: 1_001)
         await r.rest()
         XCTAssertEqual(model.draws - before, 1)
         XCTAssertEqual(table.numberOfRows, 4_096)
@@ -204,23 +205,23 @@ final class ProcessLogWindowTests: XCTestCase {
 
     func testItFollowsUntilThePersonScrollsUpAndAgainAtTheEnd() async throws {
         let r = rig(), (_, table, scroll) = try await opened(r)
-        await r.run(100..<300)
+        await r.run(100_100..<100_300)
         XCTAssertTrue(isLastSeen(table))
-        await r.run(300..<350)
+        await r.run(100_300..<100_350)
         XCTAssertTrue(isLastSeen(table), "still at the end")
 
         // The person scrolls up.
         table.scrollRowToVisible(60)
         await r.rest()
         let top = table.rows(in: table.visibleRect).location, y = table.rect(ofRow: top).minY - table.visibleRect.minY
-        await r.run(350..<400)
+        await r.run(100_350..<100_400)
         XCTAssertEqual(table.numberOfRows, 300)
         XCTAssertEqual(table.rows(in: table.visibleRect).location, top, "what is read stays")
         XCTAssertEqual(table.rect(ofRow: top).minY - table.visibleRect.minY, y, accuracy: 1)
 
         table.scrollRowToVisible(299)
         await r.rest()
-        await r.run(400..<450)
+        await r.run(100_400..<100_450)
         XCTAssertTrue(isLastSeen(table), "back at the end, it follows again")
         let window = try XCTUnwrap(r.log.window)
         window.setContentSize(NSSize(width: 900, height: 320))
@@ -231,7 +232,7 @@ final class ProcessLogWindowTests: XCTestCase {
 
     func testWhatIsReadStaysWhileOlderOnesFallOut() async throws {
         let r = rig(), (model, table, _) = try await opened(r)
-        await r.run(100..<4_196)
+        await r.run(100_100..<104_196)
         XCTAssertEqual(table.numberOfRows, 4_096)
         table.scrollRowToVisible(2_000)
         await r.rest()
@@ -241,7 +242,7 @@ final class ProcessLogWindowTests: XCTestCase {
         }
         let before = read()
         XCTAssertTrue(before != nil)
-        await r.run(5_000..<5_100)
+        await r.run(105_000..<105_100)
         XCTAssertEqual(read(), before, "100 rows went before it")
         XCTAssertFalse(isLastSeen(table))
     }

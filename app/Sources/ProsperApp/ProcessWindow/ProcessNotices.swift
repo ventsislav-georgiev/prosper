@@ -185,6 +185,8 @@ final class ProcessNotices: ObservableObject {
         /// A click on a notice comes to `open`.
         var listen: () -> Void = {}
         var openSettings: () -> Void = {}
+        /// Where macOS says that Prosper is in front again.
+        var centre = NotificationCenter.default
         var load: () -> ProcessNoticeChoice, keep: (ProcessNoticeChoice) -> Void
         var uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
         var now: () -> Date = { Date() }
@@ -227,13 +229,24 @@ final class ProcessNotices: ObservableObject {
     private func turn() {
         log.isNoticed = isOn && choice.isForPrograms
         services.isOn = isOn && choice.isForServices
+        hearFront(extLive && isAllowed == false && !choice.on.isEmpty)
         guard !isOn else { return }
         flood.dropAll()
         stopTimer?()
         stopTimer = nil
     }
 
-    private var asked = 0, isAsking = false
+    private var front: NSObjectProtocol?
+    /// While macOS refuses what the person wants, Prosper looks again each time it comes to the front (#3492), and at no other time by itself.
+    private func hearFront(_ isWanted: Bool) {
+        guard let centre = tools?.centre, isWanted != (front != nil) else { return }
+        if let front { centre.removeObserver(front) }
+        front = !isWanted ? nil : centre.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.look() }           // AppKit says it on the main thread
+        }
+    }
+
+    private var asked = 0, isAsking = false, isLooking = false
     private func ask() {
         guard let tools else { return }
         tools.listen()
@@ -248,14 +261,20 @@ final class ProcessNotices: ObservableObject {
         }
     }
     private func allow(_ new: Bool) {
-        if isAllowed != new { isAllowed = new }
+        let isNew = isAllowed != new
+        if isNew { isAllowed = new }
         turn()
+        // What comes from here on is not told later, when it is allowed again.
+        if isNew, !new { services.forget() }
     }
-    /// The settings page is there, or Prosper is in front again: the person may have changed it in System Settings.
+    /// The settings page is there, or Prosper is in front again (that page, or `hearFront`): the person may have changed it in System Settings.
     func look() {
-        guard let tools, extLive, !choice.on.isEmpty else { return }
+        // The page and `hearFront` may ask at the same moment: one question.
+        guard let tools, extLive, !choice.on.isEmpty, !isLooking else { return }
+        isLooking = true
         Task { [weak self] in
             let isAllowed = await tools.isAllowed()
+            self?.isLooking = false
             // While the question stands on the screen macOS says no.
             guard let self, isAllowed || !isAsking else { return }
             allow(isAllowed)

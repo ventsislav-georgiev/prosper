@@ -15,7 +15,7 @@
    "old": "        case .graphs, .cpu, .memory, .disk, .gpu: break\n", "new": "        case .graphs, .cpu, .memory, .disk, .gpu: new.gpuMemory = graphics()\n",
    "filter": "ProcessSmallGroupsTests/testTheReaderReadsOnlyTheSection", "expect": "killed", "note": "the GPU is read for the list of the memory"},
   {"name": "esc-closes-a-pinned-window", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindow.swift",
-   "old": "if !model.layout.isPinned, !event.isARepeat { close() }", "new": "if !event.isARepeat { close() }",
+   "old": "if !staysOpen, !event.isARepeat { close() }", "new": "if !event.isARepeat { close() }",
    "filter": "ProcessSmallWindowTests/testWhatClosesIt", "expect": "killed", "note": "the pin does not keep it open"},
   {"name": "another-start-time-is-taken", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessSmallWindowGroups.swift",
    "old": "if let new = now[old.id] { return new }", "new": "if let new = now[old.id] ?? all.first(where: { $0.id.pid == old.id.pid }) { return new }",

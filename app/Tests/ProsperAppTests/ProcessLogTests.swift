@@ -245,12 +245,13 @@ final class ProcessLogTests: XCTestCase {
         await r.on()
         await r.pass()
         let before = r.changes
-        r.mac.run(100..<10_100, "/opt/a/shop", start: 1_000)
+        // Above every number macOS gives: the watch leaves out the number of the test program itself.
+        r.mac.run(100_100..<110_100, "/opt/a/shop", start: 1_000)
         await r.rest()
         XCTAssertEqual(r.changes - before, 1, "all of a round come at once")
         XCTAssertEqual([r.entries.count, r.book.ring.dropped], [4_096, 5_904])
-        XCTAssertEqual(r.entries.last?.pid, 10_099)
-        for pid in Int32(100)..<10_100 { r.mac.end(pid) }
+        XCTAssertEqual(r.entries.last?.pid, 110_099)
+        for pid in Int32(100_100)..<110_100 { r.mac.end(pid) }
         await r.rest()
         XCTAssertLessThanOrEqual(r.changes - before, 3, "10,000 events within a second")
         await r.pass()
