@@ -394,7 +394,9 @@ final class ProcessLabOwnTypesTests: XCTestCase {
     /// Printed for the report. The row stands and falls with the types, not with the time.
     func testTenThousandPastedRowsThatEachCarryAFormula() throws {
         let store = try store(Settings()), (rig, _) = rig(store, []), (other, _) = self.rig(store, [])
-        let rows = try (0..<10_000).map { KeptContent(name: "r\($0)", data: KeptData(place: .address(0x2000 + UInt64($0) * 16), kind: .ownType(try type("Type \($0 % 64)", .int32, "value / \($0 % 64 + 2)", id: UUID())))) }
+        // #3590: 64 types, as many as a list can save; before that each row had one of its own.
+        let types = try (0..<64).map { try type("Type \($0)", .int32, "value / \($0 + 2)", id: UUID()) }
+        let rows = (0..<10_000).map { KeptContent(name: "r\($0)", data: KeptData(place: .address(0x2000 + UInt64($0) * 16), kind: .ownType(types[$0 % 64]))) }
         let ids = rig.event { rig.model.add(rows) }
         rig.model.copy(Set(ids))
         XCTAssertNotNil(rig.clipboard)

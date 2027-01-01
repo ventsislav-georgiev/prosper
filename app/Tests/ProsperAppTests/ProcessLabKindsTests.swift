@@ -114,12 +114,41 @@ final class ProcessLabKindsTests: XCTestCase {
         XCTAssertEqual(pane.text(0, .more).text, "bit 3")
         XCTAssertEqual([pane.text(0, .old).text, pane.text(1, .now).text], ["1101", "1101"])
         XCTAssertFalse(pane.text(1, .now).isChanged, "another bit of the byte changed")
-        XCTAssertNil(ProcessLabModel.whyNotKept(.bits))
         XCTAssertEqual(s.model.whyNotKeep, "Select results first.")
         XCTAssertEqual(s.model.whyNotChange, "Keep it first: its value can be changed in the list below.")
         await keep(s, [0, 1], rows)
         XCTAssertEqual(s.kept.shown.map { s.kept[$0.id]?.data?.kind }, Array(repeating: KeptBits(first: 3, count: 4).map { .bits($0) }, count: 2))
         XCTAssertEqual(s.kept.shown.map { s.kept.address(of: $0.id) }, [.at(0x1000), .at(0x1001)])
+    }
+
+    // MARK: texts and bytes (#3590)
+
+    func testAFoundTextIsKeptInItsFormAndAsLongAsItWasTyped() async throws {
+        let s = try await stage(), wide = Array("Closed".utf16).flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        let rows = [MemoryRow(address: 0x1000, old: Array("closed".utf8), now: Array("closed".utf8), form: .utf8), MemoryRow(address: 0x2000, old: wide, now: wide, form: .utf16)]
+        await found(s, .text, "closed", rows)
+        XCTAssertEqual(s.model.whyNotKeep, "Select results first.")
+        XCTAssertEqual(s.model.whyNotChange, "Keep it first: its value can be changed in the list below.")
+        await keep(s, [0, 1], rows)
+        XCTAssertEqual(s.kept.shown.map { s.kept[$0.id]?.data?.kind }, [.text(.utf8, try XCTUnwrap(KeptLength(6)), isEnded: false), .text(.utf16, try XCTUnwrap(KeptLength(12)), isEnded: false)])
+        XCTAssertEqual(s.kept.shown.map { s.kept.address(of: $0.id) }, [.at(0x1000), .at(0x2000)])
+        XCTAssertEqual(s.model.note, "Kept 2.")
+    }
+
+    func testFoundBytesAreKeptWithTheirGaps() async throws {
+        let s = try await stage(), rows = [MemoryRow(address: 0x1000, old: [0x0A, 0x77, 0x1B], now: [0x0A, 0x78, 0x1B])]
+        await found(s, .bytes, "0A ?? 1B", rows)
+        await keep(s, [0], rows)
+        XCTAssertEqual(s.kept.shown.map { s.kept[$0.id]?.data?.kind }, [.bytes(try XCTUnwrap(KeptLength(3)))])
+    }
+
+    /// No search takes so long a text today: for the day when one does.
+    func testATextLongerThanARowIsNotKept() async throws {
+        let s = try await stage(), long = [UInt8](repeating: 0x61, count: KeptLength.limit + 1), rows = [MemoryRow(address: 0x1000, old: long, now: long, form: .utf8)]
+        await found(s, .text, "closed", rows)
+        await keep(s, [0], rows)
+        XCTAssertEqual(s.kept.count, 0)
+        XCTAssertEqual(s.model.note, "None was kept: a row of the list has 65,536 bytes at most, and this is longer.")
     }
 
     // MARK: several values

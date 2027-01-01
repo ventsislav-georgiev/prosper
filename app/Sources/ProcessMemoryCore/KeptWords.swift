@@ -48,8 +48,11 @@ public enum KeptWords {
         case .previewOutdated: "The rows have changed since. Look at the preview again."
         case .notesTooLong(let limit): "The notes can have \(number(limit, locale)) bytes at most."
         case .tooManyNames(let limit): "There can be \(number(limit, locale)) names at most."
+        case .tooManyTypes(let limit): types(limit, locale)
         }
     }
+
+    static func types(_ limit: Int, _ locale: Locale) -> String { "A list can have \(number(limit, locale)) types of your own at most." }
 
     public static func miss(_ miss: KeptMiss) -> String {
         switch miss {

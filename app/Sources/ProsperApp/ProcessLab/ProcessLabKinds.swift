@@ -34,6 +34,8 @@ struct ProcessLabMore: Equatable, Sendable {
     var bit: Int?
     var parts: [ProcessLabPart] = []
     var own: ProcessLabOwnValue?
+    /// #3590: of a text or a pattern of bytes: the row it becomes. nil there: a row cannot be so long.
+    var found: KeptKind?
 
     /// Beside the values: "4, 1, 2 bytes", "bit 3", "3 values".
     var words: String {
@@ -47,6 +49,21 @@ struct ProcessLabMore: Equatable, Sendable {
         guard let types else { return nil }
         guard let chosen else { return types.likeliest }
         return types.types.contains(chosen) ? chosen : nil
+    }
+}
+
+extension KeptKind {
+    /// #3590: what was searched for, as long as it was typed (gaps of a pattern count) and in the form it was found in. What stands
+    /// behind it does not belong to it, so no zero ends it.
+    init?(found row: MemoryRow, _ subject: ScanSubject) {
+        guard let length = KeptLength(row.old.count) else { return nil }
+        switch subject {
+        case .text:
+            guard let form = row.form else { return nil }
+            self = .text(form, length, isEnded: false)
+        case .bytes: self = .bytes(length)
+        case .number, .allNumbers, .bits, .together: return nil
+        }
     }
 }
 
@@ -98,16 +115,14 @@ extension ProcessLabMore: SizesOnly { var sizes: String { "\(parts.count) parts"
 // MARK: - into the kept list
 
 extension ProcessLabModel {
-    /// Why results of this kind cannot be kept; nil: they can.
-    static func whyNotKept(_ subject: ScanSubject) -> String? {
-        switch subject {
-        case .number, .allNumbers, .together, .bits: nil
-        case .text, .bytes: "Texts and bytes that were found cannot be kept."
-        }
-    }
-
     /// Rows that one result takes: several values are a group.
     var rowsOfOne: Int { session.subject == .together ? 1 + (session.sought?.count ?? 0) : 1 }
+
+    /// Why none of some results became a row.
+    var whyNone: String {
+        guard session.subject == .text || session.subject == .bytes else { return "None was kept: another type is at these places now." }
+        return "None was kept: a row of the list has \(KeptLength.limit.formatted(.number.locale(session.panel.locale))) bytes at most, and this is longer."
+    }
 
     /// One result as rows of the kept list; nil: the chosen type does not fit at its place.
     func lines(_ hit: ProcessLabHit, as chosen: ValueType?, isHex: Bool) -> [KeptLine]? {
@@ -126,7 +141,7 @@ extension ProcessLabModel {
         case .bits:
             guard let first = hit.more.bit, let bits = KeptBits(first: first, count: session.sought?.bits ?? 0) else { return nil }
             return [row(hit.at, .bits(bits))]
-        case .text, .bytes: return nil
+        case .text, .bytes: return hit.more.found.map { [row(hit.at, $0)] }
         }
     }
 

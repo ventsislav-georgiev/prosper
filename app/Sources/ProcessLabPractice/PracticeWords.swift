@@ -106,7 +106,7 @@ struct PracticeWords {
                  "Type 12, 30 and 7 as whole numbers of 4 bytes, in this order.",
                  "One place is left. Change its middle value to \(number(99))."]
         case 6: ["Set \(lab(Lab.kind)) to \(lab(Lab.text)) and look for closed.",
-                 "There may be more than one. Change one and look at the sign here.",
+                 "There may be more than one. Choose \(lab(Lab.keep)) for it, then \(lab(Lab.change)) in its row, and type opened. Look at the sign here.",
                  "Both words have six letters, so nothing behind them has to change."]
         case 7: ["Look for \(lab(Lab.exactly)) \(number(184_250)).",
                  "Two of the results belong together. Choose \(lab(Lab.keep)) for both.",

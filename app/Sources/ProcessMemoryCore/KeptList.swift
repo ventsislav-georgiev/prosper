@@ -20,6 +20,14 @@ public enum KeptColumn: CaseIterable, Sendable {
     case name, address, kind, value
 }
 
+package extension KeptList {
+    /// #3590: so many bytes at the address of a row, whatever its kind is.
+    func piece(of id: KeptID, size: Int) -> KeptReads.Piece? {
+        guard size > 0, case .at(let address)? = address(of: id) else { return nil }
+        return KeptReads.Piece(address: address, size: size)
+    }
+}
+
 /// What to read for the rows on screen, each address once.
 public struct KeptReads: Equatable, Sendable {
     public struct Piece: Equatable, Sendable {
@@ -245,6 +253,7 @@ public struct KeptList: Sendable {
         let (parent, index) = try place(spot)
         guard rows.count <= limits.rows - count else { throw .tooManyRows(limit: limits.rows) }
         guard tree.depth(of: parent) < limits.depth else { throw .tooDeep(limit: limits.depth) }
+        try checkTypes(adding: rows)
         let ids = rows.map { _ in newID() }
         for (id, row) in zip(ids, rows) { tree.set(id, KeptTree.Item(content: row, parent: parent)) }
         var children = tree.children(of: parent)
@@ -280,6 +289,7 @@ public struct KeptList: Sendable {
         let (parent, index) = try place(spot)
         guard lines.count <= limits.rows - count else { throw .tooManyRows(limit: limits.rows) }
         guard (lines.map(\.depth).max() ?? 0) < limits.depth - tree.depth(of: parent) else { throw .tooDeep(limit: limits.depth) }
+        try checkTypes(adding: lines.map(\.content))
         let tops = insert(lines, below: parent, at: index).tops
         keep(.add, lines.count)
         return tops

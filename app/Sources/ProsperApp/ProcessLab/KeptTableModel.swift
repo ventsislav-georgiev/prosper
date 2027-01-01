@@ -535,6 +535,16 @@ final class KeptTableModel {
         onChoose?(ids, choice)
     }
 
+    /// #3590: one look at so many bytes of a row, for a small window.
+    func look(at id: KeptID?, _ count: Int) async -> KeptTextWindow.Seen {
+        guard !isGone, let source else { return .gone }
+        guard let id, let piece = list.piece(of: id, size: count) else { return .unreadable }
+        let target = target
+        let answer = await Task.detached(priority: .userInitiated) { await source.read([piece]) }.value
+        guard self.target == target, case .values(let values) = answer else { return .gone }
+        return values.first.flatMap { $0 }.map(KeptTextWindow.Seen.bytes) ?? .unreadable
+    }
+
     // MARK: copy and paste
 
     func copy(_ ids: Set<KeptID>) {

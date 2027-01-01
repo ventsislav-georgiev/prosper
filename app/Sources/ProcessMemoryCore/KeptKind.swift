@@ -83,6 +83,14 @@ public enum KeptKind: Hashable, Sendable {
 
     public var isNumber: Bool { if case .number = self { true } else { false } }
 
+    /// #3590: what is typed may be shorter than the row: a text or bytes.
+    public var hasRoom: Bool {
+        switch self {
+        case .text, .bytes: true
+        case .number, .bits, .ownType: false
+        }
+    }
+
     /// The word for it in a file and in copied rows. The length stands beside it.
     var word: String {
         switch self {
@@ -108,6 +116,33 @@ public extension KeptShow {
     /// Texts, rows of bytes, bits and own types have one look only.
     func fits(_ kind: KeptKind) -> Bool {
         if case .number(let type) = kind { fits(type) } else { self == .usual }
+    }
+}
+
+// MARK: - room in a row (#3590)
+
+public extension KeptWords {
+    static let textHint = "A text, or bytes, shorter than the row leave the rest of it as it is. What is longer is not written."
+    static func length(_ locale: Locale) -> String { "The length is a number from 1 to \(KeptLength.limit.formatted(.number.locale(locale)))." }
+
+    /// What becomes of a typed text, or of bytes, that does not fill its row; said while it is typed. Nil: it fills it, or cannot be read.
+    static func room(_ text: String, _ kind: KeptKind, locale: Locale) -> String? {
+        func bytes(_ count: Int) -> String { count == 1 ? "1 byte" : "\(count.formatted(.number.locale(locale))) bytes" }
+        let size = kind.size, plain: KeptKind, zero: Int
+        switch kind {
+        case .text(let form, let length, let isEnded): (plain, zero) = (.text(form, length, isEnded: false), isEnded ? form.unit : 0)
+        case .bytes: (plain, zero) = (kind, 0)
+        case .number, .bits, .ownType: return nil
+        }
+        let count: Int
+        do throws(KeptMiss) { count = try KeptValue.bytes(text, kind: plain, show: .usual, locale: locale).count } catch {
+            return error == .longerThanRow ? "This is longer than the row, which has \(bytes(size)), so it will not be written. Type in the menu of the row makes it longer." : nil
+        }
+        guard count + zero <= size else { return "There is no room for the zero that ends the text, so none is written behind it." }
+        let rest = size - count - zero
+        guard rest > 0 else { return nil }
+        return "This is shorter than the row. " + (zero > 0 ? "A zero is written behind it. " : "")
+            + (rest == 1 ? "The last byte stays as it is." : "The last \(bytes(rest)) stay as they are.")
     }
 }
 

@@ -519,7 +519,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             guard let window = outline.window else { return }
             // #3508: a group can hand a value on that it has not itself.
             let ids = own.union(ids.filter { model.list[$0]?.below.contains(.changes) == true })
-            return present(KeptValueWindow(count: takers.count, below: below, locale: model.locale) { [weak model] in model?.change(ids, to: $0) }, window)
+            let kinds = Set(takers.compactMap { model.list[$0]?.data?.kind })
+            return present(KeptValueWindow(count: takers.count, below: below, kinds: kinds, locale: model.locale) { [weak model] in model?.change(ids, to: $0) }, window)
         }
         guard let row = rows(own).first, let id = id(at: row), let value = model.typedValue(id), let column = KeptColumn.allCases.firstIndex(of: .value) else { return }
         outline.scrollRowToVisible(row)
@@ -529,7 +530,19 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         cell.label.isEditable = true
         cell.label.delegate = self
         renaming = (own, value, cell.label, true)
+        sayRoom(value)
         outline.window?.makeFirstResponder(cell.label)
+    }
+
+    /// #3590: what will not fit its row, or not fill it, is said while it is typed.
+    func controlTextDidChange(_ notification: Notification) {
+        if let renaming, renaming.isValue { sayRoom(renaming.field.currentEditor()?.string ?? renaming.field.stringValue) }
+    }
+
+    private func sayRoom(_ typed: String) {
+        guard let kind = renaming?.ids.first.flatMap({ model.list[$0]?.data?.kind }), kind.hasRoom else { return }
+        let text = KeptWords.room(typed, kind, locale: model.locale)
+        if text != model.problem { model.say(text) }
     }
 
     /// By Return the keys go back to the table; by a click they go where the person clicked.
@@ -556,6 +569,8 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         now.field.placeholderString = nil
         // One untouched name does not go to the other rows by a stray Return.
         if now.isValue {
+            // #3590: said of what was being typed.
+            if let kind = now.ids.first.flatMap({ model.list[$0]?.data?.kind }), kind.hasRoom { model.say(nil) }
             // The old value first: the new one stands there when the tool has written it.
             reload()
             if keeps, typed != now.name { model.change(now.ids, to: typed) }
@@ -617,6 +632,11 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
         }
         add(KeptBitsWindow.item, to: kinds, isOn: data.allSatisfy { if case .bits = $0.kind { true } else { false } }) { $0.editBits(ids) }
         kinds.items.last?.toolTip = "Only some bits of the bytes at the address"
+        // #3590
+        add(KeptTextWindow.What.text.item, to: kinds, isOn: data.allSatisfy { if case .text = $0.kind { true } else { false } }) { $0.editText(ids, .text) }
+        kinds.items.last?.toolTip = "So many bytes at the address, read as letters"
+        add(KeptTextWindow.What.bytes.item, to: kinds, isOn: data.allSatisfy { if case .bytes = $0.kind { true } else { false } }) { $0.editText(ids, .bytes) }
+        kinds.items.last?.toolTip = "So many bytes at the address, as they are"
         // #3568: those that rows of this list have; #3573: and those of the settings.
         let own = model.offeredTypes
         if !own.isEmpty { kinds.addItem(.separator()) }
@@ -630,6 +650,7 @@ final class KeptTableController: NSObject, NSOutlineViewDataSource, NSOutlineVie
             kinds.items.last?.toolTip = "Makes, changes and deletes value types of your own"
         }
         addMenu("Type", data.isEmpty ? nil : kinds)
+        if data.isEmpty { menu.items.last?.toolTip = KeptWords.refusal(ids.isEmpty ? .nothingChosen : .groupsOnly, locale: model.locale) }
         let shows = Self.menu()
         for show in KeptShow.allCases {
             add(KeptWords.show(show), to: shows, isOn: data.allSatisfy { $0.show == show }, isEnabled: data.allSatisfy { show.fits($0.kind) }) {

@@ -42,6 +42,7 @@ public extension KeptList {
         var match = KeptMatch(self, file.lines)
         let plan = match.plan(file, joinsNotes: KeptFrame.joined(frame.notes, file.frame.notes) != frame.notes)
         guard plan.added <= limits.rows - count else { throw .tooManyRows(limit: limits.rows) }
+        try checkTypes(adding: plan.adding.flatMap(\.lines).map(\.content))
         for add in plan.adding where (add.lines.map(\.depth).max() ?? 0) >= limits.depth - tree.depth(of: add.parent) {
             throw .tooDeep(limit: limits.depth)
         }
@@ -74,6 +75,8 @@ public extension KeptList {
             row.asksWhichBits = row.data?.kind == mine.data?.kind ? mine.asksWhichBits : theirs.asksWhichBits
             if row != mine { changed.append((meeting.row, row)) }
         }
+        // #3590: rows that take the other content can bring types too.
+        try checkTypes(leaving: changed.compactMap { self[$0.0] }, adding: changed.map(\.1) + plan.adding.flatMap(\.lines).map(\.content))
         var frame = frame
         frame.notes = KeptFrame.joined(frame.notes, plan.file.frame.notes)
         frame.names = OwnNamesPart.joined(frame.names, plan.file.frame.names, choice) ?? frame.names

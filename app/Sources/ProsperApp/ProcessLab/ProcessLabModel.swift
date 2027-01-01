@@ -265,7 +265,6 @@ final class ProcessLabModel: ObservableObject {
     /// Why the hits cannot go into the kept list; nil: they can.
     var whyNotKeep: String? {
         if let why = session.whyNotTake { return why }
-        if let why = Self.whyNotKept(session.subject) { return why }
         return chosen.isEmpty ? "Select results first." : nil
     }
 
@@ -300,7 +299,7 @@ final class ProcessLabModel: ObservableObject {
     @discardableResult
     func keep(_ places: IndexSet, as type: ValueType? = nil) -> Task<Void, Never>? {
         guard !places.isEmpty else { return nil }
-        guard session.whyNotTake == nil, Self.whyNotKept(session.subject) == nil else {
+        guard session.whyNotTake == nil else {
             note = whyNotKeep
             return nil
         }
@@ -313,7 +312,7 @@ final class ProcessLabModel: ObservableObject {
         return Task {
             guard let hits = await session.take(part), !hits.isEmpty else { return }
             let lines = hits.compactMap { lines($0, as: type, isHex: isHex) }
-            guard !lines.isEmpty else { return note = "None was kept: another type is at these places now." }
+            guard !lines.isEmpty else { return note = whyNone }
             let rows = kept.add(lines.flatMap { $0 })
             guard !rows.isEmpty else { return }       // the kept list says why
             note = rows.count < places.count ? "Kept \(count(rows.count)) of \(count(places.count))." + (part.count < places.count ? " The kept list is full." : "") : "Kept \(count(rows.count))."
@@ -341,8 +340,7 @@ final class ProcessLabModel: ObservableObject {
         if let why = session.whyNotTake { return why }
         switch session.subject {
         case .number: if let own = session.sought?.own, !own.canBeWritten { return OwnTypeWords.noWayBack }
-        case .allNumbers, .together, .bits: return "Keep it first: its value can be changed in the list below."
-        case .text, .bytes: return "Only numbers can be changed here."
+        case .allNumbers, .together, .bits, .text, .bytes: return "Keep it first: its value can be changed in the list below."
         }
         return nil
     }
@@ -460,10 +458,44 @@ enum ProcessLabSplit {
 final class ProcessLabAdd: ObservableObject {
     @Published var address = "" { didSet { if address != oldValue { isPressed = false } } }
     @Published var name = ""
-    @Published var kind = ValueType.int32
+    @Published var kind = Kind.number(.int32)
+    /// #3590: of a text or a row of bytes.
+    @Published var length = "\(KeptTextWindow.usualText)"
     @Published private(set) var isPressed = false
     private let model: ProcessLabModel
     init(_ model: ProcessLabModel) { self.model = model }
+
+    /// #3590: a text typed by hand ends at a zero: how long it is there is not known.
+    enum Kind: Hashable {
+        case number(ValueType), text(TextForm), bytes, own(OwnType)
+        var hasLength: Bool {
+            switch self {
+            case .text, .bytes: true
+            case .number, .own: false
+            }
+        }
+        @MainActor func title(_ locale: Locale) -> String {
+            switch self {
+            case .number(let type): ScanWords.name(type)
+            case .text(let form): "Text, \(KeptTextWindow.name(form)), ends at a zero"
+            case .bytes: "Row of bytes"
+            case .own(let type): KeptTableWords.clean(KeptWords.kind(.ownType(type), locale: locale))
+            }
+        }
+    }
+    static let lengths: [Kind] = TextForm.allCases.map(Kind.text) + [.bytes]
+    var own: [OwnType] { model.types.kept.types.all }
+    var locale: Locale { model.kept.locale }
+    private var keptKind: KeptKind? {
+        switch kind {
+        case .number(let type): .number(type)
+        case .text(let form): KeptLength(typed: length).map { .text(form, $0, isEnded: true) }
+        case .bytes: KeptLength(typed: length).map(KeptKind.bytes)
+        case .own(let type): .ownType(type)
+        }
+    }
+    /// What is wrong with the length; an empty field says nothing until Add was pressed.
+    var lengthFault: String? { keptKind != nil || length.isEmpty && !isPressed ? nil : KeptWords.length(locale) }
 
     static let kinds = ValueShape.allCases.filter(\.isNumber).flatMap { shape in
         shape.type(withSign: true).isDecimal ? [shape.type(withSign: true)] : [shape.type(withSign: true), shape.type(withSign: false)]
@@ -481,7 +513,7 @@ final class ProcessLabAdd: ObservableObject {
 
     func add() {
         isPressed = true
-        guard case .success(let read) = read else { return }
+        guard case .success(let read) = read, let kind = keptKind else { return }
         _ = model.kept.add([KeptContent(name: name, data: KeptData(place: read.place, kind: kind))])
         model.close(.add)
     }

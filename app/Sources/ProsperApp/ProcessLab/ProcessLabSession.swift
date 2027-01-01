@@ -39,7 +39,9 @@ struct ProcessLabHit: Identifiable, Equatable, Sendable {
     static let unreadable = "cannot be read"
 
     init(_ id: Int, _ row: MemoryRow, _ subject: ScanSubject, sought: ScanSought? = nil, hex: Bool, locale: Locale) {
-        let more = ProcessLabMore(row, sought, hex: hex, locale: locale)
+        var made = ProcessLabMore(row, sought, hex: hex, locale: locale)
+        made.found = KeptKind(found: row, subject)
+        let more = made
         func text(_ bytes: [UInt8]?, isOld: Bool = false) -> String? {
             bytes.flatMap { more.text($0, isOld: isOld, sought) ?? row.text($0, subject, hex: hex, locale: locale) }.map { ProcessText.shown($0) }
         }

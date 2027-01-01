@@ -16,6 +16,8 @@ public struct KeptTextFault: Error, Equatable, Sendable {
         case kind, word, twice, choice
         /// #3568: what a row says of a type of one's own.
         case ownType
+        /// #3590: of those, as `KeptRefusal` has it.
+        case tooManyTypes(limit: Int)
         /// Of a text or a row of bytes.
         case length
         /// #3457: the first bit or how many.
@@ -96,7 +98,9 @@ public enum KeptText {
     }
 
     /// All rows or none.
-    public static func read(_ text: String, limits: KeptLimits = KeptLimits()) throws(KeptTextFault) -> [KeptLine] {
+    public static func read(_ text: String, limits: KeptLimits = KeptLimits()) throws(KeptTextFault) -> [KeptLine] { try read(text, limits: limits, types: TypesRead()) }
+
+    static func read(_ text: String, limits: KeptLimits, types: TypesRead) throws(KeptTextFault) -> [KeptLine] {
         guard text.utf8.count <= lengthLimit else { throw KeptTextFault(line: nil, reason: .tooLong) }
         let all = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated()
             .filter { !$0.element.allSatisfy(\.isWhitespace) }
@@ -111,7 +115,7 @@ public enum KeptText {
             do throws(Stop) {
                 let blanks = line.prefix { $0 == " " }.count
                 guard blanks % 2 == 0, blanks / 2 <= (result.last?.depth ?? -1) + 1 else { throw Stop(.indent) }
-                var reader = LineReader(line.dropFirst(blanks))
+                var reader = LineReader(line.dropFirst(blanks), types)
                 result.append(KeptLine(depth: blanks / 2, content: try reader.row()))
             } catch { throw KeptTextFault(line: at + 1, reason: error.reason) }
         }
@@ -146,11 +150,35 @@ public enum KeptText {
         init(_ reason: KeptTextFault.Reason) { self.reason = reason }
     }
 
+    /// #3590: the types of one text, each read once: a formula takes longer than all the rest of its row.
+    final class TypesRead: PointerMapPrivate {
+        struct Words: Hashable, PointerMapPrivate {
+            let id: UUID, type: ValueType, isTurned: Bool, texts: [String]
+        }
+        private var known: [Words: OwnType] = [:], all: Set<OwnType> = []
+        /// How many were made out of their words.
+        private(set) var made = 0
+
+        func type(_ words: Words) throws(Stop) -> OwnType {
+            if let type = known[words] { return type }
+            let type: OwnType, texts = words.texts
+            guard texts.count >= 2 else { throw Stop(.ownType) }
+            do throws(OwnTypeFault) {
+                type = try OwnType(id: words.id, name: texts[0], type: words.type, isTurned: words.isTurned, formula: texts[1], back: texts.count == 3 ? texts[2] : nil)
+            } catch { throw Stop(.ownType) }
+            made += 1
+            all.insert(type)
+            guard all.count <= OwnTypesPart.limit else { throw Stop(.tooManyTypes(limit: OwnTypesPart.limit)) }
+            known[words] = type
+            return type
+        }
+    }
+
     private struct LineReader {
-        private let scalars: [Unicode.Scalar]
+        private let scalars: [Unicode.Scalar], types: TypesRead
         private var at = 0
 
-        init(_ line: Substring) { scalars = Array(line.unicodeScalars) }
+        init(_ line: Substring, _ types: TypesRead) { (scalars, self.types) = (Array(line.unicodeScalars), types) }
 
         private var next: Unicode.Scalar? { at < scalars.count ? scalars[at] : nil }
 
@@ -245,9 +273,7 @@ public enum KeptText {
                 }
             }
             guard let id = words.first.flatMap(UUID.init(uuidString:)), words.count == 1 || words.last == KeptText.turned, texts.count >= 2 else { throw Stop(.ownType) }
-            do throws(OwnTypeFault) {
-                return try OwnType(id: id, name: texts[0], type: type, isTurned: words.count == 2, formula: texts[1], back: texts.count == 3 ? texts[2] : nil)
-            } catch { throw Stop(.ownType) }
+            return try types.type(.init(id: id, type: type, isTurned: words.count == 2, texts: texts))
         }
 
         private mutating func choices() throws(Stop) -> [KeptChoice] {
@@ -337,6 +363,7 @@ public extension KeptWords {
         case .word: "There is a word here that means nothing."
         case .twice: "The same thing is said twice."
         case .ownType: "The type of your own is not written as it should be."
+        case .tooManyTypes(let limit): types(limit, locale)
         case .choice: "The names for values are not written as \"1\" = \"On\"."
         }
         return "Nothing was pasted. " + (fault.line.map { "Line \($0.formatted(.number.locale(locale))): " } ?? "") + why

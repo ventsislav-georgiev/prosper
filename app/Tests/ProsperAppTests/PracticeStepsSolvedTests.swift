@@ -131,12 +131,6 @@ final class PracticeStepsSolvedTests: XCTestCase {
             guard let new = kept.list.children(of: nil).last, !before.contains(new) else { throw Trouble(description: "step \(step): not kept: \(model.note ?? "no word")") }
             return new
         }
-        /// As "Add Address" and the menu of the kinds do it.
-        func add(_ address: UInt64, _ kind: KeptKind) throws -> KeptID {
-            guard let row = kept.add([KeptContent(data: KeptData(place: .address(address), kind: .number(.int32)))]).first else { throw Trouble(description: "step \(step): \(kept.problem ?? "not added")") }
-            kept.setKind([row], kind)
-            return row
-        }
         func change(_ rows: KeptID..., to text: String) async throws {
             kept.change(Set(rows), to: text)
             try await written()
@@ -268,16 +262,26 @@ final class PracticeStepsSolvedTests: XCTestCase {
         }
     }
 
-    /// Two: the sign, and its copy in the other form. A text that was found is changed as a row of the list with the kind Text.
+    /// Two: the sign, and its copy in the other form. #3590: each is kept from the results, as long as it was typed.
     func testStep6AText() async throws {
         try await solve(6) { s in
-            let hits = try await s.first(.text, .exact, "closed"), length = try XCTUnwrap(KeptLength(8)), wide = try XCTUnwrap(KeptLength(16))
+            let hits = try await s.first(.text, .exact, "closed")
+            s.expect(hits, most: 2, s.places)
+            for hit in hits { try await s.change(try await s.keep(hit), to: "opened") }
+            XCTAssertEqual(try s.look(), "yes right")
+        }
+        // The long way: the copy first, then a longer word, for which the row has to be made longer.
+        try await solve(6) { s in
+            let hits = try await s.first(.text, .exact, "closed"), length = try XCTUnwrap(KeptLength(8))
             s.expect(hits, most: 2, s.places)
             guard hits.count == 2 else { throw Trouble(description: "no two results") }
-            let copy = try s.add(hits[1].at, .text(.utf16, wide, isEnded: true))
+            let copy = try await s.keep(hits[1])
             try await s.change(copy, to: "opened")
             XCTAssertEqual(try s.look(), "no only-copy")
-            let sign = try s.add(hits[0].at, .text(.utf8, length, isEnded: true))
+            let sign = try await s.keep(hits[0])
+            s.kept.change([sign], to: "opened!")
+            XCTAssertEqual(s.kept.problem, KeptWords.miss(.longerThanRow))
+            s.kept.setKind([sign], .text(.utf8, length, isEnded: true))
             try await s.change(sign, to: "opened!")
             XCTAssertEqual(try s.look(), "no wrong-end")
             try await s.change(sign, to: "opened")

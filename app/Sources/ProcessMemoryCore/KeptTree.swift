@@ -97,6 +97,8 @@ public enum KeptRefusal: Error, Equatable, Sendable {
     case previewOutdated
     case notesTooLong(limit: Int)
     case tooManyNames(limit: Int)
+    /// #3590: types of one's own, more than a file can have.
+    case tooManyTypes(limit: Int)
 }
 
 /// The rows and who lies below whom. Keeps what each changed row was before, so any act can be taken back.

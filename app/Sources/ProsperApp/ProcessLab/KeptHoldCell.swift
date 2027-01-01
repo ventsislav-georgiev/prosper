@@ -86,16 +86,19 @@ final class KeptValueWindow: NSWindow {
     private let run: (String) -> Void
 
     /// `below`: #3527: those of them that are not chosen themselves.
-    init(count: Int, below: Int = 0, locale: Locale, run: @escaping (String) -> Void) {
+    /// `kinds`: of the rows; #3590: of texts and bytes another hint, and nothing to add to them.
+    init(count: Int, below: Int = 0, kinds: Set<KeptKind> = [], locale: Locale, run: @escaping (String) -> Void) {
         self.run = run
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 160), styleMask: [.titled], backing: .buffered, defer: true)
+        let room = kinds.contains(where: \.hasRoom), calculates = kinds.isEmpty || kinds.contains(where: \.calculates), more: CGFloat = room && calculates ? 34 : 0
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 400, height: 160 + more), styleMask: [.titled], backing: .buffered, defer: true)
         isReleasedWhenClosed = false
         isRestorable = false
         isExcludedFromWindowsMenu = true
         title = "Change Value"
-        let head = NSTextField(labelWithString: Self.head(count, below, locale)), hint = NSTextField(wrappingLabelWithString: KeptWords.changeHint)
+        let head = NSTextField(labelWithString: Self.head(count, below, locale)), hint = NSTextField(wrappingLabelWithString: [calculates ? KeptWords.changeHint : nil, room ? KeptWords.textHint : nil].compactMap { $0 }.joined(separator: " "))
         choice.addItems(withTitles: Act.allCases.map(\.title))
         choice.setAccessibilityLabel("What to do with each value")
+        choice.isEnabled = calculates
         field.setAccessibilityLabel("Value")
         (field.target, field.action) = (self, #selector(take))
         (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
@@ -103,8 +106,8 @@ final class KeptValueWindow: NSWindow {
         cancel.keyEquivalent = "\u{1B}"
         ok.keyEquivalent = "\r"
         let content = NSView()
-        for (view, frame) in [(head, NSRect(x: 20, y: 128, width: 360, height: 18)), (choice, NSRect(x: 17, y: 94, width: 126, height: 26)),
-                              (field, NSRect(x: 150, y: 96, width: 230, height: 24)), (hint, NSRect(x: 20, y: 52, width: 360, height: 34)),
+        for (view, frame) in [(head, NSRect(x: 20, y: 128 + more, width: 360, height: 18)), (choice, NSRect(x: 17, y: 94 + more, width: 126, height: 26)),
+                              (field, NSRect(x: 150, y: 96 + more, width: 230, height: 24)), (hint, NSRect(x: 20, y: 52, width: 360, height: 34 + more)),
                               (cancel, NSRect(x: 200, y: 14, width: 90, height: 30)), (ok, NSRect(x: 292, y: 14, width: 90, height: 30))] as [(NSView, NSRect)] {
             view.frame = frame
             content.addSubview(view)

@@ -472,7 +472,7 @@ final class ProcessLabWindowTests: XCTestCase {
         XCTAssertEqual(add.refusal?.reason, .empty)
         add.address = "libshap.dylib"
         XCTAssertEqual(add.refusal?.suggestion, "libshop.dylib")
-        (add.address, add.name, add.kind) = ("libshop.dylib+4", "coins", .uint16)
+        (add.address, add.name, add.kind) = ("libshop.dylib+4", "coins", .number(.uint16))
         add.add()
         let kept = s.model.kept.list
         XCTAssertEqual(kept.shown.first.flatMap { kept[$0.id] }, KeptContent(name: "coins", data: KeptData(place: .library(.named("libshop.dylib"), PlaceDistance(4)), kind: .uint16)))

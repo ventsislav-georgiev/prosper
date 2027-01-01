@@ -1,0 +1,62 @@
+{
+ "entry": 3590,
+ "filter": "ProcessLabTextRowsTests",
+ "mutants": [
+  {
+   "name": "m1_a_found_text_loses_its_form",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabKinds.swift",
+   "old": "self = .text(form, length, isEnded: false)",
+   "new": "self = .text(form == .utf8 ? form : .utf8, length, isEnded: false)",
+   "filter": "ProcessLabKindsTests/testAFoundTextIsKeptInItsFormAndAsLongAsItWasTyped",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_a_late_look_is_shown",
+   "file": "app/Sources/ProsperApp/ProcessLab/KeptTextWindow.swift",
+   "old": "            guard !Task.isCancelled else { return }\n",
+   "new": "",
+   "filter": "ProcessLabTextRowsTests/testALateAnswerIsPassedOver",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_the_whole_row_is_looked_at",
+   "file": "app/Sources/ProsperApp/ProcessLab/KeptTextWindow.swift",
+   "old": "let part = kind.first(Self.mostSeen)",
+   "new": "let part = kind.first(KeptLength.limit)",
+   "filter": "ProcessLabTextRowsTests/testTheWindowTakesOnlyALengthThatARowCanHave",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_no_word_of_the_zero_without_room",
+   "file": "app/Sources/ProcessMemoryCore/KeptKind.swift",
+   "old": "guard count + zero <= size else {",
+   "new": "guard count <= size else {",
+   "filter": "ProcessLabTextRowsTests/testWhatDoesNotFillTheRowIsSaid",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_what_was_said_stays_after_the_field",
+   "file": "app/Sources/ProsperApp/ProcessLab/KeptTableView.swift",
+   "old": "kind.hasRoom { model.say(nil) }",
+   "new": "kind.hasRoom {}",
+   "filter": "ProcessLabTextRowsTests/testItIsSaidWhileItIsTypedAndGoneWithTheField",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_types_that_come_are_not_counted",
+   "file": "app/Sources/ProcessMemoryCore/OwnTypesKept.swift",
+   "old": "guard after <= max(OwnTypesPart.limit, before) else {",
+   "new": "guard after <= max(OwnTypesPart.limit, before) + 1 else {",
+   "filter": "ProcessLabTextRowsTests/testMoreTypesThanAListCanSaveAreRefusedBeforeARowComes",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_each_row_reads_its_type_anew",
+   "file": "app/Sources/ProcessMemoryCore/KeptText.swift",
+   "old": "            known[words] = type\n",
+   "new": "",
+   "filter": "ProcessLabTextRowsTests/testATypeIsReadOnceHoweverManyRowsHaveIt",
+   "expect": "killed"
+  }
+ ]
+}

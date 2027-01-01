@@ -195,6 +195,8 @@ final class ProcessLabSmallPanelModel: ObservableObject {
     func type(_ id: KeptID, _ text: String) {
         drafts[id] = text.isEmpty ? nil : text
         if fault != nil { fault = nil }
+        // #3590: an empty field says nothing.
+        if let kind = kept.list[id]?.data?.kind, kind.hasRoom { kept.say(KeptWords.room(text, kind, locale: kept.locale)) }
     }
 
     /// false: the text stays in the field, and the panel says why.
@@ -206,6 +208,7 @@ final class ProcessLabSmallPanelModel: ObservableObject {
             return false
         }
         (fault, drafts[id]) = (nil, nil)
+        if data.kind.hasRoom { kept.say(nil) }
         kept.change([id], to: text, from: .smallPanel)
         return true
     }

@@ -250,7 +250,7 @@ struct ProcessLabPickerSheet: View {
 struct ProcessLabAddSheet: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var add: ProcessLabAdd
-    nonisolated static func size(scale: CGFloat) -> NSSize { NSSize(width: 440 * scale, height: 270 * scale) }
+    nonisolated static func size(scale: CGFloat) -> NSSize { NSSize(width: 440 * scale, height: 320 * scale) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(8)) {
@@ -272,8 +272,26 @@ struct ProcessLabAddSheet: View {
             }
             .padding(.leading, sz(ProcessLabPanelView.labels) + sz(8))
             ProcessLabLabelled("Kind") {
-                Picker("", selection: $add.kind) { ForEach(ProcessLabAdd.kinds, id: \.self) { Text(ScanWords.name($0)).tag($0) } }
-                    .labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("Kind of value")
+                Picker("", selection: $add.kind) {
+                    ForEach(ProcessLabAdd.kinds.map(ProcessLabAdd.Kind.number) + ProcessLabAdd.lengths, id: \.self) { Text($0.title(add.locale)).tag($0) }
+                    if !add.own.isEmpty {
+                        Divider()
+                        ForEach(add.own.map(ProcessLabAdd.Kind.own), id: \.self) { Text($0.title(add.locale)).tag($0) }
+                    }
+                }
+                .labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading).accessibilityLabel("Kind of value")
+            }
+            // #3590
+            if add.kind.hasLength {
+                ProcessLabLabelled("Length") {
+                    HStack(spacing: sz(6)) {
+                        ProcessLabField(prompt: "", voice: "Length in bytes", text: add.length, set: { [weak add] in add?.length = $0 }, enter: { [weak add] in add?.add() }, escape: { [weak add] in add?.leave() })
+                            .frame(width: sz(90))
+                        Text("bytes").font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
+                        Spacer(minLength: 0)
+                    }
+                }
+                if let fault = add.lengthFault { ProcessLabWrong(text: fault).padding(.leading, sz(ProcessLabPanelView.labels) + sz(8)) }
             }
             ProcessLabLabelled("Name") {
                 ProcessLabField(prompt: "", voice: "Name", text: add.name, set: { [weak add] in add?.name = $0 }, enter: { [weak add] in add?.add() }, escape: { [weak add] in add?.leave() })

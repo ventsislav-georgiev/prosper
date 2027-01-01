@@ -98,6 +98,18 @@ public extension KeptList {
         return counts
     }
 
+    /// #3590: more types than a file can have are refused before any row comes. Those that are there already never stand in the way.
+    func checkTypes(leaving: [KeptContent] = [], adding: [KeptContent]) throws(KeptRefusal) {
+        let new = adding.compactMap { $0.data?.kind.asOwnType }
+        guard !new.isEmpty else { return }
+        var counts = ownTypeCounts
+        let before = counts.count
+        for type in leaving.compactMap({ $0.data?.kind.asOwnType }) { counts[type, default: 0] -= 1 }
+        for type in new { counts[type, default: 0] += 1 }
+        let after = counts.values.reduce(0) { $0 + ($1 > 0 ? 1 : 0) }
+        guard after <= max(OwnTypesPart.limit, before) else { throw .tooManyTypes(limit: OwnTypesPart.limit) }
+    }
+
     /// As `follow(_:)`, for several types in one act.
     mutating func follow(_ types: [OwnType]) throws(KeptRefusal) {
         let new = Dictionary(types.map { ($0.id, $0) }) { _, last in last }

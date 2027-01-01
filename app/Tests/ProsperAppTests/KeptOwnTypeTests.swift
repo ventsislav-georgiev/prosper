@@ -191,7 +191,9 @@ final class KeptOwnTypeTests: XCTestCase {
         XCTAssertEqual(again.lines, file.lines)
         XCTAssertEqual(again.frame, file.frame)
         // A list that has one more in its rows is not written with one missing.
-        try list.add([row("more", .ownType(try type("More", id: UUID())))])
+        XCTAssertThrowsError(try list.add([row("more", .ownType(try type("More", id: UUID())))])) { XCTAssertEqual($0 as? KeptRefusal, .tooManyTypes(limit: OwnTypesPart.limit)) }
+        // As the menu of a row can still do it.
+        try list.setKind(Set(try list.add([row("more", .number(.int32))])), .ownType(try type("More", id: UUID())))
         XCTAssertThrowsError(try KeptFile(list).written()) { XCTAssertEqual(($0 as? KeptFileFault)?.reason, .tooManyTypes(limit: OwnTypesPart.limit)) }
     }
 
