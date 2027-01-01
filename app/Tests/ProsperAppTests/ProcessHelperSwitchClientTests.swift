@@ -72,7 +72,7 @@ final class ProcessHelperSwitchClientTests: XCTestCase {
 
     func testANumberThatIsNoResult() async {
         let wire = Wire(), client = wire.client()
-        for (at, number) in [Int32(-1), 16, .max].enumerated() {
+        for (at, number) in [Int32(-1), 19, .max].enumerated() {
             let asked = await turn(true, client, wire)
             wire.reply(at, number)
             let answer = await asked.value

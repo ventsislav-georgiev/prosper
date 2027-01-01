@@ -61,6 +61,32 @@ final class ProcessHelperTargetTests: XCTestCase {
         for (name, text) in try sources() { XCTAssertNil(first(text), name) }
     }
 
+    /// #3648: the actions are books and words so far: nothing that could ask macOS for an administrator, and nobody who uses them.
+    func testTheActionsAreConnectedToNothing() throws {
+        let files = Dictionary(uniqueKeysWithValues: try sources().map { ($0.name, $0.text) })
+        let want = ["HelperAction.swift": ["ProtectedPrograms"], "HelperGrants.swift": ["Darwin", "ProtectedPrograms"], "HelperPrompt.swift": ["Darwin", "Foundation"]]
+        for (name, modules) in want {
+            let text = try XCTUnwrap(files[name])
+            XCTAssertEqual(ImportScan.modules(in: text), modules, name)
+            for word in ["AuthorizationC", "AuthorizationR", "Dispatch", "Task {", "async", "sleep", "URL", "FileManager", "FileHandle", " open("] {
+                XCTAssertFalse(text.contains(word), "\(name): \(word)")
+            }
+        }
+        let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller)\b/
+        let dir = Self.appDir.appendingPathComponent("Sources")
+        var seen = 0
+        for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") {
+            guard !file.hasPrefix("ProcessHelperCore/") else { continue }
+            seen += 1
+            XCTAssertFalse(try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8).contains(names), file)
+        }
+        XCTAssertGreaterThan(seen, 500)
+        XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
+        let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
+        XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/).map { String($0.1) }, ["helperInfo", "ask", "setReads"], "no call for an action")
+        XCTAssertEqual(HelperAction.group, 2)
+    }
+
     /// A line is made of numbers and closed lists; `text` is the only text in the file, and it is what comes out.
     func testTheLogTakesNoText() throws {
         let log = try XCTUnwrap(try sources().first { $0.name == "HelperLog.swift" }).text

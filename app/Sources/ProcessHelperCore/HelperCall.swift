@@ -25,6 +25,12 @@ package enum HelperResult: Int32, Sendable, CaseIterable {
     case timeout = 14
     /// The switch file could not be made; the old state stays.
     case notStored = 15
+    /// #3648: a ninth program.
+    case tooMany = 16
+    /// There is no yes to use: none yet, used, older than 30 s, of another connection, or the request has ended.
+    case needsApproval = 17
+    /// The kernel refuses even root.
+    case protectedByMacOS = 18
 }
 
 /// How much one call may answer, and how soon it may be asked again.

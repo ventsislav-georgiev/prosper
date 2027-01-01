@@ -15,6 +15,10 @@ package enum HelperLogLine: Sendable, Equatable {
     case asked(HelperCall.Name, pid: Int32, HelperResult)
     /// pid 0: a call about all programs.
     case failed(HelperCall.Name, pid: Int32, errno: Int32)
+    /// #3648: what came of asking for an administrator, or why nobody was asked.
+    case approval(HelperAction, pids: [Int32], HelperResult)
+    /// One program of a request: refused when it was added, or what happened to it.
+    case action(HelperAction, pid: Int32, HelperResult)
 
     /// Arguments, open files and sockets are what a caller gains by the helper: that they were asked for is logged each time.
     package static func line(for call: HelperCall, _ result: HelperResult) -> HelperLogLine? {
@@ -33,6 +37,9 @@ package enum HelperLogLine: Sendable, Equatable {
         case .asked(.processArguments, let pid, let result): "arguments pid=\(pid) \(result)"
         case .asked(let call, let pid, let result): "\(call) pid=\(pid) \(result)"
         case .failed(let call, let pid, let errno): "read call=\(call) pid=\(pid) errno=\(errno)"
+        case .approval(let action, let pids, let result):
+            "approval kind=\(action.kind) value=\(action.value) pids=\(pids.map { "\($0)" }.joined(separator: ",")) \(result)"
+        case .action(let action, let pid, let result): "action kind=\(action.kind) value=\(action.value) pid=\(pid) \(result)"
         }
     }
 }

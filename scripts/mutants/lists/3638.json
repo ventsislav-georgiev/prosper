@@ -3,13 +3,13 @@
   "filter": "ActionVerdictTests|ExtensionTeamsTests",
   "mutants": [
     {"name": "m1_a_maker_falls_out", "file": "app/Sources/ProtectedPrograms/ProtectedTable.swift",
-     "old": "        Entry(nil, .team(\"PCBCQZJ7S7\"), .security),\n", "new": "",
+     "old": "        Entry(nil, .team(\"PCBCQZJ7S7\"), .security),   // Zscaler\n", "new": "",
      "expect": "killed", "filter": "ActionVerdictTests/testTheMakersOfSecurityAndManagementPrograms", "note": "made-up facts: a security program may be ended"},
     {"name": "m2_the_extensions_teams_do_not_count", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
      "old": "extensionTeams.contains(team) {", "new": "extensionTeams.contains(team), false {",
      "expect": "killed", "filter": "ActionVerdictTests/testProgramsThatWatchOrFilterAndTheTeamsOfExtensions", "note": "a security maker nobody listed"},
     {"name": "m3_a_broken_extension_is_passed_over", "file": "app/Sources/ProtectedPrograms/ExtensionTeams.swift",
-     "old": "facts.signature == .development else { return nil }", "new": "facts.signature == .development else { continue }",
+     "old": "lastPathComponent] else { return nil }", "new": "lastPathComponent] else { continue }",
      "expect": "killed", "filter": "ExtensionTeamsTests/testOneThatDoesNotHoldMakesAllUnknown", "note": "its maker's programs are then as any others"},
     {"name": "m4_a_closed_folder_is_an_empty_one", "file": "app/Sources/ProtectedPrograms/ExtensionTeams.swift",
      "old": "guard let folders = Self.items(in: folder) else { return nil }", "new": "guard let folders = Self.items(in: folder) else { return [] }",
@@ -25,6 +25,12 @@
      "expect": "killed", "filter": "ActionVerdictTests/testEveryEntryOfTheTable", "note": "in the middle of writing"},
     {"name": "m8_the_lists_before_the_signature", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
      "old": "        // Before all that is read from it: from here on a team is the one that signed.\n", "new": "        if let team = facts.team, let group = ProtectedTable.group(team: team) { return refusal(group, action).map { .never($0) } ?? .may }\n",
-     "expect": "killed", "filter": "ActionVerdictTests/testWithoutASignatureThatHoldsNothingIsDone", "note": "the order: a claimed password maker's team opens an unreadable program"}
+     "expect": "killed", "filter": "ActionVerdictTests/testWithoutASignatureThatHoldsNothingIsDone", "note": "the order: a claimed password maker's team opens an unreadable program"},
+    {"name": "m9_one_that_watches_is_as_any_other", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
+     "old": "if !facts.entitlements.isEmpty {", "new": "if false {",
+     "expect": "killed", "filter": "ActionVerdictTests/testProgramsThatWatchOrFilterAndTheTeamsOfExtensions", "note": "#3648: a security maker nobody listed, without an extension"},
+    {"name": "m10_a_session_not_known_is_none", "file": "app/Sources/ProtectedPrograms/ActionVerdict.swift",
+     "old": "case .unknown: return .never(.unreadable)", "new": "case .unknown: break",
+     "expect": "killed", "filter": "ActionVerdictTests/testALiveSessionAndOneThatCouldNotBeLookedUp", "note": "#3648: made-up facts"}
   ]
 }

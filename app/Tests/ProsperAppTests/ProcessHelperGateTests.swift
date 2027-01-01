@@ -156,6 +156,10 @@ final class ProcessHelperGateTests: XCTestCase {
             (.line(for: .processArguments(ref), .protectedProgram), "arguments pid=70 protectedProgram"),
             (.line(for: .openFiles(ref), .done), "openFiles pid=70 done"), (.line(for: .sockets(ref), .gone), "sockets pid=70 gone"),
             (.line(for: .processNumbers, .done), nil), (.line(for: .memoryMap(ref, filesOnly: true), .done), nil),
+            (.approval(.priority(5), pids: [70, 71], .declined), "approval kind=priority value=5 pids=70,71 declined"),
+            (.approval(.end, pids: [], .busy), "approval kind=end value=0 pids= busy"),
+            (.action(.forceEnd, pid: 70, .protectedByMacOS), "action kind=forceEnd value=0 pid=70 protectedByMacOS"),
+            (.action(.background(true), pid: 70, .gone), "action kind=background value=1 pid=70 gone"),
         ]
         for (line, text) in lines { XCTAssertEqual(line?.text, text) }
     }

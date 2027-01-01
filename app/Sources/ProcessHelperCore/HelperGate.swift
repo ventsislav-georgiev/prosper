@@ -1,5 +1,12 @@
 import Darwin
 
+/// #3648: a connection that may ask for an action now, and its user. Made by HelperGate alone.
+package struct HelperCaller: Sendable, Hashable {
+    package let id: UInt64
+    package let user: uid_t
+    fileprivate init(_ id: UInt64, _ user: uid_t) { (self.id, self.user) = (id, user) }
+}
+
 /// #3199: what stands before each call. `decide` is the whole rule and changes nothing; the other functions keep the books.
 /// Times are nanoseconds of a clock nobody can set (CLOCK_MONOTONIC_RAW), handed in. Not thread-safe: the daemon asks it on
 /// one queue.
@@ -49,6 +56,14 @@ package struct HelperGate: Sendable {
     package func refusal(of asking: uid_t) -> HelperResult? {
         guard case .on(let user) = reads else { return .switchedOff }
         return asking == user && userAtScreen == user ? nil : .wrongUser
+    }
+
+    /// #3648: for everything about an action, each time. The switch of the reads is no condition: each action has a yes of its own.
+    /// nil: why not.
+    package func caller(_ id: UInt64) -> (HelperResult, HelperCaller?) {
+        guard let connection = connections[id], !connection.isClosed else { return (.notConnected, nil) }
+        guard userAtScreen == connection.user else { return (.wrongUser, nil) }
+        return (.done, HelperCaller(id, connection.user))
     }
 
     /// `.done`, or why not. A closed connection counts until its call has ended: a kernel call cannot be stopped, and closing

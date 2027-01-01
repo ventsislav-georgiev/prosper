@@ -1,0 +1,79 @@
+import Darwin
+import Foundation
+
+/// #3648: the text in macOS' dialog: what is to be done, and every program on a line of its own. The names are the helper's own
+/// finding; whoever made a program chose its name, so nothing in it may turn, hide or move the rest of the text.
+enum HelperPrompt {
+    /// Signs on one line, without the number before it.
+    static let most = 40
+
+    struct Named: Sendable, Equatable {
+        var pid: Int32
+        /// The real path of the bundle, or of the program.
+        var path: String?
+        var user: uid_t?
+    }
+
+    static func text(_ action: HelperAction, _ programs: [Named], person: uid_t) -> String {
+        let head = switch action {
+        case .end: "Prosper wants to end:"
+        case .forceEnd: "Prosper wants to end at once, without saving:"
+        case .priority(let value): "Prosper wants to set the priority to \(value) (0 is normal, 20 is lowest) for:"
+        case .background(true): "Prosper wants to run in the background:"
+        case .background(false): "Prosper wants to stop running in the background:"
+        }
+        return ([head] + lines(programs, person: person).enumerated().map { "\($0 + 1). \($1)" }).joined(separator: "\n")
+    }
+
+    /// A name that is cut, empty or there twice carries the process number. Another user is always told.
+    static func lines(_ programs: [Named], person: uid_t) -> [String] {
+        let names = programs.map { name($0.path) }
+        return zip(programs, names).map { program, name in
+            let user = program.user == person ? nil : program.user.map { $0 == 0 ? "root" : "user \($0)" } ?? "user not known"
+            let short = line(name, [user])
+            let isClear = name.contains { $0.isLetter || $0.isNumber } && names.filter { $0 == name }.count == 1
+            if isClear, let short { return short }
+            guard !name.isEmpty else { return "process \(program.pid)" + tail([user]) }
+            let facts = ["process \(program.pid)", user]
+            return line(name, facts) ?? line(cut(name, most - tail(facts).unicodeScalars.count), facts) ?? "process \(program.pid)"
+        }
+    }
+
+    /// nil: longer than a line.
+    private static func line(_ name: String, _ facts: [String?]) -> String? {
+        let all = name + tail(facts)
+        return all.unicodeScalars.count <= most ? all : nil
+    }
+
+    private static func tail(_ facts: [String?]) -> String {
+        let known = facts.compactMap(\.self)
+        return known.isEmpty ? "" : " (" + known.joined(separator: ", ") + ")"
+    }
+
+    /// Whole signs only, and counted by their parts: one sign can be made of very many.
+    private static func cut(_ name: String, _ room: Int) -> String {
+        var kept = "", used = 1   // the dots
+        for sign in name {
+            used += sign.unicodeScalars.count
+            guard used <= room else { break }
+            kept.append(sign)
+        }
+        return kept + "…"
+    }
+
+    /// The last part of the path, without the signs that are not seen: control and turning signs, line ends, those without a
+    /// width. Every kind of blank is one plain space.
+    static func name(_ path: String?) -> String {
+        guard var last = path?.split(separator: "/").last.map(String.init) else { return "" }
+        if last.hasSuffix(".app") { last.removeLast(4) }
+        var clean = String.UnicodeScalarView()
+        for scalar in last.precomposedStringWithCanonicalMapping.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned: continue
+            case .spaceSeparator: clean.append(" ")
+            default: if !scalar.properties.isDefaultIgnorableCodePoint { clean.append(scalar) }
+            }
+        }
+        return String(clean).split(separator: " ").joined(separator: " ")
+    }
+}
