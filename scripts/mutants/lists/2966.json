@@ -45,7 +45,7 @@
     {
       "name": "a-window-beats-the-load-of-an-agent",
       "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-      "old": "        if !isLink, block.isMoving { return }\n",
+      "old": "        if !isLink, block.isMoving, !isStopped { return }\n",
       "new": "",
       "expect": "killed",
       "filter": "WebWindowTests/testALoadOfAnAgentOrThePersonWins"

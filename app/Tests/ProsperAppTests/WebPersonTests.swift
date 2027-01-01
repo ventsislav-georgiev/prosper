@@ -1027,6 +1027,109 @@ private extension ControlReply {
         XCTAssertTrue(back)
     }
 
+    // MARK: #3653: a download while nobody pressed Stop
+
+    private static let downloads: [(way: String, script: String)] = [
+        ("link", "a=document.createElement('a');a.href='/attached';document.body.append(a);a.click()"),
+        ("download link", "a=document.createElement('a');a.href='/file';a.download='x';document.body.append(a);a.click()"),
+        ("script", "location='/file'"),
+        ("form", "f=document.createElement('form');f.action='/attached';document.body.append(f);f.submit()"),
+        ("posted form", "f=document.createElement('form');f.action='/file';f.method='post';document.body.append(f);f.submit()"),
+        ("address", "")]
+
+    func testADownloadEndsTheLoadingAndThePageStays() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, _) in kinds { for (way, script) in Self.downloads {
+            let id = await r.opens(base + "/one"), block = try XCTUnwrap(r.view(id)?.guardian.block), what = "\(base) \(way)"
+            _ = await js(block.view, "(window.mark=1)")
+            if way == "address" {
+                let answer = await r.commands.go(id, to: base + "/file")
+                XCTAssertEqual(answer, .failed(id, reason: WebFailure.forPerson("blocked a download")), what)
+            } else { _ = await js(block.view, "(()=>{\(script)})()") }
+            let told = await until { r.commands.notice(of: id) == .download }
+            XCTAssertTrue(told, "\(what): no download, so this shows nothing")
+            let over = await until { r.commands.moves(of: id)?.isLoading == false && !block.isAsking && !block.isMoving }
+            XCTAssertTrue(over, "\(what): asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
+            if way == "address" {   // as after every typed address that does not load: no page, and the field keeps what was typed
+                XCTAssertTrue(r.blocks.state(of: id) == nil, what)
+                XCTAssertEqual(r.commands.fullAddress(of: id), base + "/file", what)
+            } else {
+                let mark = await js(block.view, "window.mark")
+                XCTAssertEqual(mark, "1", "\(what): another page is there")
+                XCTAssertEqual(r.commands.fullAddress(of: id), base + "/one", what)
+                XCTAssertEqual(r.blocks.state(of: id)?.title, "one", what)
+            }
+            let next = await r.commands.go(id, to: base + "/two"), two = await titled(r.blocks, id, "two")
+            XCTAssertEqual(next, .loaded(id), what)
+            XCTAssertTrue(two, what)
+            r.blocks.close(id)
+        } }
+    }
+
+    /// The download comes between the guard's yes to what the person asked for and its start: WebKit forgets that one and tells nothing.
+    func testADownloadEndsNoMoveOfThePerson() async throws {
+        let (r, kinds) = try twoKinds()
+        r.site.page("/three", "<!doctype html><title>three</title>")
+        for (base, _) in kinds { for way in ["load", "reload", "step", "part"] { for times in [1, 2] {
+            if way == "part", base != Self.internet { continue }   // WebKit ends this one itself there, as a move within the page
+            let id = await r.opens(base + "/three"), what = "\(base) \(way) \(times)"
+            for path in ["/two", "/one"] {
+                let there = await r.commands.go(id, to: base + path)
+                XCTAssertEqual(there, .loaded(id), what)
+            }
+            let block = try XCTUnwrap(r.view(id)?.guardian.block), held = WebHeldAnswers(block)
+            _ = await js(block.view, "(window.mark=1)")
+            addTeardownBlock { @MainActor in held.lets() }
+            var going: Task<WebPersonAnswer, Never>?
+            switch way {
+            case "load": going = Task { await r.commands.go(id, to: base + "/two") }
+            case "reload": going = Task { await r.commands.reload(id) }
+            case "part": going = Task { await r.commands.go(id, to: base + "/one#part") }
+            default: XCTAssertTrue(r.commands.back(id), what)
+            }
+            for time in 1...times {
+                let asked = await until(.seconds(5)) { held.asked == time }
+                XCTAssertTrue(asked, "\(what): the guard was asked \(held.asked) times, not \(time)")
+                held.holds = time < times
+                _ = await js(block.view, "(()=>{\(Self.downloads[1].script)})()")
+                let told = await until { r.commands.notice(of: id) == .download }
+                XCTAssertTrue(told, "\(what): no download, so this shows nothing")
+            }
+            // A typed address is given up after the second download, and a typed address that fails leaves no page.
+            if times == 2, way == "load" || way == "part" {
+                let over = await until(.seconds(5)) { r.commands.moves(of: id)?.isLoading == false }
+                XCTAssertTrue(over, "\(what): asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
+                held.lets()
+                if !over { r.commands.stop(id) }
+                let answer = await going?.value
+                XCTAssertEqual(answer, .failed(id, reason: "the page kept moving within itself, so the address was not loaded"), what)
+                let next = await r.commands.go(id, to: base + "/three")
+                XCTAssertEqual(next, .loaded(id), what)
+                r.blocks.close(id)
+                continue
+            }
+            let title = times == 2 || way == "reload" || way == "part" ? "one" : "two"
+            let address = base + "/" + title + (way == "part" && times == 1 ? "#part" : "")
+            let over = await until(.seconds(5)) {
+                guard r.commands.moves(of: id)?.isLoading == false, !block.isAsking, !block.isMoving, r.blocks.state(of: id)?.title == title,
+                      r.commands.fullAddress(of: id) == address else { return false }
+                if way == "part", times == 1 { return true }   // within the page here, and a page loaded anew there (`loadsPartsAnew`)
+                return await self.js(block.view, "window.mark") == (times == 2 ? "1" : "undefined")
+            }
+            print("#3653 \(what): \(r.blocks.state(of: id)?.title ?? "none"), asked \(held.asked), asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading), back \(r.back(id)), forward \(r.forward(id))")
+            if way == "step", times == 1 { XCTAssertEqual([r.back(id), r.forward(id)], [[base + "/three"], [base + "/one"]], what) }
+            XCTAssertTrue(over, "\(what): \(r.blocks.state(of: id)?.title ?? "none"), asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
+            held.lets()
+            if !over { r.commands.stop(id) }
+            _ = await going?.value
+            await settle()
+            XCTAssertEqual(r.blocks.state(of: id)?.title, title, what)
+            let next = await r.commands.go(id, to: base + "/three")
+            XCTAssertEqual(next, .loaded(id), what)
+            r.blocks.close(id)
+        } } }
+    }
+
     func testAMoveOfThePersonEndsACommandAsAClickDoes() async throws {
         let r = try rig(), id = try await r.agentOpens(r.server.url("/form"))
         try r.show(id)

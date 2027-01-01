@@ -1,0 +1,30 @@
+{
+  "entry": 3653,
+  "filter": "WebWindowTests",
+  "mutants": [
+    {"name": "m1_a_window_right_after_stop_is_dropped", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "block.isMoving, !isStopped { return }", "new": "block.isMoving { return }",
+     "expect": "killed", "filter": "WebWindowTests/testAButtonsWindowRightAfterStopOpensAtOnce", "note": "as before #3653: the second press works"},
+    {"name": "m2_an_agents_press_opens_it_too", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "let isStopped = press == .persons && block.isStopping", "new": "let isStopped = block.isStopping",
+     "expect": "killed", "filter": "WebWindowTests/testAfterStopOnlyAPressOfThePersonOpensAWindow", "note": "an agent gets more than it had"},
+    {"name": "m3_a_window_beats_an_open_that_asks_the_page", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "block.isStopping && !block.isLeaving\n", "new": "block.isStopping\n",
+     "expect": "killed", "filter": "WebWindowTests/testAWindowAfterStopTakesNoPlaceOfAnOpenThatAsksThePage", "note": "the Stop was for the load before that open"},
+    {"name": "m4_a_download_ends_what_the_person_asked_for", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "newest === halted) else { return isDownload ? goesAgain() : () }", "new": "newest === halted) else { return }",
+     "expect": "killed", "filter": "WebPersonTests/testADownloadEndsNoMoveOfThePerson", "note": "as before #3653: the bar and Stop stay for good"},
+    {"name": "m5_the_second_download_leaves_the_loading_on", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if !isAsking, step == nil, view.isLoading { view.loadsNothing() }\n", "new": "",
+     "expect": "killed", "filter": "WebPersonTests/testADownloadEndsNoMoveOfThePerson", "note": "nothing is asked for any more and the view says it loads"},
+    {"name": "m6_a_part_asked_for_again_waits_for_a_start", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            if isAsking { asksPart = part }", "new": "            _ = part",
+     "expect": "killed", "filter": "WebPersonTests/testADownloadEndsNoMoveOfThePerson", "note": "a move within the page has no start, so the block asks until the limit"},
+    {"name": "m7_a_refused_address_is_no_answer_any_more", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "return isDownload ? goesAgain() : () }", "new": "return goesAgain() }",
+     "expect": "killed", "filter": "WebFragmentTests/testARefusedMoveOfThePageAnswersTheOpen", "note": "the open would load on and not say what was blocked"},
+    {"name": "m8_the_step_goes_one_page_too_far", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "step = page.flatMap { view.go(to: $0) }", "new": "step = page.flatMap { _ in view.goBack() }",
+     "expect": "killed", "filter": "WebPersonTests/testADownloadEndsNoMoveOfThePerson", "note": "seen in the second run of #3653: three in place of two"}
+  ]
+}

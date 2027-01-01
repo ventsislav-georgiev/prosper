@@ -51,16 +51,21 @@ import ProsperBlockCore
     }
 
     func testThePersonsClickOpensItToo() async throws {
-        let (r, spy) = try await linkRig(button("window.open('\(Self.there)/two')")), view = try XCTUnwrap(r.view), point = await center(r, "l")
+        let (r, spy) = try await linkRig(button("window.open('\(Self.there)/two')"))
+        try personClicks(r, at: await center(r, "l"))
+        let two = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(two)
+        XCTAssertEqual(spy.answers, ["load other.example.test/two allow"])
+    }
+
+    private func personClicks(_ r: InputRig, at point: NSPoint) throws {
+        let view = try XCTUnwrap(r.view)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
                                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: r.window.windowNumber, context: nil,
                                                          eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
             if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
         }
-        let two = await titled(r.blocks, "a", "two")
-        XCTAssertTrue(two)
-        XCTAssertEqual(spy.answers, ["load other.example.test/two allow"])
     }
 
     func testAWindowFromAFrameOfAnotherSiteIsLoadedAsItsLinkIs() async throws {
@@ -200,6 +205,107 @@ import ProsperBlockCore
             await settle()
             if isTaken { assertStays(r) } else { XCTAssertEqual(r.server.saw("/two"), 1) }
         }
+    }
+
+    // MARK: #3653: right after Stop, before the stopped load has started
+
+    private nonisolated static let ways = ["load", "reload", "step"]
+    /// A page with the button, one page before it, and a load, a reload or a step back that the guard let go on and WebKit has not begun.
+    private func begins(_ way: String, _ body: String) async throws -> (r: InputRig, block: WebBlock, held: WebHeldAnswers, center: NSPoint, going: Task<Void, Never>?) {
+        let (r, _) = try await linkRig(body), block = try XCTUnwrap(r.view?.guardian.block)
+        r.site.page("/first", "<title>first</title>")
+        for path in ["/first", "/page"] {
+            let there = await block.load(try XCTUnwrap(URL(string: Self.internet + path)), within: .seconds(15))
+            XCTAssertEqual(there, .loaded, way)
+        }
+        _ = await js(r.view, "(window.MARK=1)")
+        let point = await center(r, "l"), held = WebHeldAnswers(block), first = try XCTUnwrap(URL(string: Self.internet + "/first"))
+        addTeardownBlock { @MainActor in held.lets() }
+        var going: Task<Void, Never>?
+        switch way {
+        case "load": going = Task { _ = await block.load(first, within: .seconds(20)) }
+        case "reload": going = Task { _ = await block.reload(within: .seconds(20)) }
+        default: block.takes(step: block.view.goBack())
+        }
+        let asked = await until { held.held.count == 1 }
+        XCTAssertTrue(asked, "\(way): the guard was not asked, so this shows nothing")
+        held.holds = false
+        XCTAssertTrue(block.isMoving, way)
+        return (r, block, held, point, going)
+    }
+    /// window.open is over, with the answer of the app, when PRESSED is there.
+    private func pressed(_ script: String) -> String { "\(script);window.PRESSED=(window.PRESSED||0)+1" }
+    private func isStill(_ block: WebBlock) -> Bool { !block.isAsking && !block.isMoving && !block.view.isLoading }
+
+    func testAButtonsWindowRightAfterStopOpensAtOnce() async throws {
+        for way in Self.ways {
+            let (r, block, held, point, going) = try await begins(way, button("window.open('\(Self.there)/two')")), first = r.server.saw("/first")
+            block.stop()
+            XCTAssertTrue(block.isStopping, way)
+            try personClicks(r, at: point)
+            let two = await titled(r.blocks, "a", "two")
+            XCTAssertTrue(two, way)
+            held.lets()   // the stopped one comes late, and shows nothing
+            await going?.value
+            await settle()
+            XCTAssertEqual(r.blocks.state(of: "a")?.title, "two", way)
+            XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.there, way)
+            XCTAssertEqual(r.server.saw("/first"), first, way)
+            XCTAssertEqual(r.server.saw("/two"), 1, way)
+            XCTAssertTrue(isStill(block), "\(way): asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
+        }
+    }
+
+    /// Without a Stop the page cannot end what the person asked for.
+    func testAButtonsWindowTakesNoPlaceOfAMoveThatRuns() async throws {
+        for way in Self.ways {
+            let (r, block, held, point, going) = try await begins(way, button(pressed("window.open('\(Self.there)/two')")))
+            try personClicks(r, at: point)
+            await has(r, "window.PRESSED", "1", way)
+            held.lets()
+            await going?.value
+            let came = await until { self.isStill(block) && r.blocks.state(of: "a")?.title == (way == "reload" ? "links" : "first") }
+            XCTAssertTrue(came, "\(way): \(r.blocks.state(of: "a")?.title ?? "none"), moving \(block.isMoving), loading \(block.view.isLoading)")
+            await has(r, "window.MARK", "undefined", way)
+            XCTAssertEqual(r.server.saw("/two"), 0, way)
+        }
+    }
+
+    /// A script without a press, and the press of an agent: nothing more than before. `js` counts as a press for WebKit, not for the app.
+    func testAfterStopOnlyAPressOfThePersonOpensAWindow() async throws {
+        for way in Self.ways { for isAgent in [false, true] {
+            let script = pressed("window.open('\(Self.there)/two')"), note = "\(way) agent \(isAgent)"
+            let (r, block, held, _, going) = try await begins(way, button(script))
+            block.stop()
+            XCTAssertTrue(block.isStopping, note)
+            if isAgent { await click(r, note) } else { _ = await js(r.view, "(()=>{\(script)})()") }
+            await has(r, "window.PRESSED", "1", note)
+            XCTAssertTrue(block.isStopping, "\(note): the stop is over, so this shows nothing")
+            held.lets()
+            await going?.value
+            let still = await until { self.isStill(block) }
+            XCTAssertTrue(still, note)
+            await settle()
+            XCTAssertEqual(r.server.saw("/two"), 0, note)
+            XCTAssertEqual(r.blocks.state(of: "a")?.title, "links", note)
+        } }
+    }
+
+    /// An agent's open asks the page first, and the Stop still waits for its load by then. One event leads to this window, so it comes before the page's answer.
+    func testAWindowAfterStopTakesNoPlaceOfAnOpenThatAsksThePage() async throws {
+        let (r, block, held, point, going) = try await begins("load", "<button id=l onmousedown=\"\(pressed("window.open('\(Self.there)/two')"))\">go</button>")
+        block.stop()
+        try personClicks(r, at: point)
+        // In this turn where macOS can, so that the page's window cannot come first.
+        let go: @MainActor () async -> WebOpenState = { await r.blocks.open("a", Self.internet + "/first") }, open: Task<WebOpenState, Never>
+        if #available(macOS 26, *) { open = Task.immediate { await go() } } else { open = Task { await go() }; await Task.yield() }
+        XCTAssertTrue(block.question != nil && block.isStopping, "the open does not ask, so this shows nothing")
+        let answer = await open.value
+        XCTAssertEqual(answer, .loaded)
+        held.lets()
+        await going?.value
+        XCTAssertEqual(r.blocks.state(of: "a")?.title, "first")
+        XCTAssertEqual(r.server.saw("/two"), 0)
     }
 
     func testALoadOfAnAgentOrThePersonWins() async throws {

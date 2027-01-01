@@ -358,6 +358,39 @@ final class WebTestSite: @unchecked Sendable {
     }
 }
 
+/// #3653: hands everything on to the guard of a block. While it holds, WebKit waits for the guard's answer to a load, a reload or a step of
+/// the app, although the guard has given it: the moment between that answer and the start, which no row could time.
+@MainActor final class WebHeldAnswers: NSObject, WKNavigationDelegate {
+    private nonisolated(unsafe) let guardian: WebBlockGuard
+    var holds = true
+    /// Each answer that is held, and then given late; WebKit must get every one.
+    private(set) var held: [@MainActor () -> Void] = []
+    /// How often the guard was asked about one of the app.
+    private(set) var asked = 0
+
+    init(_ block: WebBlock) {
+        guardian = block.view.guardian
+        super.init()
+        block.view.navigationDelegate = self
+    }
+    func lets() {
+        let go = held
+        (holds, held) = (false, [])
+        go.forEach { $0() }
+    }
+    nonisolated override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || guardian.responds(to: selector) }
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? { guardian }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let isApps = [.reload, .backForward].contains(action.navigationType)
+            || action.navigationType == .other && action.request.timeoutInterval == WebBlockGuard.appsTimeout
+        if isApps { asked += 1 }
+        guard isApps, holds else { return guardian.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler) }
+        guardian.webView(webView, decidePolicyFor: action) { answer in self.held.append { decisionHandler(answer) } }
+    }
+}
+
 /// #3260: for a second view on the controller of a block: its moves are not the block's. Everything goes on in the view itself.
 @MainActor final class WebQuietGuard: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {

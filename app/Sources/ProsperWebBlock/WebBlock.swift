@@ -374,6 +374,8 @@ import WebKit
     /// #2858: the person's step back or forward, from the call until any start of the main frame. A step within the page has no
     /// start, so it stays here until the next one; every load has its start before a redirect or a step of its page.
     private var step: WKNavigation?
+    /// #3653: that step was made a second time; there is no third.
+    private var stepIsRepeat = false
     /// #2858: the guard let `step` go on and it has not started: the moment in which WebKit loses a stop. A redirect of the step
     /// asks the guard too, after the start, and a step of the page itself does; neither is waited for.
     private(set) var isStepping = false
@@ -627,10 +629,27 @@ import WebKit
     }
 
     /// #3640: the guard turned down a move of the page (a download, another kind of address). WebKit forgets a load that had not started for it.
-    func pageStays() {
-        guard isStopping || halted != nil && (newest == nil || newest === halted) else { return }
+    func pageStays(isDownload: Bool) {
+        guard isStopping || halted != nil && (newest == nil || newest === halted) else { return isDownload ? goesAgain() : () }
         leavesStop()
         if view.isLoading { view.loadsNothing() }
+    }
+
+    /// #3653: a download, and nobody pressed Stop. WebKit forgets a load, reload or step the guard had let go on and that had not started,
+    /// tells nothing of it and says for good that it loads. So it is asked for once more; when the page ends that one too, nothing loads.
+    /// Not for an address that is refused: that is the answer to the open it ends (`limitIsOver`).
+    private func goesAgain() {
+        if isAsking, wasPassed {
+            let part = asksPart
+            asksAgain()
+            if isAsking { asksPart = part }   // a move within the page has no start the second time either
+        } else if isStepping {
+            // WebKit's list stands at the page of the step by now, so the same step once more would go one page too far.
+            let page = stepIsRepeat ? nil : view.backForwardList.currentItem
+            (step, isStepping, stepIsRepeat) = (nil, false, page != nil)
+            step = page.flatMap { view.go(to: $0) }
+        } else { return }
+        if !isAsking, step == nil, view.isLoading { view.loadsNothing() }
     }
 
     private func isHalted(_ navigation: WKNavigation?) -> Bool { navigation != nil && navigation === halted }
@@ -710,7 +729,7 @@ import WebKit
 
     /// #2858: the person steps back or forward.
     func takes(step navigation: WKNavigation?) {
-        step = navigation
+        (step, stepIsRepeat) = (navigation, false)
         if navigation != nil { halted = nil }
     }
 
@@ -1063,7 +1082,7 @@ import WebKit
         if action.shouldPerformDownload {
             decisionHandler(.cancel)
             block?.downloads(url, .link)
-            pageStays(action)
+            pageStays(action, isDownload: true)
             return
         }
         if action.targetFrame?.isMainFrame != false, !isWithinPage(url, in: webView) { block?.console()?.moves() }   // #3224
@@ -1119,7 +1138,9 @@ import WebKit
             return refuses("blocked \(block.blockedHost ?? "")")
         }
         guard (action.request.httpMethod ?? "GET") == "GET" else { return refuses("it would send a form (POST)") }
-        if !isLink, block.isMoving { return }
+        // #3653: what the person stopped is on its way no more, also before its start; `replaced` lets go of it. An open of an agent may ask the page by then.
+        let isStopped = press == .persons && block.isStopping && !block.isLeaving
+        if !isLink, block.isMoving, !isStopped { return }
         block.replaced(by: webView.load(action.request), for: action.request)
     }
 
@@ -1137,8 +1158,8 @@ import WebKit
     }
 
     /// #3640: a move of the page in the main frame was turned down.
-    private func pageStays(_ action: WKNavigationAction) {
-        if action.targetFrame?.isMainFrame == true, !isAppsLoad(action) { block?.pageStays() }
+    private func pageStays(_ action: WKNavigationAction, isDownload: Bool = false) {
+        if action.targetFrame?.isMainFrame == true, !isAppsLoad(action) { block?.pageStays(isDownload: isDownload) }
     }
 
     /// A move to a fragment of the page on screen, which mostly has no start.

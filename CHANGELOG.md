@@ -308,6 +308,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector, Network: with “Facts of All Programs” on, also the connections of other users' programs and of
   macOS. (#3650)
 - Agents map: a menu command on a session in a folded group brings its row into view more reliably. (#3656)
+- Browser pane: a button that opens a window right after Stop works the first time. (#3653)
+- Browser pane: a download that a page starts just as you load, reload or go back no longer leaves the pane loading
+  for good. (#3653)
 
 ## v2.215.0
 
