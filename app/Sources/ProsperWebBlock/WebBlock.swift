@@ -1217,7 +1217,8 @@ import WebKit
     /// script the app runs in the page as one too. A link uses a press up and needs none: VoiceOver's is no event.
     private func opensHere(_ action: WKNavigationAction, in webView: WKWebView) {
         guard let block, let view = webView as? WebBlockView else { return }
-        let press = view.input.usesPress(), isLink = action.navigationType == .linkActivated
+        // #3672: a press on the iPhone is the person's here.
+        let press = view.input.usesPress().map { $0 == .phones ? .persons : $0 }, isLink = action.navigationType == .linkActivated
         guard isLink || press == .persons || press == .agents && block.taking()?.isOn != true else { return }
         func refuses(_ why: String) { block.refusedWindow = "the page wanted a new window, and nothing was opened: \(why)" }
         guard let url = action.request.url, !url.absoluteString.isEmpty, !WebAddress.isPageMade(url), url.scheme?.lowercased() != "javascript" else {

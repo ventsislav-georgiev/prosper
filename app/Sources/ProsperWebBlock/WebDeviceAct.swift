@@ -38,8 +38,11 @@ package struct WebDeviceField: Equatable, Sendable {
 package enum WebDeviceActed: Equatable, Sendable {
     /// `field`: after a tap or a key. `taken`: the person has the page now, and can give it back.
     case done(field: WebDeviceField?, taken: Bool)
-    /// Another page came, another field has the focus, or the page was used at the Mac since.
+    /// Another page came, another field has the focus, or the page was used at the Mac since. Of a tap also: the page has another size or
+    /// zoom now, or is scrolled elsewhere (#3672).
     case stale
+    /// #3672: an agent acted on the page since that picture, or while it was made, so the tap was not pressed. The person has the page now.
+    case older(taken: Bool)
     /// The person uses the page at the Mac, or did within the last 3 s. A tap that had begun is let go beside the page.
     case inUse
     /// A click there would open a menu of the Mac, or nobody can tell.
@@ -68,10 +71,18 @@ package enum WebDeviceActed: Equatable, Sendable {
 
     /// Whether a click at this place, in points of the view, would open a menu of the Mac: a list, a date, a colour or the menu of a player.
     /// Also true when nobody can tell: in a frame of another site, in one that is turned, and in a closed part that this macOS does not show.
-    static func opensMenu(at point: CGPoint, in view: WebBlockView) async -> Result<Bool, WebReadFailure> {
-        guard view.pageZoom > 0 else { return .failure(.failed) }
-        return await ask(["op": "menu", "x": point.x / view.pageZoom, "y": point.y / view.pageZoom], view).flatMap {
-            switch $0 { case "menu": .success(true); case "free": .success(false); default: .failure(.failed) }
+    /// `scroll`: where the page is scrolled in that moment, in points of the view (#3672); nil only beside a menu.
+    static func opensMenu(at point: CGPoint, in view: WebBlockView) async -> Result<(opensMenu: Bool, scroll: CGPoint?), WebReadFailure> {
+        let zoom = view.pageZoom
+        guard zoom > 0 else { return .failure(.failed) }
+        return await ask(["op": "menu", "x": point.x / zoom, "y": point.y / zoom], view).flatMap {
+            let words = $0.split(separator: " "), at = words.dropFirst().compactMap { Double($0) }
+            let scroll = at.count == 2 ? CGPoint(x: (at.first ?? 0) * zoom, y: (at.last ?? 0) * zoom) : nil
+            switch words.first {
+            case "menu": return .success((true, scroll))
+            case "free" where scroll != nil: return .success((false, scroll))
+            default: return .failure(.failed)
+            }
         }
     }
 
@@ -213,7 +224,7 @@ package enum WebDeviceActed: Equatable, Sendable {
       return false;
     };
     try {
-      if (op === 'menu') return menuAt(x, y) ? 'menu' : 'free';
+      if (op === 'menu') return `${menuAt(x, y) ? 'menu' : 'free'} ${scrollX} ${scrollY}`;
       if (op === 'field') {
         const now = focused(), kind = now ? kindOf(now.el) : 'none';
         globalThis.prosperField = kind === 'none' ? null : {mark, el: now.el, kind};
@@ -229,8 +240,8 @@ package enum WebDeviceActed: Equatable, Sendable {
 
 extension WebBlockCommands {
     /// #3520: the person acts on the page of block `id` from their iPhone. `document`: of the page whose picture they saw; nil: that is not
-    /// known any more. `fits`: whether that iPhone may still act, asked before anything is sent and before each event.
-    package func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed {
+    /// known any more. `saw`: how the page stood in that picture, which a tap needs (#3672). `fits`: whether that iPhone may still act, asked before anything is sent and before each event.
+    package func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, saw: WebDeviceStood?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed {
         guard let owner = owners[id], let block = blocks.blocks[id], !block.crashed, !signIns.holds(id) else { return .noPage }
         let view = block.view, input = view.input
         if case .give = act.what {
@@ -243,7 +254,7 @@ extension WebBlockCommands {
             return .done(field: nil, taken: false)
         }
         guard let document else { return .stale }
-        let phone = WebInput.Phone(document: document, fits: fits)
+        let phone = WebInput.Phone(document: document, saw: saw, fits: fits), wasOn = owner.taking.isOn, before = owner.taking.count
         let answer: WebDeviceActed = switch act.what {
         case .tap(let point): await input.phoneTaps(at: point, phone)
         case .scroll(let point, let right, let down): input.phoneScrolls(at: point, right: right, down: down, phone)
@@ -251,11 +262,20 @@ extension WebBlockCommands {
         case .key(let key, let mark): await input.phonePresses(key, mark: mark, phone)
         case .give: .stale
         }
-        guard case .done(let field, _) = answer, owners[id] === owner else { return answer }
+        guard owners[id] === owner else { return answer }
+        var field: WebDeviceField?, isOlder = false
+        switch answer {
+        case .done(let its, _): field = its
+        case .older: isOlder = true
+        default:
+            // #3672: the page moved after it was taken for this tap, and nothing was pressed: it is as free as before.
+            if case .tap = act.what, answer == .stale, !wasOn, let took = input.phoneTook, took > before { giveBack(id, as: took) }
+            return answer
+        }
         // A scroll takes nothing. Of the others only what they took: the Mac may have been used while they ran.
         var count = owner.taking.count
         if case .scroll = act.what {} else { count = input.phoneTook ?? count }
         owner.phoneTold = owner.taking.isOn ? (device, count) : nil
-        return .done(field: field, taken: owner.taking.isOn)
+        return isOlder ? .older(taken: owner.taking.isOn) : .done(field: field, taken: owner.taking.isOn)
     }
 }

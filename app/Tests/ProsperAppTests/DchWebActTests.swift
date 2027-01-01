@@ -147,7 +147,7 @@ import XCTest
 
     func testHowTheAnswersRead() async {
         let line = line()
-        for (answer, want) in [(WebDeviceActed.stale, "stale"), (.inUse, "in_use_there"), (.later, "later"), (.busy, "busy")] {
+        for (answer, want) in [(WebDeviceActed.stale, "stale"), (.older(taken: false), "stale"), (.inUse, "in_use_there"), (.later, "later"), (.busy, "busy")] {
             self.answer = answer
             let word = await ask(Self.act(), line)
             XCTAssertEqual(word, want)
@@ -159,6 +159,14 @@ import XCTest
         answer = .done(field: WebDeviceField.none, taken: false)
         _ = await ask(Self.act(), line)
         XCTAssertEqual(L.json(line.frames.last) as NSDictionary, ["v": 1, "act": "done", "taken": false, "field": "none"] as NSDictionary)
+        // #3672, and the sample of it in docs/protocol/golden.
+        answer = .older(taken: true)
+        _ = await ask(Self.act(), line)
+        let golden = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/protocol/golden/57-web-act-older-picture.json")
+        let sample = (try? JSONSerialization.jsonObject(with: Data(contentsOf: golden)) as? [String: Any])?["sample"] as? NSDictionary
+        XCTAssertEqual(sample, ["v": 1, "act": "stale", "taken": true])
+        XCTAssertEqual(L.json(line.frames.last) as NSDictionary, sample)
         XCTAssertEqual(line.closes, 0, "the connection goes on")
         answer = .noAnswer
         let hangs = await ask(Self.act(), line)

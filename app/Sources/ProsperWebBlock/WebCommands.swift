@@ -388,6 +388,7 @@ extension WebBlockHost {
             guard owner.running === run else { throw ControlError.gone("the block was closed, or opened again") }
             if let to = URL(string: url), block.visits?.isUnclean(to) == true { throw Self.never(WebAgentHosts.host(of: to) ?? "") }
         }
+        blocks.input(for: owner.id)?.agentActed()   // #3672: an address with another # keeps the document
         let state = await blocks.open(owner.id, url, strict: strict, again: reload?.isShown == true, within: reload?.limit, isAgents: reload?.isShown != true) ?? .loaded
         let isMine = owner.running === run   // the end of a sign-in ends the run too
         isLost(owner, state)

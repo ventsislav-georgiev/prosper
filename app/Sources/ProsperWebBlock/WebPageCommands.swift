@@ -130,6 +130,8 @@ extension WebBlockCommands {
 
     /// `hold`: see WebReader.locate.
     func locate(_ ref: String, _ page: WebPage, hold: Int = 0) async throws -> (NSPoint, WebElementKind) {
+        page.input.agentBegins()   // #3672: it may scroll
+        defer { page.input.agentEnds() }
         let place = await page.reader.locate(ref, hold: hold)
         try check(page)
         func conflict(_ why: String) -> ControlError { ControlError("\(why); nothing was sent, take a new snapshot", code: "conflict") }

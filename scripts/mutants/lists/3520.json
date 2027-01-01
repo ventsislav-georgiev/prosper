@@ -12,7 +12,7 @@
      "old": "now && now.el === kept.el && kindOf(now.el) === kept.kind ? now : null", "new": "now",
      "expect": "killed", "filter": "WebDeviceActTests/testNothingIsTypedWhereTheTapDidNotLead"},
     {"name": "m4_a_list_is_pressed", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
-     "old": "            case .success(let opens): opens ? .later : nil", "new": "            case .success: nil",
+     "old": "                return now.opensMenu ? .later : nil", "new": "                return nil",
      "expect": "killed", "filter": "WebDeviceActTests/testWhatOpensAMenuOfTheMacIsNotPressed"},
     {"name": "m5_the_mac_does_not_come_first", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "        if isUsedHere || phoneHas && events != startEvents { return .inUse }\n", "new": "",

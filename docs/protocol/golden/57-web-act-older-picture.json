@@ -1,0 +1,36 @@
+{
+  "id": "57-web-act-older-picture",
+  "about": "A tap on a picture this device was never sent is not pressed. The sample is the reply when an agent acted since the picture: not pressed, and the person has the page now.",
+  "requires_op": [
+    "web_blocks",
+    "web_look"
+  ],
+  "sample": {
+    "v": 1,
+    "act": "stale",
+    "taken": true
+  },
+  "steps": [
+    {
+      "send": "39 0000004d 7b2276223a312c22646f223a22616374222c2273657373696f6e223a22676f6c64656e222c22626c6f636b223a22772d30222c226e223a312c22746170223a7b2278223a312c2279223a317d7d"
+    },
+    {
+      "expect_one_of": [
+        {
+          "type": "14",
+          "json": {
+            "v": "int",
+            "act": "string~stale"
+          }
+        },
+        {
+          "type": "13",
+          "json": {
+            "message": "string~.+",
+            "code": "string~no_block|no_page|off|not_you"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -298,7 +298,8 @@ struct DchWeb: Sendable {
                 if field.kind != .none { fields["mark"] = field.mark }
             }
             return Self.done(fields)
-        case .stale: return said("stale")
+        case .stale, .older(taken: false): return said("stale")
+        case .older(taken: true): return Self.done(["act": "stale", "taken": true])   // #3672
         case .inUse: return said("in_use_there")
         case .later: return said("later")
         case .busy: return said("busy")

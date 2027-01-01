@@ -133,6 +133,8 @@ the key `tls` ignores it, as any unknown key.
   every build until the Mac has a switch for it. Still `proto` `"1.1"`.
 - **1.1 amendment, 2027-01-01** (Prosper #3520): [`act`](#act-of-0x39-gate-web_look) of 0x39, under the same word `web_look`. No Mac has listed the word before, so none has it
   without `act`. Still `proto` `"1.1"`.
+- **1.1 amendment, 2027-01-01** (Prosper #3672): a `tap` is pressed only while the page is as in its picture, and the reply `stale` can have `taken`: a new optional key. Still
+  `proto` `"1.1"`.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -1229,7 +1231,7 @@ key, or two of them, is a `bad_request`, so nothing is half understood.
 | `act` | Means |
 |-------|-------|
 | `done` | with `taken`: whether the person has the page now and can give it back. After a tap or a key also `field`: `text`, `password`, `email`, `number` or `none`, the kind of the field that has the focus and never what stands in it, and but for `none` its `mark` |
-| `stale` | nothing was done: the picture is of another document, or another field or none has the focus. For `give`: the page was used at the Mac since, or this device was not told that the person has it |
+| `stale` | nothing was done: the picture is of another document, or another field or none has the focus. For a tap also: see [an older picture](#a-tap-on-an-older-picture); with `taken: true` the person has the page now all the same, and can give it back. For `give`: the page was used at the Mac since, or this device was not told that the person has it |
 | `in_use_there` | the person uses the page at the Mac, or did within the last 3 s. A tap under way is let go beside the page |
 | `later` | not pressed: it would open a menu on the Mac (a list, a date, a colour, a player with controls), or the Mac cannot tell, as in a frame of another site |
 | `busy` | another `act` on the page runs, or what an agent does there did not end |
@@ -1243,8 +1245,22 @@ tap or a key can still reach the page.
   picture follows at once. One `act` at a time: a second gets 0x13 with the code `busy`, and the connection goes on.
 - **Taking over.** A tap, a text or a key takes the page from the agent like a click at the Mac; a scroll does not. Only `give` or the person at the Mac gives it back, closing the
   connection does not. `give` needs no present picture.
-- **It opens nothing on the Mac:** no file panel, no window, and the keyboard of the Mac stays where it is.
+- **It opens nothing on the Mac:** no file panel, no window, and the keyboard of the Mac stays where it is. Where a page wants a new window after a tap or a key
+  (`window.open`), its address loads in the same block, by GET and one for each press; the next picture has another page number.
 - **The text** is in no log, no list and no answer. Keep it out of them on the device too.
+
+##### A tap on an older picture
+
+Prosper #3672. Right before the button goes down the Mac compares the page with how it stood when picture `n` was made. Only for `tap`.
+
+| What is other | Reply | The page |
+|---------------|-------|----------|
+| its size or zoom, or it is scrolled more than 8 points away; or `n` is not among the last 16 pictures this device was sent of this document | `{"v": 1, "act": "stale"}` | not taken for this tap |
+| an agent acted on it since (a click, a text, a key, a choice, a scroll, an address), or while the picture was made | `{"v": 1, "act": "stale", "taken": true}` | the person's, until `give` |
+
+The second goes before the first. The agent is out then, so a tap on the next picture goes through. A page that changes by itself, an agent that only reads and a newer picture
+as such make no tap stale. When the page looks the same after the agent's act, picture `n` counts as made now at the Mac's next look (within 250 ms while a `look` waits), and no
+new one comes. A device that does not know `taken` beside `stale` reads `stale`, which is right too.
 
 A clipboardUpload, a chat and a watch each need a connection of their own; such a connection
 never attaches. A 0x23 or 0x1f on an attached connection gets 0x13
@@ -1324,6 +1340,9 @@ request and for what is none, 50 a length of one byte over 64 KiB gets the code 
 close, 55 (`requires_op` both) an `after` below 0 gets `bad_request` and the close.
 
 56 is of `act` (#3520, `requires_op` both): two things to do get `bad_request` and the close.
+
+57 is of `act` too (#3672, `requires_op` both): a tap on a picture the device was never sent is not pressed. It gets `stale`, or the code of a refusal where there is no such
+page. Its `sample` is the reply after an agent acted, which needs a page and an agent, so `run.py` does not ask for it.
 
 52 and 53 are of 0x39 (#3516), both `requires_op` `web_blocks`: 52 a `do` nobody knows gets `bad_request` and the close (`off` where the browser
 pane is off), 53 a length of one byte over 64 KiB gets `too_large` and the close.

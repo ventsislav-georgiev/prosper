@@ -105,7 +105,7 @@ enum WebStroke {
     /// #2975: during `knowingly`.
     private var knows = false
     /// #2966: the newest press of a mouse button or a key, until a window of the page used it.
-    /// `phones`: the person's on their iPhone (#3520). It opens nothing: no file panel and no window.
+    /// `phones`: the person's on their iPhone (#3520). A window of the page loads here as after one at the Mac (#3672); a file panel never opens.
     enum Press { case persons, agents, phones }
     private var unusedPress: Press?
     /// #3223: when the person's newest press, or the way up of its button, came; nil once they gave the page back.
@@ -113,7 +113,21 @@ enum WebStroke {
     /// #3622: the person pressed, typed or edited here, and neither gave the page back nor has an agent acted since.
     private(set) var personIsIn = false
 
+    /// #3672: what agents did that can change this page, counted when it begins: every event and choice (`begin`), every look for an element,
+    /// which may scroll (`locate`), and every address. Reading is none of it, and neither is what is refused while the person has the page.
+    private(set) var agentActs = 0
+    private var agentsRunning = 0
+    /// For a picture that is made now; nil: an agent acts right now.
+    var agentsMark: Int? { agentsRunning == 0 ? agentActs : nil }
+
     init(_ view: WebBlockView) { self.view = view }
+
+    func agentActed() { agentActs += 1 }
+    func agentBegins() {
+        agentActed()
+        agentsRunning += 1
+    }
+    func agentEnds() { agentsRunning -= 1 }
 
     /// For the `makeFirstResponder` of a window that shows a block: false when WebKit asks for the keyboard on its own.
     /// A web view must not refuse it itself: then the window becomes first responder and the person's keys go nowhere.
@@ -259,6 +273,7 @@ enum WebStroke {
         if let no = begin() { return no }
         defer {
             running = false
+            agentEnds()
             guards.end()
         }
         changeMark += 1
@@ -282,6 +297,7 @@ enum WebStroke {
         if let no = begin() { return no }
         defer {
             running = false
+            agentEnds()
             guards.end()
         }
         if view?.tell() == true {
@@ -312,6 +328,7 @@ enum WebStroke {
         if isBusy { return .busy }
         (running, sent, startDocuments, startEvents) = (true, 0, documents, events)
         personIsIn = false
+        agentBegins()
         view.guardian.block?.found.goesOn()   // #3622
         guards.begin(view)
         raiseNet()
@@ -447,7 +464,8 @@ enum WebStroke {
     // MARK: the person on their iPhone (#3520)
 
     /// What must hold for an act from there: the document whose picture they saw is still the one, and the caller's own check.
-    struct Phone { let document: Int, fits: @MainActor () -> Bool }
+    /// `saw`: how the page stood in that picture, for a tap.
+    struct Phone { let document: Int, saw: WebDeviceStood?, fits: @MainActor () -> Bool }
     /// One of them runs. `phoneHas`: and no action of an agent any more.
     private(set) var phoneActs = false
     private var phoneHas = false
@@ -491,7 +509,8 @@ enum WebStroke {
             if let no = phoneStops(phone) { return no }
         }
         guard let view else { return .noPage }
-        (running, phoneHas, sent, startDocuments, startEvents, unusedPress) = (true, true, 0, documents, events, .phones)
+        // No press yet, and a text is none: an older one opens nothing for it.
+        (running, phoneHas, sent, startDocuments, startEvents, unusedPress) = (true, true, 0, documents, events, nil)
         guards.begin(view)
         raiseNet()
         defer {
@@ -507,12 +526,18 @@ enum WebStroke {
 
     func phoneTaps(at point: NSPoint, _ phone: Phone) async -> WebDeviceActed {
         guard let view else { return .noPage }
-        guard point.x.isFinite, point.y.isFinite, view.bounds.contains(point) else { return .outside }
+        guard let saw = phone.saw else { return .stale }
+        guard point.x.isFinite, point.y.isFinite, view.bounds.contains(point) else { return view.bounds.size == saw.view ? .outside : .stale }
+        /// #3672: an agent acted since the picture or while it was made. That goes before where the page is now: one that scrolls all the time
+        /// would keep the person out for ever.
+        func isOlder() -> Bool { saw.acts != agentActs }
         func asks() async -> WebDeviceActed? {
             switch await WebDeviceScript.opensMenu(at: point, in: view) {
-            case .success(let opens): opens ? .later : nil
-            case .failure(.unresponsive): .noAnswer
-            case .failure: .stale
+            case .success(let now):
+                if !isOlder(), let scroll = now.scroll, !saw.isPlace(of: view.bounds.size, zoom: view.pageZoom, scroll: scroll) { return .stale }
+                return now.opensMenu ? .later : nil
+            case .failure(.unresponsive): return .noAnswer
+            case .failure: return .stale
             }
         }
         return await act(as: phone, asks: asks) {
@@ -523,6 +548,7 @@ enum WebStroke {
                     if !self.ended, self.documents == phone.document { self.release() }
                     return stop
                 }
+                if type != .leftMouseUp, isOlder() { return .older(taken: true) }
                 self.mouse(type, at: point)
                 self.pressed = type == .leftMouseDown
                 if type != .leftMouseUp { await self.pause(.milliseconds(20)) }

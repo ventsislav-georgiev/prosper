@@ -533,7 +533,12 @@ import XCTest
         XCTAssertEqual(scrolled, .done(field: nil, taken: true))
         let top = await until { await self.js(view, "scrollY") == "0" }
         XCTAssertTrue(top)
-        let tapped = await pages.act(WebDeviceAct(number: picture.number, what: .tap(CGPoint(x: 10, y: 10))), on: id, device: "n-phone") { true }
+        // #3672: that picture is from 120 points further down.
+        let moved = await pages.act(WebDeviceAct(number: picture.number, what: .tap(CGPoint(x: 10, y: 10))), on: id, device: "n-phone") { true }
+        XCTAssertEqual(moved, .stale)
+        let second = await looks(id, after: picture.number), now = try XCTUnwrap(second)
+        XCTAssertEqual(now.scroll.y, 0)
+        let tapped = await pages.act(WebDeviceAct(number: now.number, what: .tap(CGPoint(x: 10, y: 10))), on: id, device: "n-phone") { true }
         XCTAssertEqual(tapped, .done(field: WebDeviceField.none, taken: true))
         let clicks = await js(view, "CLICKS")
         XCTAssertEqual(clicks, "1")

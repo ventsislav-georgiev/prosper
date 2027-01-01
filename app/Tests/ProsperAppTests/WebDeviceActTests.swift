@@ -58,8 +58,19 @@ import XCTest
         XCTAssertTrue(window.makeFirstResponder(nil))
     }
 
-    func act(_ what: WebDeviceAct.What, document: Int? = nil) async -> WebDeviceActed {
-        await commands.act(WebDeviceAct(number: 1, what: what), on: id, device: "n-phone", document: document ?? input.documents, fits: { self.fits() })
+    /// `saw`: nil stands for a picture of this moment.
+    func act(_ what: WebDeviceAct.What, document: Int? = nil, saw: WebDeviceStood? = nil) async -> WebDeviceActed {
+        var saw = saw
+        if saw == nil, case .tap = what { saw = await stood() }
+        return await commands.act(WebDeviceAct(number: 1, what: what), on: id, device: "n-phone", document: document ?? input.documents, saw: saw, fits: { self.fits() })
+    }
+
+    private func stood() async -> WebDeviceStood {
+        let acts = input.agentsMark
+        let at: [Double] = await withCheckedContinuation { come in
+            view.evaluateJavaScript("[scrollX, scrollY]", in: nil, in: WebPageNews.world) { come.resume(returning: (try? $0.get()) as? [Double] ?? []) }
+        }
+        return WebDeviceStood(view: view.bounds.size, zoom: view.pageZoom, scroll: CGPoint(x: at.first ?? 0, y: at.last ?? 0), acts: acts)
     }
 
     func send(_ command: String, _ args: [String: Any] = [:]) async throws -> ControlReply {
@@ -76,6 +87,7 @@ import XCTest
     <form id=form><input id=i aria-label=Name><input id=p type=password aria-label=Code><input id=e type=email><input id=n type=number><input id=dots style="-webkit-text-security:disc"><input id=ro readonly><input type=submit></form>
     <textarea id=ta aria-label=Notes></textarea><input id=check type=checkbox><button id=b aria-label=Greet onclick="CLICKS++">Greet</button>
     <button id=w onclick="window.open('/two')">Window</button><input id=f type=file>
+    <button id=w2 onclick="window.open('/two');window.open('/three')">Two</button>
     <select id=s><option>one<option>two</select><input id=d type=date><input id=c type=color><label id=l for=s>List</label><select id=box size=2><option>one<option>two</select>
     <iframe id=same srcdoc="<body style='margin:0;overflow:hidden'><select style='width:300px;height:24px'><option>one</select>"></iframe>
     <iframe id=other sandbox srcdoc="<body style='margin:0;overflow:hidden'><select style='width:300px;height:24px'><option>one</select>"></iframe>
@@ -95,6 +107,7 @@ import XCTest
         let site = WebTestSite(), local = try server(site), proxy = try server(site), b = blocks(proxy.proxy)
         site.page("/page", Self.page)
         site.page("/two", "<!doctype html><title>two</title><input id=i>")
+        site.page("/three", "<!doctype html><title>three</title>")
         addTeardownBlock { @MainActor in
             b.closeAll()
             EngineHost.current.defaults.removeObject(forKey: setting)
@@ -177,7 +190,7 @@ import XCTest
     }
 
     /// Condition 20.
-    func testATapIsNeverThePressThatOpens() async throws {
+    func testATapOpensNoFilePanel() async throws {
         let was = (WebFilePanel.show, WebFilePanel.isOnScreen), r = try await rig(), panels = WebBox(0)
         addTeardownBlock { @MainActor in (WebFilePanel.show, WebFilePanel.isOnScreen) = was }
         WebFilePanel.show = { _, _, _ in panels.value += 1; return {} }
@@ -185,17 +198,140 @@ import XCTest
         let file = await tap(r, "f")
         XCTAssertEqual(file, .done(field: WebDeviceField.none, taken: true))
         await has(r, "LOG.includes('click@f')", "true")
-        XCTAssertFalse(r.input.usesPersonsPress())
-        XCTAssertTrue(r.commands.giveBack(r.id))
-        let window = await tap(r, "w")
-        XCTAssertEqual(window, .done(field: WebDeviceField.none, taken: true))
-        r.commands.giveBack(r.id)   // what the page asks for later is no agent's either
-        _ = await js(r.view, "window.open('/two') === null")
-        await has(r, "LOG.includes('click@w')", "true")
+        _ = await tap(r, "b")
+        XCTAssertFalse(r.input.usesPersonsPress(), "nor is the next one a press for it")
+        await settle()
+        XCTAssertEqual(panels.value, 0)
+    }
+
+    /// #3672: as after a press at the Mac: in the same block, one for each press.
+    func testAWindowOfATapLoadsInTheBlock() async throws {
+        let r = try await rig(), name = await mark(r, "i")
+        // A text is no press, and the tap before it is over. WebKit itself takes a script of the app for one.
+        _ = await js(r.view, "(i.addEventListener('input',()=>{LOG.push('asked');window.open('/two')}),1)")
+        let typed = await r.act(.text("x", mark: name))
+        XCTAssertEqual(typed, .done(field: nil, taken: true))
+        await has(r, "LOG.includes('asked')", "true")
         await settle()
         XCTAssertEqual(r.server.saw("/two"), 0)
         XCTAssertEqual(r.blocks.state(of: r.id)?.title, "acts")
-        XCTAssertEqual(panels.value, 0)
+
+        let answer = await tap(r, "w2")
+        guard case .done(_, taken: true) = answer else { return XCTFail("\(answer)") }
+        let two = await titled(r.blocks, r.id, "two")
+        XCTAssertTrue(two)
+        XCTAssertTrue(r.blocks.view(for: r.id) === r.view)
+        await settle()
+        XCTAssertEqual([r.server.saw("/two"), r.server.saw("/three")], [1, 0])
+        XCTAssertEqual(r.blocks.state(of: r.id)?.title, "two")
+    }
+
+    // MARK: a tap on an older picture (#3672)
+
+    /// What the picture keeps, by the way the pictures are made.
+    private func picture(_ r: ActRig) async throws -> WebDeviceStood { try await WebDeviceDrawn.taken(of: r.view, until: .now + .seconds(15)).get().stood }
+
+    func testATapIsPressedOnlyWhereThePictureStood() async throws {
+        let r = try await rig(), place = await at(r, "b"), size = r.view.frame.size, saw = try await picture(r)
+        _ = await js(r.view, "(document.body.style.width='3000px',1)")
+        let pressed = WebDeviceActed.done(field: WebDeviceField.none, taken: true)
+        for (x, y, want) in [(0, 8, pressed), (0, 9, .stale), (8, 0, pressed), (9, 0, .stale)] {
+            _ = await js(r.view, "(scrollTo(\(x),\(y)),1)")
+            await has(r, "scrollX+' '+scrollY", "\(x) \(y)")
+            let answer = await r.act(.tap(place), saw: saw)
+            XCTAssertEqual(answer, want, "\(x) \(y)")
+            XCTAssertEqual(r.taking?.isOn, want == pressed, "a page that was not pressed is not taken")
+            r.commands.giveBack(r.id)
+        }
+        await has(r, "CLICKS", "2")
+        _ = await js(r.view, "(scrollTo(0,0),1)")
+        await has(r, "scrollX+' '+scrollY", "0 0")
+        r.view.pageZoom = 1.1
+        let zoomed = await r.act(.tap(place), saw: saw)
+        r.view.pageZoom = 1
+        r.view.setFrameSize(NSSize(width: size.width - 1, height: size.height))
+        let narrower = await r.act(.tap(place), saw: saw)
+        r.view.setFrameSize(NSSize(width: size.width, height: 10))
+        let beside = await r.act(.tap(place), saw: saw)
+        r.view.setFrameSize(size)
+        let unknown = await r.commands.act(WebDeviceAct(number: 1, what: .tap(place)), on: r.id, device: "n-phone", document: r.input.documents, saw: nil, fits: { true })
+        XCTAssertEqual([zoomed, narrower, beside, unknown], Array(repeating: .stale, count: 4))
+        XCTAssertEqual(r.taking?.isOn, false)
+        await has(r, "CLICKS", "2")
+
+        // The page moves after it was taken for the tap: free again, as nothing was pressed.
+        r.leaves()
+        r.during = { r.during = nil; _ = await self.js(r.view, "(scrollTo(0,300),1)") }
+        let moved = await r.act(.tap(place), saw: saw)
+        XCTAssertTrue(r.during == nil, "there was no wait")
+        XCTAssertEqual(moved, .stale)
+        XCTAssertEqual(r.taking?.isOn, false)
+        XCTAssertEqual(r.taking?.given, 3)
+        await has(r, "CLICKS", "2")
+    }
+
+    /// Each way an agent can change the page, and what only reads.
+    func testATapIsNotPressedOnceAnAgentActed() async throws {
+        let r = try await rig(), place = await at(r, "b"), document = r.input.documents
+        let acts: [(String, String?, [String: Any])] = [
+            ("web.click", "Greet", [:]), ("web.type", "Notes", ["text": "a"]), ("web.type", "Notes", ["text": "b", "keys": true]), ("web.type", nil, ["key": "escape"]),
+            ("web.choose", "List", ["options": ["two"]]), ("web.steps", "Greet", [:]), ("web.point", "Greet", ["note": "Press this"]), ("web.open", nil, ["url": r.server.url("/page#there")]),
+        ]
+        for (command, name, more) in acts {
+            let snapshot = try await r.send("web.snapshot"), ref = name.map { Self.ref($0, in: snapshot) }, saw = try await picture(r)
+            var args = more
+            if command == "web.steps" { args["steps"] = [["click": ref ?? ""]] } else if let ref { args["ref"] = ref }
+            let reply = try await r.send(command, args)
+            XCTAssertNil(reply.error, "\(command): \(reply)")
+            let clicks = await js(r.view, "CLICKS"), answer = await r.act(.tap(place), saw: saw)
+            XCTAssertEqual(answer, .older(taken: true), "\(command) \(more.keys.sorted())")
+            XCTAssertEqual(r.input.documents, document, command)
+            await has(r, "CLICKS", clicks, command)
+            let given = await r.act(.give)
+            XCTAssertEqual(given, .done(field: nil, taken: false), "\(command): the iPhone was told that it has the page")
+        }
+        let snapshot = try await r.send("web.snapshot"), saw = try await picture(r), clicks = await js(r.view, "CLICKS")
+        for (command, args) in [("web.snapshot", [:]), ("web.choose", ["ref": Self.ref("List", in: snapshot)]), ("web.console", [:]), ("web.wait", ["loaded": true, "timeout": 1]), ("web.list", [:])] as [(String, [String: Any])] {
+            let reply = try await r.send(command, args)
+            XCTAssertNil(reply.error, "\(command): \(reply)")
+        }
+        let answer = await r.act(.tap(place), saw: saw)
+        XCTAssertEqual(answer, .done(field: WebDeviceField.none, taken: true), "what only reads does not count")
+        await has(r, "CLICKS", "\((Int(clicks) ?? 0) + 1)")
+    }
+
+    /// The picture is made between two events of an agent, and the tap comes after the last.
+    func testAPictureMadeWhileAnAgentActsIsAnOlderOne() async throws {
+        let r = try await rig(), place = await at(r, "b"), ref = Self.ref("Notes", in: try await r.send("web.snapshot")), saw = WebBox<WebDeviceStood?>(nil)
+        r.during = {
+            guard r.input.running, !r.input.phoneActs else { return }
+            r.during = nil
+            saw.value = try? await self.picture(r)
+        }
+        let click = try await r.send("web.click", ["ref": ref])
+        XCTAssertNil(click.error, "\(click)")
+        let made = try XCTUnwrap(saw.value)
+        XCTAssertTrue(made.acts == nil)
+        let answer = await r.act(.tap(place), saw: made)
+        XCTAssertEqual(answer, .older(taken: true))
+        await has(r, "CLICKS", "0")
+    }
+
+    /// Also where the agent scrolls each time: the first tap takes the page, and the next one goes through.
+    func testAnAgentThatActsAllTheTimeDoesNotKeepThePersonOut() async throws {
+        let r = try await rig(), place = await at(r, "b"), ref = Self.ref("Greet", in: try await r.send("web.snapshot")), saw = try await picture(r)
+        let click = try await r.send("web.click", ["ref": ref])
+        XCTAssertNil(click.error, "\(click)")
+        _ = await js(r.view, "(scrollTo(0,500),1)")
+        let first = await r.act(.tap(place), saw: saw)
+        XCTAssertEqual(first, .older(taken: true))
+        _ = await js(r.view, "(scrollTo(0,0),1)")
+        await has(r, "scrollY", "0")
+        let busy = try await r.send("web.click", ["ref": ref]), now = try await picture(r), again = try await r.send("web.click", ["ref": ref])
+        XCTAssertEqual([busy.code, again.code], ["busy", "busy"])
+        let second = await r.act(.tap(place), saw: now)
+        XCTAssertEqual(second, .done(field: WebDeviceField.none, taken: true))
+        await has(r, "CLICKS", "2")
     }
 
     // MARK: text and keys
@@ -294,7 +430,7 @@ import XCTest
             let answer = await r.act(what, document: document)
             XCTAssertEqual(answer, .stale)
         }
-        let unknown = await r.commands.act(WebDeviceAct(number: 1, what: .tap(place)), on: r.id, device: "n-phone", document: nil, fits: { true })
+        let unknown = await r.commands.act(WebDeviceAct(number: 1, what: .tap(place)), on: r.id, device: "n-phone", document: nil, saw: nil, fits: { true })
         XCTAssertEqual(unknown, .stale)
         let typed = await r.act(.text("x", mark: mark))
         XCTAssertEqual(typed, .stale, "the mark is of the page before")
@@ -378,7 +514,7 @@ import XCTest
         XCTAssertEqual(old, .stale)
         XCTAssertEqual(r.taking?.isOn, true)
         _ = await mark(r, "i")
-        let other = await r.commands.act(WebDeviceAct(number: 1, what: .give), on: r.id, device: "n-other", document: nil, fits: { true })
+        let other = await r.commands.act(WebDeviceAct(number: 1, what: .give), on: r.id, device: "n-other", document: nil, saw: nil, fits: { true })
         XCTAssertEqual(other, .stale, "another iPhone was told nothing")
         let now = await r.act(.give)
         XCTAssertEqual(now, .done(field: nil, taken: false))
@@ -400,7 +536,7 @@ import XCTest
         XCTAssertEqual(r.taking?.isOn, true)
     }
 
-    /// A command of an agent that runs ends at its next step, and only then the tap goes.
+    /// A command of an agent that runs ends at its next step. The tap was for the page before it (#3672), so the next one is pressed.
     func testATapEndsWhatAnAgentDoes() async throws {
         let r = try await rig(), ref = Self.ref("Notes", in: try await r.send("web.snapshot")), place = await at(r, "b"), answer = WebBox<WebDeviceActed?>(nil)
         r.during = {
@@ -414,7 +550,10 @@ import XCTest
         XCTAssertEqual(o["interrupted"], .bool(true), "\(typed)")
         let came = await until { answer.value != nil }
         XCTAssertTrue(came)
-        XCTAssertEqual(answer.value, .done(field: WebDeviceField.none, taken: true))
+        XCTAssertEqual(answer.value, .older(taken: true))
+        await has(r, "CLICKS", "0")
+        let next = await r.act(.tap(place))
+        XCTAssertEqual(next, .done(field: WebDeviceField.none, taken: true))
         await has(r, "CLICKS", "1")
     }
 

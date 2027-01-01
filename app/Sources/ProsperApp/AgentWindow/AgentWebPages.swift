@@ -58,7 +58,7 @@ import ProsperWebBlock
     func refusedHost(of id: String) -> String?
     func allow(_ host: String, in id: String)
     /// #3520: the person acts on it from their iPhone (WebDeviceAct.swift).
-    func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed
+    func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, saw: WebDeviceStood?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed
 }
 
 extension AgentWebEngine {
@@ -69,7 +69,7 @@ extension AgentWebEngine {
     func answer(_ number: Int, _ isYes: Bool, of id: String) {}
     func refusedHost(of id: String) -> String? { nil }
     func allow(_ host: String, in id: String) {}
-    func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed { .noPage }
+    func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, saw: WebDeviceStood?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed { .noPage }
 }
 
 /// The engine itself.
@@ -124,8 +124,8 @@ extension AgentWebEngine {
         await commands.openAgain(id, beside: session, address: address, strict: strict)
     }
     func devicePage(of id: String) -> WebDevicePage? { commands.devicePage(of: id) }
-    func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed {
-        await commands.act(act, on: id, device: device, document: document, fits: fits)
+    func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, saw: WebDeviceStood?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed {
+        await commands.act(act, on: id, device: device, document: document, saw: saw, fits: fits)
     }
     func whenPagesChange(_ tell: @escaping @MainActor () -> Void) { blocks.onPages = tell }
     func question(of id: String) -> WebQuestion? { commands.question(of: id) }
@@ -1008,7 +1008,8 @@ extension AgentWebEngine {
     /// #3520: the person acts on the page from their iPhone. A picture for a request that waits follows at once.
     func act(_ act: WebDeviceAct, on id: String, device: String, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed {
         guard let view = pictureView(of: id), let engine else { return .noPage }
-        let answer = await engine.act(act, on: id, device: device, document: looks.document(of: act.number, id, device: device, in: view), fits: fits)
+        let answer = await engine.act(act, on: id, device: device, document: looks.document(of: act.number, id, device: device, in: view),
+                                      saw: looks.stood(in: act.number, id, device: device, of: view), fits: fits)
         looks.acted(id)
         refresh()
         return answer

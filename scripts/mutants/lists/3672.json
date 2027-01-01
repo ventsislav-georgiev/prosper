@@ -1,0 +1,30 @@
+{
+  "entry": 3672,
+  "filter": "WebDeviceActTests",
+  "mutants": [
+    {"name": "m1_wherever_the_page_is_now", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "                if !isOlder(), let scroll = now.scroll, !saw.isPlace(of: view.bounds.size, zoom: view.pageZoom, scroll: scroll) { return .stale }\n", "new": "",
+     "expect": "killed", "filter": "WebDeviceActTests/testATapIsPressedOnlyWhereThePictureStood"},
+    {"name": "m2_pressed_after_an_agent_acted", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "                if type != .leftMouseUp, isOlder() { return .older(taken: true) }\n", "new": "",
+     "expect": "killed", "filter": "WebDeviceActTests/testATapIsNotPressedOnceAnAgentActed"},
+    {"name": "m3_a_scroll_of_an_agent_does_not_count", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "        page.input.agentBegins()   // #3672: it may scroll\n        defer { page.input.agentEnds() }\n", "new": "",
+     "expect": "killed", "filter": "WebDeviceActTests/testATapIsNotPressedOnceAnAgentActed"},
+    {"name": "m4_a_picture_made_meanwhile_is_good", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "var agentsMark: Int? { agentsRunning == 0 ? agentActs : nil }", "new": "var agentsMark: Int? { agentActs }",
+     "expect": "killed", "filter": "WebDeviceActTests/testAPictureMadeWhileAnAgentActsIsAnOlderOne"},
+    {"name": "m5_a_moving_page_keeps_the_person_out", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "                if !isOlder(), let scroll", "new": "                if let scroll",
+     "expect": "killed", "filter": "WebDeviceActTests/testAnAgentThatActsAllTheTimeDoesNotKeepThePersonOut"},
+    {"name": "m6_the_same_picture_stays_old", "file": "app/Sources/ProsperWebBlock/WebDevicePicture.swift",
+     "old": "?.stood[last].at = drawn.stood }", "new": "?.stood[last].at = before?.stood.last?.at ?? drawn.stood }",
+     "expect": "killed", "filter": "WebDevicePictureTests/testHowThePageStoodIsKeptForTheLastPictures"},
+    {"name": "m7_a_page_not_pressed_stays_taken", "file": "app/Sources/ProsperWebBlock/WebDeviceAct.swift",
+     "old": "let took = input.phoneTook, took > before { giveBack(id, as: took) }", "new": "let took = input.phoneTook, took > before { _ = took }",
+     "expect": "killed", "filter": "WebDeviceActTests/testATapIsPressedOnlyWhereThePictureStood"},
+    {"name": "m8_a_text_is_a_press", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "(true, true, 0, documents, events, nil)", "new": "(true, true, 0, documents, events, .phones)",
+     "expect": "killed", "filter": "WebDeviceActTests/testAWindowOfATapLoadsInTheBlock"}
+  ]
+}

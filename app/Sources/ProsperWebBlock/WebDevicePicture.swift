@@ -45,21 +45,37 @@ package struct WebDevicePicture: Sendable, PasskeyPrivate {
     }
 }
 
+/// #3672: how the page stood when a picture of it was made. A tap on that picture is pressed only while this holds.
+package struct WebDeviceStood: Equatable, Sendable {
+    /// So far the page may have moved, in points of its view.
+    static let slack = 8.0
+
+    let view: CGSize, zoom: CGFloat, scroll: CGPoint
+    /// `WebInput.agentsMark` when the drawing began; nil: an agent acted right then.
+    let acts: Int?
+
+    func isPlace(of view: CGSize, zoom: CGFloat, scroll: CGPoint) -> Bool {
+        view == self.view && zoom == self.zoom && abs(scroll.x - self.scroll.x) <= Self.slack && abs(scroll.y - self.scroll.y) <= Self.slack
+    }
+}
+
 /// What WebKit drew of a page for a device, and where the page stood.
 package struct WebDeviceDrawn: Sendable, PasskeyPrivate {
     let raw: WebRawPicture, view: CGSize, scroll: CGPoint
     /// Which view it was, and which of its documents.
     let of: ObjectIdentifier, document: Int
+    let stood: WebDeviceStood
 
     package var sizes: KeyValuePairs<String, Int> { ["width": raw.image.width, "height": raw.image.height] }
 
-    init(_ image: CGImage, view: CGSize, scroll: CGPoint = .zero, of: ObjectIdentifier, document: Int = 0) {
+    init(_ image: CGImage, view: CGSize, scroll: CGPoint = .zero, of: ObjectIdentifier, document: Int = 0, zoom: CGFloat = 1, acts: Int? = 0) {
         (raw, self.view, self.scroll, self.of, self.document) = (WebRawPicture(image: image), view, scroll, of, document)
+        stood = WebDeviceStood(view: view, zoom: zoom, scroll: scroll, acts: acts)
     }
 
     /// Asks the page for nothing but its scroll place, in a world of our own: no snapshot, no refs, and the agent is told nothing.
     @MainActor package static func taken(of view: WebBlockView, until end: ContinuousClock.Instant) async -> Result<WebDeviceDrawn, WebReadFailure> {
-        let size = view.bounds.size, document = view.input.documents, place = Place()
+        let size = view.bounds.size, document = view.input.documents, place = Place(), zoom = view.pageZoom, acts = view.input.agentsMark
         view.evaluateJavaScript("[scrollX, scrollY]", in: nil, in: WebPageNews.world) { place.came((try? $0.get()) as? [Double]) }
         let raw = await WebRawPicture.taken(of: view, until: end)
         guard case .success(let picture) = raw else { return .failure(raw.failure ?? .failed) }
@@ -67,9 +83,9 @@ package struct WebDeviceDrawn: Sendable, PasskeyPrivate {
             if ContinuousClock.now >= end { return .failure(.unresponsive) }
             try? await Task.sleep(for: .milliseconds(5))
         }
-        guard !WebEndedViews.has(view), view.input.documents == document, view.bounds.size == size, let at = place.at, at.count == 2 else { return .failure(.stale) }
-        let scroll = CGPoint(x: at[0] * view.pageZoom, y: at[1] * view.pageZoom)
-        return .success(WebDeviceDrawn(picture.image, view: size, scroll: scroll, of: ObjectIdentifier(view), document: document))
+        guard !WebEndedViews.has(view), view.input.documents == document, view.bounds.size == size, view.pageZoom == zoom, let at = place.at, at.count == 2 else { return .failure(.stale) }
+        let scroll = CGPoint(x: at[0] * zoom, y: at[1] * zoom)
+        return .success(WebDeviceDrawn(picture.image, view: size, scroll: scroll, of: ObjectIdentifier(view), document: document, zoom: zoom, acts: acts))
     }
 
     @MainActor private final class Place {
@@ -130,7 +146,8 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
 /// #3519: the devices that look at pages. While a request waits its page is drawn 4 times a second and right after a
 /// command of an agent; without one nothing is drawn and no timer runs. One drawing serves every request for a page.
 ///
-/// Of what was sent only its number and a digest of its dots stay, for each device and page (under 200 bytes), and they count for `keeps`.
+/// Of what was sent only numbers stay, a digest of its dots and how the page stood (#3672), for each device and page (under 2 KB), and they
+/// count for `keeps`.
 @MainActor package final class WebDeviceLooks {
     package enum Answer: Sendable {
         case picture(WebDevicePicture)
@@ -144,6 +161,8 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
     package typealias Draw = @MainActor (_ until: ContinuousClock.Instant) async -> Result<WebDeviceDrawn, WebReadFailure>
 
     package static let waits = Duration.seconds(20), drawTime = Duration.seconds(5), keeps = Duration.seconds(60)
+    /// #3672: of so many pictures it is known how the page stood. One that moves sends 4 a second, so these are the last 4 s.
+    static let standsMost = 16
     static let tick = Duration.milliseconds(250), still = Duration.milliseconds(500)
 
     /// A request for a page begins or ends.
@@ -156,12 +175,15 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
     package init() {}
 
     private struct Key: Hashable { let block: String, device: String }
-    private struct State: Equatable { let digest: SHA256Digest, scroll: CGPoint, page: UInt32 }
+    /// The size and the zoom too: with the same dots the picture would have another scale.
+    private struct State: Equatable { let digest: SHA256Digest, scroll: CGPoint, page: UInt32, view: CGSize, zoom: CGFloat }
     /// What a device was sent last.
     private struct Sent {
         let number: UInt32, state: State
         /// The first picture of this document it was sent (#3520).
         let first: UInt32
+        /// Of this document, the newest last: that is `number`.
+        var stood: [(number: UInt32, at: WebDeviceStood)]
         /// Since when the page looked like this.
         let since: ContinuousClock.Instant
         /// No sharper one will follow.
@@ -283,7 +305,7 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
             return
         }
         here.failing = nil
-        let now = clock(), state = State(digest: dots.digest, scroll: drawn.scroll, page: page(block, drawn))
+        let now = clock(), state = State(digest: dots.digest, scroll: drawn.scroll, page: page(block, drawn), view: drawn.view, zoom: drawn.stood.zoom)
 
         /// What each request gets: nil is nothing yet.
         var wants: [Int: (isSharp: Bool, has: Bool, since: ContinuousClock.Instant)] = [:]
@@ -291,6 +313,8 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
             let before = sent[Key(block: block, device: one.device)], isSame = before?.state == state
             let since = isSame ? before?.since ?? now : now, isStill = since.duration(to: now) >= Self.still
             let has = isSame && one.after != 0 && before?.number == one.after
+            // #3672: it looks as it did, so that picture is as good as one made now. No new one comes, and what an agent did before would count for good.
+            if has, let last = before?.stood.indices.last { sent[Key(block: block, device: one.device)]?.stood[last].at = drawn.stood }
             if has, before?.isLast == true || !isStill { continue }
             wants[one.id] = (isStill, has, since)
         }
@@ -313,8 +337,9 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
                 continue
             }
             number = Self.next(number, not: one.after)
-            let first = sent[key].flatMap { $0.state.page == state.page ? $0.first : nil } ?? number
-            sent[key] = Sent(number: number, state: state, first: first, since: want.since, isLast: want.isSharp, asked: clock())
+            let before = sent[key].flatMap { $0.state.page == state.page ? $0 : nil }
+            let stood = ((before?.stood ?? []) + [(number, drawn.stood)]).suffix(Self.standsMost)
+            sent[key] = Sent(number: number, state: state, first: before?.first ?? number, stood: Array(stood), since: want.since, isLast: want.isSharp, asked: clock())
             end(one, in: block, .picture(WebDevicePicture(number: number, form: sharp == nil ? .jpeg : .png, width: dots.width, height: dots.height,
                                                          scale: dots.scale, scroll: drawn.scroll, page: state.page, bytes: bytes)))
         }
@@ -330,6 +355,16 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
         guard let last = sent[Key(block: block, device: device)], let page = pages[block], page.number == last.state.page,
               page.of == view, page.document == document, (min(last.first, last.number)...last.number).contains(number) else { return nil }
         return document
+    }
+
+    /// #3672: how the page stood in that picture; nil: that is not known any more.
+    package func stood(in number: UInt32, _ block: String, device: String, of view: WebBlockView) -> WebDeviceStood? {
+        stood(in: number, block, device: device, of: ObjectIdentifier(view), document: view.input.documents)
+    }
+
+    func stood(in number: UInt32, _ block: String, device: String, of view: ObjectIdentifier, document: Int) -> WebDeviceStood? {
+        guard self.document(of: number, block, device: device, in: view, document: document) != nil else { return nil }
+        return sent[Key(block: block, device: device)]?.stood.last { $0.number == number }?.at
     }
 
     /// Never 0, and never the one the device says it has.
