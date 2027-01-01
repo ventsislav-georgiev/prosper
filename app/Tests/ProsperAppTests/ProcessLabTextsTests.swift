@@ -236,12 +236,17 @@ final class ProcessLabTextsTests: XCTestCase {
         XCTAssertEqual(try room.withUnsafeMutableBytes { try disk.read(.max, into: $0) }, 0)
         XCTAssertTrue(ProcessLabDiskFile(dir.path) == nil, "a folder")
         XCTAssertTrue(ProcessLabDiskFile("lib.bin") == nil, "no whole path")
-        // The program has this file open under /dev/fd too, so only the rule says no.
-        let handle = try FileHandle(forReadingFrom: file), link = dir.appendingPathComponent("link").path
-        defer { try? handle.close() }
-        XCTAssertTrue(ProcessLabDiskFile("/dev/fd/\(handle.fileDescriptor)") == nil, "where macOS would ask")
-        XCTAssertEqual(symlink("/dev/null", link), 0)
-        XCTAssertTrue(ProcessLabDiskFile(link) == nil, "a link that leads there")
+        let link = dir.appendingPathComponent("link").path
+        XCTAssertEqual(symlink(file.path, link), 0)
+        var asked: [String] = []
+        XCTAssertNotNil(ProcessLabDiskFile(link) { asked.append($0); return false }, "the link itself is fine")
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertEqual(asked.first, link)
+        let real = try XCTUnwrap(asked.last)
+        XCTAssertNotEqual(real, link)
+        XCTAssertTrue(ProcessLabDiskFile(file.path) { $0 == file.path } == nil, "where macOS would ask")
+        XCTAssertTrue(ProcessLabDiskFile(link) { $0 == link } == nil, "a link that stands there")
+        XCTAssertTrue(ProcessLabDiskFile(link) { $0 == real } == nil, "a link that leads there")
         let pipe = dir.appendingPathComponent("pipe").path
         XCTAssertEqual(mkfifo(pipe, 0o600), 0)
         XCTAssertTrue(ProcessLabDiskFile(pipe) == nil, "a pipe is not waited for")

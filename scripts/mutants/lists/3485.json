@@ -22,6 +22,12 @@
      "expect": "killed", "filter": "ProcessLabTextsTests/testAskedTwiceGivesOneReading"},
     {"name": "m7_an_address_of_the_file_for_one_of_the_program", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTexts.swift",
      "old": "let start = text.address &+ shift", "new": "let start = text.address",
-     "expect": "killed", "filter": "ProcessLabTextsTests/testTheTextsWithTheirUsers"}
+     "expect": "killed", "filter": "ProcessLabTextsTests/testTheTextsWithTheirUsers"},
+    {"name": "m8_a_guarded_path_is_read", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLibrary.swift",
+     "old": "guard path.hasPrefix(\"/\"), !isGuarded(path), let whole", "new": "guard path.hasPrefix(\"/\"), isGuarded(path) || true, let whole",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testTheDiskFile"},
+    {"name": "m9_a_link_to_a_guarded_path_is_read", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLibrary.swift",
+     "old": "        guard !isGuarded(real) else { return nil }\n", "new": "        _ = isGuarded(real)\n",
+     "expect": "killed", "filter": "ProcessLabTextsTests/testTheDiskFile"}
   ]
 }

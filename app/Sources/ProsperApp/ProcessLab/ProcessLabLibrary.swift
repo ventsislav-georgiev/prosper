@@ -10,12 +10,13 @@ final class ProcessLabDiskFile: ImageSource {
 
     /// nil: not there, no plain file, or where macOS would ask the person first (then the library is read in the program). It does not
     /// wait for a pipe that somebody put at this path.
-    init?(_ path: String) {
-        guard path.hasPrefix("/"), !FileSignatureReader.isGuarded(path), let whole = realpath(path, nil) else { return nil }
+    init?(_ path: String, isGuarded: (String) -> Bool = FileSignatureReader.isGuarded) {
+        guard path.hasPrefix("/"), !isGuarded(path), let whole = realpath(path, nil) else { return nil }
         defer { free(whole) }
         let real = String(cString: whole)
-        guard !FileSignatureReader.isGuarded(real) else { return nil }
-        let number = Darwin.open(real, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard !isGuarded(real) else { return nil }
+        // No link is left in `real`; one that somebody puts there now is not followed.
+        let number = Darwin.open(real, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
         guard number >= 0 else { return nil }
         var about = stat()
         guard fstat(number, &about) == 0, about.st_mode & S_IFMT == S_IFREG else {
