@@ -61,13 +61,14 @@ extension WebBlock {
     /// The person pressed, typed or pasted on the page, or gave their passkey to it. Never the agent, and never the page's word alone.
     func personUsed() {
         let here = [shown, shown == nil || WebAddress.origin(view.url) == address ? view.url : nil].compactMap(\.self)
-        if here.contains(where: { WebAgentHosts.kind(of: $0) == .signIn }) { personSignsIn() }
+        if opener != nil && isElsewhere || here.contains(where: { WebAgentHosts.kind(of: $0) == .signIn }) { personSignsIn() }
     }
 
     /// THE ONE place that sets the mark, whatever the reason. It goes with the block's store, which is the view's and so the block's.
     func personSignsIn() {
         personSignedIn = true
         visits?.personSignsIn()   // #3267
+        opener?.personSignsIn()   // #3261: one store
     }
 }
 

@@ -994,7 +994,8 @@ import XCTest
         }
         XCTAssertEqual(places, ["WebConsole.swift": 3, "WebStrictCheck.swift": 1, "WebFocus.swift": 1, "WebInput.swift": 2, "WebReader.swift": 1, "WebBlock.swift": 1,
                                 "WebDevicePicture.swift": 1,   // where the page is scrolled to (#3519)
-                                "WebDeviceAct.swift": 1])   // what lies under a finger (#3520)
+                                "WebDeviceAct.swift": 1,   // what lies under a finger (#3520)
+                                "WebWindow.swift": 3])   // close(), an address that goes in as data, and whether the page answers (#3261)
     }
 }
 

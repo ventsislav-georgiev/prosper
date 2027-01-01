@@ -3,7 +3,7 @@ import ProsperControl
 import WebKit
 
 /// #3267: a page sends the person to another site to sign in, and they come back. What that site left in the block goes then, or an agent could
-/// open its other pages as the person. One for each view, as the store is; none in the block of a sign-in from the phone (WebHostLists).
+/// open its other pages as the person. One for each view; none in the block of a sign-in from the phone (WebHostLists).
 ///
 /// Of the main frame only: a sign-in in a frame stays. After a crash the next open has a new store, as after a close, so nothing is left to remove.
 @MainActor final class WebVisits {
@@ -18,19 +18,29 @@ import WebKit
         init(from home: String?, to site: String, isUsed: Bool) { (self.home, sites, self.isUsed) = (home, [site], isUsed) }
     }
 
-    /// The view's. Not held: a store that outlives its closed view lets WebKit's network process send what still waited there.
-    private weak var store: WKWebsiteDataStore?
+    /// What goes with the store, so a page and its window have one (#3261): a removal for the one holds up the other too.
+    private final class Shared {
+        /// The view's. Not held: a store that outlives its closed view lets WebKit's network process send what still waited there.
+        weak var store: WKWebsiteDataStore?
+        var clearing: Task<Void, Never>?, clearings = 0, unclean: Set<String> = [], hasSignedIn = false
+        var products: [(host: String, client: String?)] = [], hasDropped = false
+        init(_ store: WKWebsiteDataStore) { self.store = store }
+    }
+    private let shared: Shared
+    private var store: WKWebsiteDataStore? { shared.store }
     private var visit: Visit?
-    private(set) var clearing: Task<Void, Never>?
-    private var clearings = 0
+    /// #3261: the site of the opener, in a window. There every other site counts as one of signing in: the window is open to come back from it.
+    let home: String?
+    private(set) var clearing: Task<Void, Never>? { get { shared.clearing } set { shared.clearing = newValue } }
+    private var clearings: Int { get { shared.clearings } set { shared.clearings = newValue } }
     /// What could not be removed, twice: their pages are never for agents in this block.
-    private(set) var unclean: Set<String> = []
+    private(set) var unclean: Set<String> { get { shared.unclean } set { shared.unclean = newValue } }
     /// The person signed in in this block, with or without a visit: a company's own sign-in page in the middle ends one.
-    private var hasSignedIn = false
+    private var hasSignedIn: Bool { get { shared.hasSignedIn } set { shared.hasSignedIn = newValue } }
     /// #3629: for which product the main frame last went to each host that many products share, the newest last; nil: it could not be told. What
     /// the host keeps is from there. One that fell out counts as another product, so it may be short.
-    private var products: [(host: String, client: String?)] = []
-    private var hasDropped = false
+    private var products: [(host: String, client: String?)] { get { shared.products } set { shared.products = newValue } }
+    private var hasDropped: Bool { get { shared.hasDropped } set { shared.hasDropped = newValue } }
     nonisolated static let mostProducts = 16
     var rememberedProducts: Int { products.count }
     /// The tests hold these, or make them fail, here.
@@ -40,7 +50,12 @@ import WebKit
     }
     var forgets: @MainActor (WKWebsiteDataStore, _ host: String) async -> Bool = { await WebLeftovers.forgets($0, $1) }
 
-    init(_ store: WKWebsiteDataStore) { self.store = store }
+    init(_ store: WKWebsiteDataStore) { (shared, home) = (Shared(store), nil) }
+    /// #3261. What removes is the opener's too.
+    init(windowOf opener: WebVisits, from page: URL?) {
+        (shared, home) = (opener.shared, WebSite.of(page))
+        (notes, clears, forgets) = (opener.notes, opener.clears, opener.forgets)
+    }
 
     var isOn: Bool { visit != nil }
     var isUsed: Bool { visit?.isUsed == true }
@@ -72,12 +87,12 @@ import WebKit
     func goes(from page: URL?, to url: URL?, inHistory: Bool) {
         let from = inHistory ? page : trail ?? page
         trail = url
-        guard let site = WebSite.of(url), WebAgentHosts.kind(of: url) == .signIn else { return }
+        guard let site = WebSite.of(url), home.map({ $0 != site }) ?? (WebAgentHosts.kind(of: url) == .signIn) else { return }
         if let visit {
             if site != visit.home { visit.sites.insert(site) }
         } else if site == agents {
             visit = Visit(from: nil, to: site, isUsed: hasSignedIn)
-        } else if let home = WebSite.of(from), home != site {
+        } else if let home = home ?? WebSite.of(from), home != site {
             visit = Visit(from: home, to: site, isUsed: hasSignedIn)
         }
     }
@@ -122,13 +137,15 @@ import WebKit
         if let site = WebSite.of(url), visit?.sites.contains(site) == true { visit = nil }
     }
 
-    /// The visit is over. Its first site stays, and `site`, where the person is now: their login may be there.
-    func ends(at site: String? = nil) {
+    /// The visit is over. Its first site stays, and `site`, where the person is now: their login may be there. `after`: not before that (#3261).
+    func ends(at site: String? = nil, after: (@MainActor () async -> Void)? = nil) {
         guard let visit else { return }
         self.visit = nil
-        guard visit.isUsed, let noted = visit.noted, let store else { return }   // without the view its store is gone, and all in it
+        guard visit.isUsed, let noted = visit.noted, store != nil else { return }   // without the view its store is gone, and all in it
         let keeping = Set([visit.home, site].compactMap(\.self))
         runs { [self] in
+            await after?()
+            guard let store else { return }
             var left = await clears(store, noted, keeping, visit.sites)
             if !left.isEmpty { left = await clears(store, noted, keeping, visit.sites) }
             unclean.formUnion(left)

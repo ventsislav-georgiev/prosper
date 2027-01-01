@@ -13,7 +13,7 @@
      "old": "        return now() - at < Self.quiet\n", "new": "        return now() >= at\n",
      "expect": "killed", "filter": "WebFilePanelTests/testNobodyElseOpensIt"},
     {"name": "m4_no_answer_when_the_block_closes", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "    private func end(_ state: WebOpenState) {\n        files.end()\n", "new": "    private func end(_ state: WebOpenState) {\n",
+     "old": "        closesWindow(.withOpener)\n        files.end()\n", "new": "        closesWindow(.withOpener)\n",
      "expect": "killed", "filter": "WebFilePanelTests/testEveryEndAnswersOnceAndTakesThePanelAway"},
     {"name": "m5_answered_twice", "file": "app/Sources/ProsperWebBlock/WebFilePanel.swift",
      "old": "        (self.answer, takeAway, closing, window) = (nil, nil, nil, nil)", "new": "        (takeAway, closing, window) = (nil, nil, nil)",

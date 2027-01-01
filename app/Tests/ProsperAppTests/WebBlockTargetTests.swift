@@ -14,7 +14,7 @@ final class WebBlockTargetTests: XCTestCase {
                                 "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebScreenshot.swift", "WebSignInFrame.swift",
                                 "WebSignInLimits.swift", "WebSignInMissing.swift", "WebSignInNever.swift", "WebSignInTarget.swift", "WebSignIns.swift",
-                                "WebSteps.swift", "WebStrictCheck.swift", "WebVisits.swift", "WebWaiting.swift"]
+                                "WebSteps.swift", "WebStrictCheck.swift", "WebVisits.swift", "WebWaiting.swift", "WebWindow.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "CryptoKit", "Darwin", "os", "AppKit", "WebKit", "ImageIO", "UniformTypeIdentifiers", "Network", "ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [

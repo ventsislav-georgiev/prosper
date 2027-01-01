@@ -412,6 +412,10 @@ import WebKit
     var personSignedIn = false, hasNeverFrame = false
     /// #3267: the sign-ins of its page at other sites; nil in the block of a sign-in, which has its own clean-up.
     let visits: WebVisits?
+    /// #3261: the window its page opened, at most one. Ended by `closesWindow` alone. In the block of a window: the opener, and its host then.
+    var window: WebBlock?
+    private(set) weak var opener: WebBlock?
+    let openersHost: String?
     /// The main frame goes back or forward: a page WebKit kept comes with its frames, and the guard is not asked about these.
     private var comesBack = false
     /// #3355: the landing is through, or this view was made after it.
@@ -425,7 +429,7 @@ import WebKit
 
     package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false,
                  signIn: WebSignIn? = nil, hosts: WebHostLists? = nil) {
-        (self.kind, self.port, isStrict, self.hosts) = (kind, port, strict, hosts)
+        (self.kind, self.port, isStrict, self.hosts, openersHost) = (kind, port, strict, hosts, nil)
         isThrough = hosts?.hasLanded == true
         let guardian = WebBlockGuard(kind: kind)
         // Everything a page runs or tells is added here, once for the controller (#3260): WebKit runs a script that is in it twice two
@@ -443,6 +447,20 @@ import WebKit
         guardian.block = self
         news.block = self
         WebSecretNews.hears(view.configuration.userContentController, for: self)   // #3622
+    }
+
+    /// #3261: the block of a window (WebWindow). WebKit ends the app when its view has another configuration than the one handed in, and everything
+    /// the opener added is in that one: nothing is added again. Store, process and port are the opener's.
+    init(windowOf opener: WebBlock, _ configuration: WKWebViewConfiguration) {
+        (kind, port, isStrict, hosts, passkeys, isThrough) = (opener.kind, nil, opener.isStrict, nil, nil, false)
+        (self.opener, openersHost) = (opener, opener.committed.flatMap(WebAddress.host(of:)))
+        visits = opener.visits.map { WebVisits(windowOf: $0, from: opener.committed) }
+        let guardian = WebBlockGuard(kind: opener.kind, isWindows: true), lines = WebConsole()
+        view = WebBlockView(guardian: guardian, configuration: configuration)
+        lines.view = { [weak view] in view }
+        console = { lines }
+        taking = { [weak opener] in opener?.taking() }   // who has the page has its window
+        guardian.block = self
     }
 
     package static func configuration(rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool) -> WKWebViewConfiguration {
@@ -542,6 +560,7 @@ import WebKit
     func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType) {
         if inMainFrame { comesBack = type == .backForward } else if hosts?.shutsLater(url) == true { hasOutsideFrame = true }
         if !inMainFrame, WebAgentHosts.kind(of: url) == .never { hasNeverFrame = true }
+        if inMainFrame { moves(to: url, isThere: false) }   // #3261: first, so that the page waits for the removal
         if inMainFrame { visits?.goes(from: committed, to: url, inHistory: type == .backForward) }
     }
 
@@ -887,6 +906,7 @@ import WebKit
     /// Ends the process of a page that hangs, so that the view takes a load again (#2846). The sign-ins stay: they are in the
     /// store. False: this macOS lacks the call, or WebKit did not tell the end within `limit`.
     func renews(within limit: Duration = .seconds(5)) async -> Bool {
+        closesWindow(.lost)   // #3261: it is in that process too
         let clock = Task { [weak self] in
             try? await Task.sleep(for: limit)
             if !Task.isCancelled { self?.renewed(false) }
@@ -904,6 +924,7 @@ import WebKit
     /// For what WebKit sends without the page the store has no way out to the internet: the proxy's port may belong to
     /// another program soon.
     private func end(_ state: WebOpenState) {
+        closesWindow(.withOpener)
         files.end()
         passkeys?.end(.left)
         view.guardian.block = nil
@@ -921,6 +942,17 @@ import WebKit
         view.stopLoading()
         WebEndedViews.endPage(view)
         closesPort()   // last: nothing of the page asks there any more
+        // #3261: WebKit keeps a controller for as long as it has a handler, and that what the handlers hold. A window's view uses it too, but that is over.
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
+
+    /// #3261: as `end`, without all that is the opener's. From `closesWindow` alone.
+    func endsAsWindow() {
+        files.end()
+        view.guardian.block = nil
+        console()?.ended()
+        view.input.dropNet()
+        committed = nil
     }
 
     // MARK: from the guard
@@ -978,7 +1010,9 @@ import WebKit
         (hasOutsideFrame, comesBack) = (comesBack, false)
         if isHalted(navigation) { view.stopLoading() }   // too late for the page, not for what it still loads
         if hosts != nil, !endsOutside() { paged(false) }
-        visits?.comes(isUnnamed ? view.backForwardList.currentItem?.url : view.url, isEarly: isAsking)
+        let here = isUnnamed ? view.backForwardList.currentItem?.url : view.url
+        moves(to: here, isThere: true)   // #3261
+        visits?.comes(here, isEarly: isAsking)
     }
 
     func finished(_ navigation: WKNavigation?) {
@@ -1045,6 +1079,8 @@ import WebKit
 
     /// The end `renews` asked for is no crash. Any page before it is gone, and so is its file question.
     func processEnded() {
+        if let opener { return opener.closesWindow(.lost) }   // #3261: the opener hears of its own end
+        closesWindow(.lost)
         files.end()
         passkeys?.end(.left)
         last = shown ?? last
@@ -1070,10 +1106,13 @@ import WebKit
 @MainActor package final class WebBlockGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let kind: WebBlockKind
     weak var block: WebBlock?
+    /// #3261: of a window, whose process is that of its opener too: nothing here ends it. `closed`: told once its page closed.
+    private let isWindows: Bool
+    var closed: @MainActor () -> Void = {}
     /// Told each answer given while closed; for the tests.
     package var onClosedAnswer: (@MainActor (_ url: URL?, _ allowed: Bool) -> Void)?
 
-    init(kind: WebBlockKind) { self.kind = kind }
+    init(kind: WebBlockKind, isWindows: Bool = false) { (self.kind, self.isWindows) = (kind, isWindows) }
 
     // MARK: loads
 
@@ -1100,7 +1139,7 @@ import WebKit
             let inMainFrame = action.targetFrame?.isMainFrame == true, allowed = closedAllows(url, inMainFrame: inMainFrame)
             decisionHandler(allowed ? .allow : .cancel)
             // Without the call to end its process the page's own move ended the empty load that was on its way: load it again.
-            if inMainFrame, !allowed { WebEndedViews.endPage(webView) }
+            if inMainFrame, !allowed, !isWindows { WebEndedViews.endPage(webView) }
             return
         }
         let isMade = action.targetFrame?.isMainFrame == true && block?.visits?.isMade(url) == true   // #3629: before every return below
@@ -1192,6 +1231,7 @@ import WebKit
         // #3653: what the person stopped is on its way no more, also before its start; `replaced` lets go of it. An open of an agent may ask the page by then.
         let isStopped = press == .persons && block.isStopping && !block.isLeaving
         if !isLink, block.isMoving, !isStopped { return }
+        if isWindows { return goesOn(to: url, in: webView) }   // #3261
         block.replaced(by: webView.load(action.request), for: action.request)
     }
 
@@ -1219,9 +1259,10 @@ import WebKit
         return url.absoluteString.prefix { $0 != "#" } == now.absoluteString.prefix { $0 != "#" }
     }
 
-    /// The page moves to another host.
+    /// The page moves to another host. Not in a window (#3261): loaded by the app, its page would lose its opener, which then reads that the window is
+    /// closed. So there an installed app that claims the host may open.
     private func isPagesOwnMove(_ action: WKNavigationAction, in webView: WKWebView) -> Bool {
-        guard let target = action.targetFrame else { return false }
+        guard let target = action.targetFrame, !isWindows else { return false }
         if !target.isMainFrame || action.navigationType == .backForward || isAppsLoad(action) { return false }
         return action.request.url.flatMap(WebAddress.host(of:)) != webView.backForwardList.currentItem.flatMap { WebAddress.host(of: $0.url) }
     }
@@ -1295,8 +1336,16 @@ import WebKit
 
     package func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                          windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // #3261: a sign-in from the phone shows one page there, so its windows take the page's place, as before.
+        if WebWindow.isOn, block?.hosts == nil { return opensWindow(action, with: configuration, in: webView) }
         opensHere(action, in: webView)
         return nil
+    }
+
+    /// #3261: the page called close(), or was asked to. Of a window alone: any other page stays.
+    package func webViewDidClose(_ webView: WKWebView) {
+        closed()
+        if let block, webView === block.view { block.opener?.closesWindow(.closed) }
     }
 
     /// #3224: each has its answer before anything else happens, and no panel. The person is told that the page asked, an agent also what.

@@ -299,6 +299,7 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
     /// goes nowhere. Once the block is gone both sides are nil, and its view still hears its own page. The console is that of
     /// the page of the block: another view has no part in it.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        let block = block?.window.flatMap { message.webView === $0.view ? $0 : nil } ?? block   // #3261: its window hears its own page too
         guard let view = message.webView as? WebBlockView, view.guardian.block === block else { return }
         let input = view.input, console = view === block?.view ? block?.console() : nil
         if message.name == "console" { console?.takes(message.body, from: message.frameInfo); return }
