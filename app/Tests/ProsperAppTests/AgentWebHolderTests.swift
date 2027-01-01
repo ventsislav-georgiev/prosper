@@ -522,6 +522,23 @@ import XCTest
         let answer = await code { _ = try await self.reply("web.snapshot", ["block": .string(id)]) }
         XCTAssertEqual(answer, "busy")
 
+        view.input.now = { ContinuousClock.now + .seconds(120) }   // the press at the Mac was a minute ago
+        // WebKit scrolls in the app and hears a moment later where a script has put the page: for it a way up from there is none
+        // until then (17 of 30 were lost; none of 48 after 400 ms, downwards, or without a script).
+        try await Task.sleep(for: .seconds(1))
+        // #3520: a tap with the number of that picture, there in the holder; an older page gets nothing.
+        let old = await pages.act(WebDeviceAct(number: picture.number + 1, what: .tap(CGPoint(x: 10, y: 10))), on: id, device: "n-phone") { true }
+        XCTAssertEqual(old, .stale)
+        let scrolled = await pages.act(WebDeviceAct(number: picture.number, what: .scroll(CGPoint(x: 10, y: 10), right: 0, down: -500)), on: id, device: "n-phone") { true }
+        XCTAssertEqual(scrolled, .done(field: nil, taken: true))
+        let top = await until { await self.js(view, "scrollY") == "0" }
+        XCTAssertTrue(top)
+        let tapped = await pages.act(WebDeviceAct(number: picture.number, what: .tap(CGPoint(x: 10, y: 10))), on: id, device: "n-phone") { true }
+        XCTAssertEqual(tapped, .done(field: WebDeviceField.none, taken: true))
+        let clicks = await js(view, "CLICKS")
+        XCTAssertEqual(clicks, "1")
+        XCTAssertTrue(view.isHeld)
+
         later += .seconds(9)
         pages.holder.look()
         XCTAssertTrue(view.isHeld, "9 s after the last request")

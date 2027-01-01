@@ -131,6 +131,8 @@ the key `tls` ignores it, as any unknown key.
   `"1.1"`: new frames and new `ops` names.
 - **1.1 amendment, 2027-01-01** (Prosper #3519): `look` of 0x39 with its word `web_look`, and [0x3b webPicture](#0x3b-webpicture-gate-web_look), on port 8772 only. Off in
   every build until the Mac has a switch for it. Still `proto` `"1.1"`.
+- **1.1 amendment, 2027-01-01** (Prosper #3520): [`act`](#act-of-0x39-gate-web_look) of 0x39, under the same word `web_look`. No Mac has listed the word before, so none has it
+  without `act`. Still `proto` `"1.1"`.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -343,7 +345,7 @@ Prosper's ops and their frames:
 | `signin_passkey` | 0x36 | dch serve: never; Prosper on 8772 only, in a build with the frame and while the Mac has its key (#3254) |
 | `web_blocks` | 0x39 with `list` and `open` | dch serve: never; Prosper for a device the owner check named (#3516) |
 | `web_carry` | 0x39 with `carry`, and 0x3a | as `web_blocks` (#3516) |
-| `web_look` | 0x39 with `look`, and 0x3b | dch serve: never; Prosper on 8772 only, for the iPhone the person let in and while pictures are on (#3519) |
+| `web_look` | 0x39 with `look` and `act`, and 0x3b | dch serve: never; Prosper on 8772 only, for the iPhone the person let in and while pictures are on (#3519) |
 
 ## Core subset and Mac-only frames
 
@@ -1168,7 +1170,8 @@ that carries a page takes only its data and its end`, and the close. A 0x3a with
 
 #### 0x3b webPicture (gate: `web_look`)
 
-Prosper #3519, on 8772 only. What a page in a browser block looks like on the Mac, for looking only: nothing the device sends reaches the page.
+Prosper #3519, on 8772 only. What a page in a browser block looks like on the Mac. A `look` changes nothing on the page; what the person does there is an
+[`act`](#act-of-0x39-gate-web_look).
 
 **Request:** a 0x39 `{"v": 1, "do": "look", "session", "block", "after"}`. `after` is the number of the picture the device has, a whole number from 0 to
 4294967295; 0 or missing: none. **One request, one reply**, then the same connection takes the next `look`:
@@ -1204,6 +1207,43 @@ A PNG of 1,568 × 980 dots at scale 1.25, number 7, scrolled by -2 points, page 
   Agents window on the Mac is closed). It is asked again all the while and right before the picture goes. A page that cannot be drawn for 5 s gets `no_answer`.
 - **A connection that asked for a picture** takes only 0x39 from then on, and no `carry`: everything else gets 0x13 `a browser page needs its own connection`, and the
   connection goes on. For the keep-awake of Prosper it counts only while the device sends on it.
+
+#### `act` of 0x39 (gate: `web_look`)
+
+Prosper #3520, on 8772 only. The person taps, scrolls or types on the page whose picture they see, and gives it back to the agent. Who may `look` may `act`, by the
+same check in the same order; it is asked again right before anything reaches the page.
+
+**Request:** a 0x39 `{"v": 1, "do": "act", "session", "block", "n", …}` with the number of the picture the person saw (not 0) and **exactly one** of these. Another
+key, or two of them, is a `bad_request`, so nothing is half understood.
+
+| Key | Value |
+|-----|-------|
+| `tap` | `{x, y}`, in points of the page on the Mac (picture dots divided by the scale) from the top left of the picture |
+| `scroll` | `{x, y, dx, dy}`: where, and how far the page goes to the right and down, 10,000 points at most |
+| `text` | 1 byte to 16 KiB of UTF-8, with `mark` |
+| `key` | `enter`, `tab`, `escape`, `backspace`, `left`, `right`, `up` or `down`, with `mark` |
+| `give` | `true`: the page is the agent's again |
+
+**Reply:** 0x14 `{"v": 1, "act": word}`, and the connection goes on:
+
+| `act` | Means |
+|-------|-------|
+| `done` | with `taken`: whether the person has the page now and can give it back. After a tap or a key also `field`: `text`, `password`, `email`, `number` or `none`, the kind of the field that has the focus and never what stands in it, and but for `none` its `mark` |
+| `stale` | nothing was done: the picture is of another document, or another field or none has the focus. For `give`: the page was used at the Mac since, or this device was not told that the person has it |
+| `in_use_there` | the person uses the page at the Mac, or did within the last 3 s. A tap under way is let go beside the page |
+| `later` | not pressed: it would open a menu on the Mac (a list, a date, a colour, a player with controls), or the Mac cannot tell, as in a frame of another site |
+| `busy` | another `act` on the page runs, or what an agent does there did not end |
+
+A refusal is 0x13 and the close as for `look`; `bad_request` also for a place outside the page, and `no_answer` when the page hangs: a text is then not typed any more, a
+tap or a key can still reach the page.
+
+- **`mark`** is good for one field alone, while it has the focus and is of the same kind. Every tap and every key answers with a new one and ends the one before, so after `tab` the next text goes on with the mark of that answer.
+- **Beside a `look`:** an `act` may be sent while a `look` of the same connection waits. Its reply has `act`, so the two cannot be taken for one another; the next
+  picture follows at once. One `act` at a time: a second gets 0x13 with the code `busy`, and the connection goes on.
+- **Taking over.** A tap, a text or a key takes the page from the agent like a click at the Mac; a scroll does not. Only `give` or the person at the Mac gives it back, closing the
+  connection does not. `give` needs no present picture.
+- **It opens nothing on the Mac:** no file panel, no window, and the keyboard of the Mac stays where it is.
+- **The text** is in no log, no list and no answer. Keep it out of them on the device too.
 
 A clipboardUpload, a chat and a watch each need a connection of their own; such a connection
 never attaches. A 0x23 or 0x1f on an attached connection gets 0x13
@@ -1281,6 +1321,8 @@ request and for what is none, 50 a length of one byte over 64 KiB gets the code 
 
 54 and 55 are of `look` (#3519): 54 (`requires_op` `web_blocks`, `unless_op` `web_look`) a device that may not look gets `not_you` or `off` and the
 close, 55 (`requires_op` both) an `after` below 0 gets `bad_request` and the close.
+
+56 is of `act` (#3520, `requires_op` both): two things to do get `bad_request` and the close.
 
 52 and 53 are of 0x39 (#3516), both `requires_op` `web_blocks`: 52 a `do` nobody knows gets `bad_request` and the close (`off` where the browser
 pane is off), 53 a length of one byte over 64 KiB gets `too_large` and the close.

@@ -607,6 +607,8 @@ extension WebBlockHost {
     var strict = false
     /// Goes up when an open makes the block again after a failed load. `isUnrecorded`: this one is not in the change log yet.
     var life = 0, isUnrecorded = false
+    /// #3520: the count of `taking` the person's iPhone was last told: it gives back only what it knows of.
+    var phoneTold: (device: String, count: Int)?
     let runs = BlockRuns<WebRun>()
     var running: WebRun? { get { runs.present } set { runs.present = newValue } }
     /// #2836: the person opened it. Until it is shared it is not there for an agent.

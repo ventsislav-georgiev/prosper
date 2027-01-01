@@ -105,7 +105,8 @@ enum WebStroke {
     /// #2975: during `knowingly`.
     private var knows = false
     /// #2966: the newest press of a mouse button or a key, until a window of the page used it.
-    enum Press { case persons, agents }
+    /// `phones`: the person's on their iPhone (#3520). It opens nothing: no file panel and no window.
+    enum Press { case persons, agents, phones }
     private var unusedPress: Press?
     /// #3223: when the person's newest press, or the way up of its button, came; nil once they gave the page back.
     private var personPressed: ContinuousClock.Instant?
@@ -298,7 +299,7 @@ enum WebStroke {
         dropLetGo()
         let recent = last.map { now() - $0 < Self.quiet } ?? false
         if running || recent || !held.isEmpty || (composing && view.hasKeyboard) { return true }
-        return false
+        return phoneUsed.map { now() - $0 < Self.quiet } ?? false   // #3520
     }
 
     /// A menu can swallow a button's way up.
@@ -333,7 +334,7 @@ enum WebStroke {
         else { return }
         raiseNet(until: type == .leftMouseUp ? "mouseup" : nil)
         guards.arm(view)
-        if type == .leftMouseDown { (presses, unusedPress) = (presses + 1, .agents) }
+        if type == .leftMouseDown { (presses, unusedPress) = (presses + 1, phoneActs ? .phones : .agents) }
         guards.sending = e
         switch type {
         case .leftMouseDown: view.mouseDown(with: e)
@@ -362,7 +363,7 @@ enum WebStroke {
             guard let down = event(.keyDown), let up = event(.keyUp) else { return }
             raiseNet(until: "keyup")
             guards.sent.append(.init(down: down, up: up))
-            unusedPress = .agents
+            unusedPress = phoneActs ? .phones : .agents
             view.keyDown(with: down)
             view.keyUp(with: up)
         }
@@ -441,6 +442,160 @@ enum WebStroke {
         netClock?.cancel()
         (netClock, netAwaits) = (nil, nil)
         view?.dropNet()
+    }
+
+    // MARK: the person on their iPhone (#3520)
+
+    /// What must hold for an act from there: the document whose picture they saw is still the one, and the caller's own check.
+    struct Phone { let document: Int, fits: @MainActor () -> Bool }
+    /// One of them runs. `phoneHas`: and no action of an agent any more.
+    private(set) var phoneActs = false
+    private var phoneHas = false
+    /// When the iPhone last used the page: for an agent the same as `last`, but no use at the Mac.
+    private var phoneUsed: ContinuousClock.Instant?
+
+    /// The person used the page at this Mac within the last 3 s, or still does.
+    var isUsedHere: Bool {
+        dropLetGo()
+        return !held.isEmpty || composing && view?.hasKeyboard == true || last.map { now() - $0 < Self.quiet } == true
+    }
+
+    /// nil: the next event may go.
+    private func phoneStops(_ phone: Phone) -> WebDeviceActed? {
+        if Task.isCancelled { return .ended }
+        if ended || view?.realWindow == nil { return .noPage }
+        if documents != phone.document { return .stale }
+        if isUsedHere || phoneHas && events != startEvents { return .inUse }
+        return phone.fits() ? nil : .ended
+    }
+
+    /// The one entrance of the iPhone. `begin` stays shut for everybody while the person has the page; this one takes it for them, as a
+    /// click at the Mac does. `asks` has the say before the page is taken, and the steps ask it again right before their event.
+    private func act(as phone: Phone, asks: @MainActor () async -> WebDeviceActed?, _ steps: @MainActor () async -> WebDeviceActed) async -> WebDeviceActed {
+        if phoneActs { return .busy }
+        if let no = phoneStops(phone) { return no }
+        phoneActs = true
+        defer { phoneActs = false }
+        if let no = await asks() { return no }
+        if let no = phoneStops(phone) { return no }
+        takesOver()
+        (events, phoneUsed) = (events + 1, now())
+        // What an agent does right now ends at its next step.
+        let end = ContinuousClock.now + .seconds(3)
+        while running {
+            if ContinuousClock.now >= end { return .busy }
+            await pause(.milliseconds(5))
+            if let no = phoneStops(phone) { return no }
+        }
+        guard let view else { return .noPage }
+        (running, phoneHas, sent, startDocuments, startEvents, unusedPress) = (true, true, 0, documents, events, .phones)
+        guards.begin(view)
+        raiseNet()
+        defer {
+            (running, phoneHas, phoneUsed) = (false, false, now())
+            guards.end()
+        }
+        if view.tell() {
+            await pause(.milliseconds(80))   // as in `act`
+            view.told()
+        }
+        return await steps()
+    }
+
+    func phoneTaps(at point: NSPoint, _ phone: Phone) async -> WebDeviceActed {
+        guard let view else { return .noPage }
+        guard point.x.isFinite, point.y.isFinite, view.bounds.contains(point) else { return .outside }
+        func asks() async -> WebDeviceActed? {
+            switch await WebDeviceScript.opensMenu(at: point, in: view) {
+            case .success(let opens): opens ? .later : nil
+            case .failure(.unresponsive): .noAnswer
+            case .failure: .stale
+            }
+        }
+        return await act(as: phone, asks: asks) {
+            for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                // The page can have put something else under the pointer.
+                if type == .leftMouseDown, let no = await asks() { return no }
+                if let stop = self.phoneStops(phone) {
+                    if !self.ended, self.documents == phone.document { self.release() }
+                    return stop
+                }
+                self.mouse(type, at: point)
+                self.pressed = type == .leftMouseDown
+                if type != .leftMouseUp { await self.pause(.milliseconds(20)) }
+            }
+            if case .unanswered = await self.upArrived() { return .noAnswer }
+            return .done(field: await self.fieldNow(phone), taken: false)
+        }
+    }
+
+    func phoneTypes(_ text: String, mark: Int, _ phone: Phone) async -> WebDeviceActed {
+        guard let view else { return .noPage }
+        return await act(as: phone, asks: { await self.holds(mark) }) {
+            if let stop = self.phoneStops(phone) { return stop }
+            // By script and not by `insert`: only so nothing comes between the look at the focus and the text.
+            let answer = await WebDeviceScript.type(text, mark: mark, in: view)
+            self.raiseNet()   // its time begins when the page had the text
+            return switch answer {
+            case .success(.typed): .done(field: nil, taken: false)
+            case .failure(.unresponsive): .noAnswer
+            case .success(.stale), .failure: .stale
+            }
+        }
+    }
+
+    func phonePresses(_ key: WebKey, mark: Int, _ phone: Phone) async -> WebDeviceActed {
+        guard case .key(let code, let characters, let flags) = key.stroke else { return .stale }
+        return await act(as: phone, asks: { await self.holds(mark) }) {
+            if let no = await self.holds(mark) { return no }
+            if let stop = self.phoneStops(phone) { return stop }
+            self.key(code, characters, flags)
+            let end = ContinuousClock.now + .seconds(2)
+            while !self.guards.answered, !self.ended {
+                if ContinuousClock.now >= end || Task.isCancelled { return .noAnswer }
+                await self.pause(.milliseconds(5))
+            }
+            return .done(field: await self.fieldNow(phone), taken: false)   // Tab went to the next one
+        }
+    }
+
+    /// Where the click or the key led, with a new mark. Another document, or an iPhone that may not act any more, gets none.
+    private func fieldNow(_ phone: Phone) async -> WebDeviceField {
+        guard let view, !ended, documents == phone.document, phone.fits() else { return .none }
+        return await WebDeviceScript.field(in: view)
+    }
+
+    /// Not nil: the field of this mark has not the focus.
+    private func holds(_ mark: Int) async -> WebDeviceActed? {
+        guard let view else { return .noPage }
+        return switch await WebDeviceScript.holds(mark, in: view) {
+        case .success(true): nil
+        case .failure(.unresponsive): .noAnswer
+        case .success(false), .failure: .stale
+        }
+    }
+
+    /// A made wheel event straight to the view; it is never posted. As at the Mac it does not take the page, and an agent waits 3 s after it.
+    func phoneScrolls(at point: NSPoint, right: Double, down: Double, _ phone: Phone) -> WebDeviceActed {
+        guard let view else { return .noPage }
+        let most = WebDeviceAct.scrollLimit
+        guard point.x.isFinite, point.y.isFinite, view.bounds.contains(point), abs(right) <= most, abs(down) <= most else { return .outside }
+        if phoneActs { return .busy }
+        if let no = phoneStops(phone) { return no }
+        // An event without a window tells its place on the screen, from the bottom left; WebKit takes it as one in the window.
+        guard let made = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -Int32(down.rounded()), wheel2: -Int32(right.rounded()), wheel3: 0)
+        else { return .noPage }
+        made.location = .zero
+        made.flags = []
+        guard let corner = NSEvent(cgEvent: made)?.locationInWindow else { return .noPage }
+        let place = view.convert(point, to: nil)
+        made.location = CGPoint(x: place.x - corner.x, y: corner.y - place.y)
+        guard let event = NSEvent(cgEvent: made) else { return .noPage }
+        (events, phoneUsed) = (events + 1, now())
+        guards.sending = event
+        view.scrollWheel(with: event)
+        guards.sending = nil
+        return .done(field: nil, taken: false)
     }
 
     // MARK: from the view and the block
@@ -546,7 +701,7 @@ enum WebStroke {
     }
 
     /// The agent need not wait for the 3 s after what the person did before.
-    func handedBack() { (last, pressTakes, personPressed, personIsIn) = (nil, false, nil, false) }
+    func handedBack() { (last, pressTakes, personPressed, personIsIn, phoneUsed) = (nil, false, nil, false, nil) }
 
     /// A composition whose frame the page removed reports no end.
     func keyboardLeft() { composing = false }

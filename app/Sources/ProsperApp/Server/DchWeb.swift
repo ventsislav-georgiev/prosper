@@ -95,6 +95,8 @@ struct DchWeb: Sendable {
         case carry(session: String, block: String, port: UInt16)
         /// `after`: the number of the picture the device has; 0: none.
         case look(session: String, block: String, after: UInt32)
+        /// #3520: can carry a password; WebDeviceAct prints as sizes.
+        case act(session: String, block: String, WebDeviceAct)
     }
 
     // The rows replace these.
@@ -117,6 +119,10 @@ struct DchWeb: Sendable {
     var canDraw: @MainActor @Sendable (_ block: String) -> Bool = { AgentWebPages.shared.pictureView(of: $0) != nil }
     var draws: @MainActor @Sendable (_ block: String, _ until: ContinuousClock.Instant) async -> Result<WebDeviceDrawn, WebReadFailure> = {
         await AgentWebPages.shared.picture(of: $0, until: $1)
+    }
+    /// #3520. `fits`: whether the device may still act.
+    var acts: @MainActor @Sendable (WebDeviceAct, _ block: String, _ device: String, _ fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed = {
+        await AgentWebPages.shared.act($0, on: $1, device: $2, fits: $3)
     }
     /// The listener the request came on; `on` sets it.
     private(set) var listener = DchListenerKind.plain
@@ -147,8 +153,35 @@ struct DchWeb: Sendable {
             guard let given = fields["after"] else { return .look(session: session, block: block, after: 0) }
             guard let after = DchFrame.whole(given).flatMap(UInt32.init(exactly:)) else { throw .badRequest }
             return .look(session: session, block: block, after: after)
+        case "act": return .act(session: session, block: block, try act(fields))
         default: throw .badRequest
         }
+    }
+
+    /// #3520: exactly one thing to do, and no key it does not know: what a person presses must never be half understood.
+    private static func act(_ fields: [String: Any]) throws(DchWebRefused) -> WebDeviceAct {
+        let kinds: Set = ["tap", "scroll", "text", "key", "give"], marked = fields["text"] != nil || fields["key"] != nil
+        guard let number = DchFrame.whole(fields["n"]).flatMap(UInt32.init(exactly:)), number > 0, kinds.intersection(fields.keys).count == 1,
+              Set(fields.keys).subtracting(kinds).subtracting(["v", "do", "session", "block", "n"]) == (marked ? ["mark"] : []) else { throw .badRequest }
+        func numbers(_ key: String, _ names: [String]) -> [Double]? {
+            guard let given = fields[key] as? [String: Any], given.count == names.count else { return nil }
+            let all = names.compactMap { name -> Double? in
+                guard let n = given[name] as? NSNumber, CFGetTypeID(n) == CFNumberGetTypeID(), n.doubleValue.isFinite else { return nil }
+                return n.doubleValue
+            }
+            return all.count == names.count ? all : nil
+        }
+        func made(_ what: WebDeviceAct.What) -> WebDeviceAct { WebDeviceAct(number: number, what: what) }
+        if let at = numbers("tap", ["x", "y"]), let x = at.first, let y = at.last, x >= 0, y >= 0 { return made(.tap(CGPoint(x: x, y: y))) }
+        if let all = numbers("scroll", ["x", "y", "dx", "dy"]), all.count == 4, all[0] >= 0, all[1] >= 0,
+           all[2...].allSatisfy({ abs($0) <= WebDeviceAct.scrollLimit }) {
+            return made(.scroll(CGPoint(x: all[0], y: all[1]), right: all[2], down: all[3]))
+        }
+        if let give = fields["give"] as? NSNumber, CFGetTypeID(give) == CFBooleanGetTypeID(), give.boolValue { return made(.give) }
+        guard let mark = DchFrame.whole(fields["mark"]), mark > 0 else { throw .badRequest }
+        if let text = fields["text"] as? String, !text.isEmpty, text.utf8.count <= WebDeviceAct.textLimit { return made(.text(text, mark: mark)) }
+        if let name = fields["key"] as? String, let key = WebKey.allCases.first(where: { "\($0)" == name }) { return made(.key(key, mark: mark)) }
+        throw .badRequest
     }
 
     // MARK: the check
@@ -193,7 +226,7 @@ struct DchWeb: Sendable {
             let name = OutsideText.shown(node.name, max: 60)
             note("browser page opened from \(name.isEmpty ? "a device" : name), port \(to.port)")
             return Self.done(["address": page.address, "host": to.host, "port": Int(to.port)])
-        case .carry, .look: throw .badRequest   // DchConnection gives them to `carry` and `look`
+        case .carry, .look, .act: throw .badRequest   // DchConnection gives them to `carry`, `look` and `act`
         }
     }
 
@@ -215,6 +248,7 @@ struct DchWeb: Sendable {
 
     /// The one word that is read before the check.
     static func isLook(_ fields: [String: Any]?) -> Bool { fields?["do"] as? String == "look" }
+    static func isAct(_ fields: [String: Any]?) -> Bool { fields?["do"] as? String == "act" }
 
     @MainActor func letsLook(_ node: TailscaleNode?) -> Bool { (try? gate(node)) != nil }
 
@@ -244,6 +278,35 @@ struct DchWeb: Sendable {
         case .picture(let picture): return DchFrame.encode(DchFrame.webPicture, [UInt8](picture.payload))
         case .same, .ended: return Self.done(["same": true])   // ended, and it holds again: the device asks once more
         case .noAnswer: throw .noAnswer
+        }
+    }
+
+    // MARK: act (#3520)
+
+    /// The one reply to an `act`: always 0x14, with how it ended. Who may look may act, and by the same check. No line of the log.
+    @MainActor func act(_ payload: Data, from node: TailscaleNode) async throws(DchWebRefused) -> Data {
+        try gate(node)
+        guard case .act(let session, let id, let act) = try Self.read(DchFrame.request(payload)) else { throw .badRequest }
+        try sees(session, id, node)
+        func said(_ word: String) -> Data { Self.done(["act": word]) }
+        switch await acts(act, id, node.nodeID, { (try? sees(session, id, node)) != nil }) {
+        case .done(let field, let isTaken):
+            var fields: [String: Any] = ["act": "done", "taken": isTaken]
+            // Of a page it may not see any more it is told nothing.
+            if let field = (try? sees(session, id, node)) == nil ? field.map({ _ in WebDeviceField.none }) : field {
+                fields["field"] = field.kind.rawValue
+                if field.kind != .none { fields["mark"] = field.mark }
+            }
+            return Self.done(fields)
+        case .stale: return said("stale")
+        case .inUse: return said("in_use_there")
+        case .later: return said("later")
+        case .busy: return said("busy")
+        case .outside: throw .badRequest
+        case .noAnswer: throw .noAnswer
+        case .ended, .noPage:
+            try sees(session, id, node)
+            throw .noPage
         }
     }
 

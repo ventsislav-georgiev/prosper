@@ -160,6 +160,8 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
     /// What a device was sent last.
     private struct Sent {
         let number: UInt32, state: State
+        /// The first picture of this document it was sent (#3520).
+        let first: UInt32
         /// Since when the page looked like this.
         let since: ContinuousClock.Instant
         /// No sharper one will follow.
@@ -311,10 +313,23 @@ struct WebDeviceDots: @unchecked Sendable {   // a CGImage never changes
                 continue
             }
             number = Self.next(number, not: one.after)
-            sent[key] = Sent(number: number, state: state, since: want.since, isLast: want.isSharp, asked: clock())
+            let first = sent[key].flatMap { $0.state.page == state.page ? $0.first : nil } ?? number
+            sent[key] = Sent(number: number, state: state, first: first, since: want.since, isLast: want.isSharp, asked: clock())
             end(one, in: block, .picture(WebDevicePicture(number: number, form: sharp == nil ? .jpeg : .png, width: dots.width, height: dots.height,
                                                          scale: dots.scale, scroll: drawn.scroll, page: state.page, bytes: bytes)))
         }
+    }
+
+    /// #3520: the document of the picture `number` that the device was sent, when it is the one in `view` now. Any picture of it counts, not
+    /// only the newest: a page that moves is always one further than what the person saw.
+    package func document(of number: UInt32, _ block: String, device: String, in view: WebBlockView) -> Int? {
+        document(of: number, block, device: device, in: ObjectIdentifier(view), document: view.input.documents)
+    }
+
+    func document(of number: UInt32, _ block: String, device: String, in view: ObjectIdentifier, document: Int) -> Int? {
+        guard let last = sent[Key(block: block, device: device)], let page = pages[block], page.number == last.state.page,
+              page.of == view, page.document == document, (min(last.first, last.number)...last.number).contains(number) else { return nil }
+        return document
     }
 
     /// Never 0, and never the one the device says it has.

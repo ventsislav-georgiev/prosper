@@ -1,0 +1,22 @@
+{
+  "id": "56-web-act-two-at-once",
+  "about": "An act with two things to do gets bad_request and the close, and nothing is sent to a page.",
+  "requires_op": ["web_blocks", "web_look"],
+  "steps": [
+    {
+      "send": "39 00000059 7b2276223a312c22646f223a22616374222c2273657373696f6e223a22676f6c64656e222c22626c6f636b223a22772d30222c226e223a312c22746170223a7b2278223a312c2279223a317d2c2267697665223a747275657d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~bad_request"
+        }
+      }
+    },
+    {
+      "expect_close": true
+    }
+  ]
+}

@@ -1339,9 +1339,9 @@ final class RemoteFramesGoldenTests: XCTestCase {
     /// #3254: who is let in to 0x36, and its size.
     private static let signInSet = ["49-signin-off", "50-signin-over-64k-closes", "51-signin-confirmed-other-key"]
     /// #3516: what no device may send as 0x39.
-    private static let webSet = ["52-web-no-request-closes", "53-web-over-64k-closes", "54-web-look-not-let-in", "55-web-look-bad-number"]
+    private static let webSet = ["52-web-no-request-closes", "53-web-over-64k-closes", "54-web-look-not-let-in", "55-web-look-bad-number", "56-web-act-two-at-once"]
     /// #3519: of these the one for a device that may look.
-    private static let lookSet = ["55-web-look-bad-number"]
+    private static let lookSet = ["55-web-look-bad-number", "56-web-act-two-at-once"]
 
     /// #838: "requires_op" is one op or an array of them.
     private static func requiredOps(_ fx: [String: Any]) -> [String] {

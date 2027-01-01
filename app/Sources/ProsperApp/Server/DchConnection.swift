@@ -91,7 +91,7 @@ enum DchFrame {
     static let ctlExit: UInt8 = 0x33    // {exit, why?: "cap"|"timeout"|"cancel"|"input"}: always a ran ctl's last frame
     static let ctlCancel: UInt8 = 0x34  // (empty) C→S: cut the running ctl (SIGTERM, SIGKILL 2 s or 660 s later); "ctl-cancel" in ops
     // #3516: a browser block of this Mac on a device (DchWeb), while DchWeb.ops are in ops.
-    static let web: UInt8 = 0x39       // {v, do: list | open | carry | look, …} → ok {v, …} | error {message, code}; after carry only data and webEnd
+    static let web: UInt8 = 0x39       // {v, do: list | open | carry | look | act, …} → ok {v, …} | error {message, code}; after carry only data and webEnd
     static let webEnd: UInt8 = 0x3a    // (empty), both directions: no more data from this side
     static let webPicture: UInt8 = 0x3b   // #3519: the answer to a look: WebDevicePicture.payload; "web_look" in ops
     static let ctlStdin: UInt8 = 0x38   // raw bytes C→S: of the N the last 0x30 said with "stdin" (#3320); "ctl-stdin", "ctl-put", "ctl-tell" in ops
@@ -471,6 +471,9 @@ final class DchConnection: @unchecked Sendable {
     private var signedIn = false
     /// #3519: this connection asked for a picture. Sticky: from then on it takes only 0x39, and no carry.
     private var looked = false
+    /// #3520: an `act` runs, beside the `look` that waits.
+    private var acting = false
+    private var actTask: Task<Void, Never>?
     private var takesSignIn: Bool { signIn != nil && DchFrame.answered(DchFrame.signIn, on: listener) }
 
     init(conn: NWConnection, listener: DchListenerKind, queue: DispatchQueue, log: Logger,
@@ -509,6 +512,7 @@ final class DchConnection: @unchecked Sendable {
         commandTask?.cancel()  // #619: its reply is dropped (a handler already running finishes)
         signInTask?.cancel()   // #3254: a wait ends; the sign-in goes on
         webTask?.cancel()
+        actTask?.cancel()      // #3520: what was not sent to the page yet is not sent
         carry?.linkClosed()    // #3516: the page's server gets a reset, unless both sides had ended
         ctlJob?.cancel()       // #838: kills its dch's process group (a --follow ends here)
         watch?.remove(ObjectIdentifier(self))   // #765: its timers go with it
@@ -877,7 +881,8 @@ final class DchConnection: @unchecked Sendable {
     /// #3516: 0x39. Any refusal is the last frame, but for a connection that does something else: that goes on.
     private func startWeb(_ payload: Data) {
         guard let web = web?.on(listener), !closed else { return }
-        guard !inFlight else { return send(DchWebRefused.busy.frame) }
+        // #3520: an `act` comes while a `look` of this connection waits for its picture.
+        guard !inFlight || looked && DchWeb.isAct(DchFrame.request(payload)) else { return send(DchWebRefused.busy.frame) }
         guard pty == nil, !watching, !uploaded, !chatted, !signedIn else { return send(DchControlOps.error(Self.webOwn)) }
         // That the browser pane is off is said first, whoever asks and whatever it sent.
         func refuses(_ why: DchWebRefused) {
@@ -890,7 +895,25 @@ final class DchConnection: @unchecked Sendable {
         // Nothing of the request is read before this.
         guard let node, DchWeb.knows(node) else { return refuses(.notYou) }
         // #3519: who may look is decided before anything but that word is read.
-        if DchWeb.isLook(DchFrame.request(payload)) {
+        let word = DchFrame.request(payload)
+        if DchWeb.isAct(word) {
+            guard !acting else { return send(DchWebRefused.busy.frame) }
+            (acting, looked) = (true, true)
+            actTask = Task { @MainActor in
+                do throws(DchWebRefused) {
+                    let reply = try await web.act(payload, from: node)
+                    self.queue.async {
+                        (self.acting, self.actTask, self.lastActive) = (false, nil, self.clock())
+                        if !self.closed { self.send(reply) }
+                    }
+                } catch {
+                    let last = error.frame
+                    self.queue.async { self.close(after: last) }
+                }
+            }
+            return
+        }
+        if DchWeb.isLook(word) {
             (inFlight, looked) = (true, true)
             webTask = Task { @MainActor in
                 do throws(DchWebRefused) {

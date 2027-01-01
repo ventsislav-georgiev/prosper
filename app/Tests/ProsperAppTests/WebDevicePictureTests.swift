@@ -13,7 +13,7 @@ import XCTest
     /// Right before the n-th look (from 1) and before the n-th nap.
     var atDraw: (Int) -> Void = { _ in }, atNap: (Int) -> Void = { _ in }
     private var naps = 0
-    private let view = NSObject()
+    let view = NSObject()
     let looks = WebDeviceLooks()
 
     init() {
@@ -73,6 +73,25 @@ import XCTest
         let end = ContinuousClock.now + .seconds(30)
         while !met(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
         XCTAssertTrue(met(), "never: \(what)", line: line)
+    }
+
+    /// #3520: every picture of the document that is there counts, and none of another one, of another device or of no picture.
+    func testAPictureIsKnownByItsDocument() async throws {
+        func document(_ number: UInt32, _ device: String = "n-phone") -> Int? {
+            page.looks.document(of: number, "w-1", device: device, in: ObjectIdentifier(page.view), document: page.document)
+        }
+        XCTAssertTrue(document(1) == nil)
+        let first = try picture(await page.look()).number
+        page.shade = 2
+        let second = try picture(await page.look(after: first)).number
+        XCTAssertEqual([document(first), document(second)], [0, 0])
+        XCTAssertTrue(document(second + 1) == nil && document(0) == nil && document(first, "n-other") == nil)
+        page.document = 1
+        XCTAssertTrue(document(second) == nil, "before its picture was sent")
+        page.shade = 3
+        let third = try picture(await page.look(after: second)).number
+        XCTAssertEqual(document(third), 1)
+        XCTAssertTrue(document(second) == nil && document(first) == nil)
     }
 
     func testAJpegThenOnePngThenTheSame() async throws {
