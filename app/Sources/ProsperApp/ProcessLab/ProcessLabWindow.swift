@@ -79,10 +79,16 @@ final class ProcessLabWindow {
     static func liveModel() -> ProcessLabModel {
         let session = ProcessLabSession(make: ProcessLabToolCalls.maker())
         session.groundOf = { await ProcessLabGround.live($0.names) }      // #3526
-        return ProcessLabModel(session: session,
+        let model = ProcessLabModel(session: session,
                         picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 }), declined: declined),
                         keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 },
                         saved: .live(), keys: .live, types: .live)
+        // #3594: the Mac may still go to sleep.
+        model.hand.beginWork = {
+            let work = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Process Lab holds values")
+            return { ProcessInfo.processInfo.endActivity(work) }
+        }
+        return model
     }
 
     /// Opens the window, or brings the open one to the front.

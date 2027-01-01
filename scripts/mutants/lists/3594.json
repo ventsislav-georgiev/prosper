@@ -1,0 +1,24 @@
+{
+  "entry": 3594,
+  "filter": "ProcessLabHoldGroundTests|ProcessLabLargeWriteTests",
+  "mutants": [
+    {"name": "m1_nobody_tells_macos_while_a_value_is_held", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "private(set) var holds: [KeptID: Hold] = [:] { didSet { stayAwake() } }", "new": "private(set) var holds: [KeptID: Hold] = [:]",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testTheWorkBeginsWithTheFirstHeldValueAndEndsWithTheLast", "note": "a counter; no row begins a real one"},
+    {"name": "m2_each_write_ends_the_work_and_begins_it", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "let isAtWork = !holds.isEmpty || !staying.isEmpty", "new": "let isAtWork = !holds.isEmpty",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testWhatIsLetGoOnlyToBeHeldAgainDoesNotEndTheWork"},
+    {"name": "m3_the_yes_goes_and_the_work_goes_on", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "(holds, pressed, moving, staying) = ([:], [], [], [])", "new": "(holds, pressed, moving) = ([:], [], [])",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testTheWorkEndsWithTheYesTheProgramAndTheLabAlsoInTheMiddleOfAnAct"},
+    {"name": "m4_what_was_unknown_ends_as_before", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "                if goesOn, was == .unknown { continue }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testWhatWasUnknownGoesOnAndWhatWasKnownDoesNot"},
+    {"name": "m5_an_undo_holds_again_where_nobody_knows", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "goesOn: from != .undo && from != .redo)", "new": "goesOn: true)",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAnUndoAndTheEndOfAKeyHoldNothingAgainWhereNobodyKnows"},
+    {"name": "m6_a_file_that_hangs_keeps_the_lab_open", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+     "old": "        (isAsking, isChecking) = (true, true)\n", "new": "        isChecking = true\n",
+     "expect": "killed", "filter": "ProcessLabLargeWriteTests/testAFileThatHangsLetsTheLabCloseOnceItIsCancelled", "note": "a made-up check that waits; no disk"}
+  ]
+}

@@ -64,6 +64,9 @@ class ProcessLabLargeWrite: ObservableObject {
 
     static let needsRight = "Allow changing first: this writes into the program."
     static let gone = "The program is no longer open."
+    /// #3594
+    static let noFile = "The disk with the file does not answer. Close the lab to end it; nothing was written."
+    var noAnswerWords: String { isChecking ? Self.noFile : Self.noAnswer }
     static let noAnswer = "The program's helper does not answer. Close the lab to end it; some bytes may stay changed."
     static let goesOn = "The program goes on meanwhile. When it changes one of these bytes before it is written, all of it is put back. Paused, it cannot."
     static let standsStill = "The program is paused: it changes nothing meanwhile."
@@ -118,6 +121,8 @@ class ProcessLabLargeWrite: ObservableObject {
     private var isStopping = false, isLeft = false
     /// #3575: a question of the write is at the tool; and what waits for its answer.
     private var isAsking = false, alarm: AnyObject?
+    /// #3594: what is asked is the file, before the first byte.
+    private var isChecking = false
 
     init(_ session: ProcessLabSession, hand: ProcessLabHand?, libraries: @escaping () -> PlaceLibraries?, source: (ProcessLabSession) -> (any ProcessLabBytesMemory)?) {
         (self.session, self.hand, self.libraries, choice, locale) = (session, hand, libraries, session.program, session.panel.locale)
@@ -329,7 +334,7 @@ class ProcessLabLargeWrite: ObservableObject {
     }
 
     private func carryOut(_ changes: [MemoryChange], _ from: ProcessLabChangeFrom, _ held: String?, _ check: (@Sendable () -> String?)?) async {
-        if let check, let why = await ByteViewModel.away(check) { return finish(why + " Nothing was written.") }
+        if let check, let why = await ask(check) { return finish(why + " Nothing was written.") }
         let act = ProcessLabAct(from)
         var written: [MemoryChange] = [], unsure: UInt64 = 0, stop: String?
         for part in Self.parts(changes) {
@@ -379,6 +384,17 @@ class ProcessLabLargeWrite: ObservableObject {
         Self.gone + (written.isEmpty ? " Nothing was written." : " \(bytes(Self.sum(written))) had been written by then and \(Self.sum(written) == 1 ? "was" : "were") not put back.")
     }
 
+    /// #3594: its disk may hang as the tool may.
+    private func ask(_ check: @escaping @Sendable () -> String?) async -> String? {
+        (isAsking, isChecking) = (true, true)
+        wait()
+        defer {
+            answered()
+            isChecking = false
+        }
+        return await ByteViewModel.away(check)
+    }
+
     private func change(_ part: [MemoryChange], _ act: ProcessLabAct) async -> Result<[MemoryChanged], MemoryNo>? {
         isAsking = true
         wait()
@@ -394,7 +410,7 @@ class ProcessLabLargeWrite: ObservableObject {
         alarm = session.afterPatience { [weak self] in
             guard let self, isAsking, isOpen else { return }
             (alarm, isStuck) = (nil, true)
-            announce(Self.noAnswer)
+            announce(noAnswerWords)
         }
     }
     private func answered() {

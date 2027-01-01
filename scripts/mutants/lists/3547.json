@@ -9,10 +9,10 @@
      "old": "var needsClock: Bool { !led.isEmpty || session.groundOf != nil && !holds.isEmpty }", "new": "var needsClock: Bool { !led.isEmpty || session.groundOf == nil && false }",
      "expect": "killed", "filter": "ProcessLabHoldGroundTests/testASlowListIsNotAskedForASecondTimeMeanwhile"},
     {"name": "m3_a_typed_value_is_held_again_in_another_library", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-     "old": "await start(grounded(rows, as: before, ground), as: before, on: ground)", "new": "await start(rows, as: before, on: ground)",
+     "old": "await start(grounded(rows, as: before, ground, goesOn: goesOn), as: before, on: ground)", "new": "await start(rows, as: before, on: ground)",
      "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAHeldRowThatTakesATypedValueIsHeldAgainOnlyInTheSameLibrary"},
     {"name": "m4_pointers_of_another_library_are_followed", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
-     "old": "await start(grounded(rows, as: old, ground), as: old, on: ground)", "new": "await start(rows, as: old, on: ground)",
+     "old": "await start(grounded(rows, as: old, ground, goesOn: true), as: old, on: ground)", "new": "await start(rows, as: old, on: ground)",
      "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAPointerRowMovesOnOnlyWhileItsFirstPointerIsOfTheSameLibrary"},
     {"name": "m5_the_first_pointer_does_not_count", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
      "old": "(root.map { [$0] } ?? []) + [address]", "new": "[address]",
@@ -25,6 +25,15 @@
      "expect": "killed", "filter": "ProcessLabHoldGroundTests/testLettingGoIsSaidAgainUntilTheToolHasHeardIt"},
     {"name": "m8_a_key_let_go_holds_again_where_nobody_knows", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
      "old": "let rows = grounded([back.row: (why == .leadsElsewhere ? hold.bytes : bytes, hold.way)], as: [back.row: hold], ground, says: why == nil)", "new": "let rows = [back.row: (bytes: why == .leadsElsewhere ? hold.bytes : bytes, way: hold.way)]",
-     "expect": "killed", "filter": "ProcessLabHotkeysTests/testLettingGoLeavesTheValueAloneWhereAnotherLibraryLiesNow"}
+     "expect": "killed", "filter": "ProcessLabHotkeysTests/testLettingGoLeavesTheValueAloneWhereAnotherLibraryLiesNow"},
+    {"name": "m9_a_changing_list_is_not_read_once_more", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "            if turn == mine, some.values.contains(where: { $0.isGrounded && $0.miss(now) == .libraryUnknown }) { now = await session.ground() }\n", "new": "            now = { $0 }(now)\n",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testAListReadWhileItChangedIsReadOnceMore", "note": "#3594; the new line keeps the var a var"},
+    {"name": "m10_two_looks_at_once", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "!some.isEmpty, looking != mine else { return }", "new": "!some.isEmpty else { return }",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testASlowListIsNotAskedForASecondTimeMeanwhile", "note": "#3594"},
+    {"name": "m11_a_look_at_the_program_before_counts", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "            guard turn == mine else { return }\n            looking = nil\n", "new": "            looking = nil\n",
+     "expect": "killed", "filter": "ProcessLabHoldGroundTests/testTheEndOfALookAtTheProgramBeforeBeginsNoSecondLook", "note": "#3594"}
   ]
 }

@@ -88,9 +88,11 @@ final class ProcessLabHand {
         @MainActor private func was(_ place: UInt64) -> ProcessLabGround { (then?.then as? ProcessLabGroundThen)?.at(place) ?? .unknown }
         @MainActor var isGrounded: Bool { places.allSatisfy { was($0) != .unknown } }
         /// Why it may not be held on; nil: it is known that the same is loaded. `here`: false when the row leads to another address by now.
-        @MainActor func miss(_ now: ProcessLabGround.Map, here: Bool = true) -> KeptMiss? {
+        /// #3594: `goesOn`: a place that nobody knew when it began does not count.
+        @MainActor func miss(_ now: ProcessLabGround.Map, here: Bool = true, goesOn: Bool = false) -> KeptMiss? {
             for place in here ? places : places.dropLast() {
                 let was = was(place), now = now(place)
+                if goesOn, was == .unknown { continue }
                 if was == .unknown || now == .unknown || was != now { return ProcessLabHand.miss(was, now) }
             }
             return nil
@@ -99,13 +101,25 @@ final class ProcessLabHand {
     /// Values that an undo left alone, since others lay there.
     struct Left { let box: any ProcessLabWritten, writes: [KeptWrite] }
 
-    private(set) var holds: [KeptID: Hold] = [:]
+    private(set) var holds: [KeptID: Hold] = [:] { didSet { stayAwake() } }
     /// Rows that the tool let go by itself, until the next act with them.
     private(set) var lost: [KeptID: KeptMiss] = [:]
     /// #3488: holds that go to where their pointers lead now, until the tool has let go of the old address.
     private var moving: Set<UInt32> = []
     /// #3508: held rows that are let go only to be held again at once: for what stands below them they are held all the time.
-    private var staying: Set<KeptID> = []
+    private var staying: Set<KeptID> = [] { didSet { stayAwake() } }
+    /// #3594: tells macOS that Prosper is at work, and gives what ends that. As long as something is held the tool writes, and a covered
+    /// window must not slow the clock that looks after it. Set by the window of the lab; nil: nothing is told.
+    var beginWork: (() -> () -> Void)?
+    private var endWork: (() -> Void)?
+    /// Each change of `holds` comes here. What is let go only to be held again at once goes on.
+    private func stayAwake() {
+        let isAtWork = !holds.isEmpty || !staying.isEmpty
+        guard isAtWork != (endWork != nil) else { return }
+        if isAtWork { return endWork = beginWork?() }
+        endWork?()
+        endWork = nil
+    }
     /// #3527: where the tool could not write a held row at all, since the place can only be read. A group passes over it there until the
     /// row itself is pressed.
     private var readOnly: [KeptID: UInt64] = [:]
@@ -193,7 +207,7 @@ final class ProcessLabHand {
         for job in all { enqueue { await job(changing == .yes) } }
         guard changing == .no else { return }
         // The tool has let go of all before it says so.
-        (holds, pressed, moving) = ([:], [], [])
+        (holds, pressed, moving, staying) = ([:], [], [], [])
         kept.show()
     }
 
@@ -429,7 +443,8 @@ final class ProcessLabHand {
         let report = box.edit { $0.finish(plan, answers) }
         mark([], in: box)
         if plan.writes.isEmpty, plan.way == .change, let why = plan.missed.first?.reason { box.say(KeptWords.miss(why)) }
-        await holdAgain(before, plan, answers)
+        // #3594: an undo begins nothing again where nobody knows what is loaded.
+        await holdAgain(before, plan, answers, goesOn: from != .undo && from != .redo)
         guard turn == mine, let report else { return nil }
         tell(report, plan, box)
         return report
@@ -532,6 +547,8 @@ final class ProcessLabHand {
         let mine = turn, hold = holds[back.row], (address, old, kind) = (back.address, back.old, back.kind)
         let show = kept.list[back.row]?.data.flatMap { $0.kind == kind ? $0.show : nil } ?? .usual
         // The tool would put the held value back over the old one.
+        if hold != nil { staying.insert(back.row) }
+        defer { if hold != nil { staying.remove(back.row) } }
         if let hold { await letGo([hold.number]) }
         guard turn == mine, let values = await session.values([MemorySpot(address: address, count: old.count)]), turn == mine else { return false }
         var now = values.first ?? nil, why: KeptMiss? = now == nil ? .cannotBeRead : .otherValueThere
@@ -725,6 +742,9 @@ final class ProcessLabHand {
             guard turn == mine, await follow(ids, in: kept), await read(ids, in: kept) else { return }
             let old = ids.compactMap { self.holds[$0]?.number }
             press?.wasHeld = !old.isEmpty
+            let again = ids.filter { self.holds[$0] != nil }
+            staying.formUnion(again)
+            defer { staying.subtract(again) }
             await letGo(old)
             var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:], isMissing = false
             for id in ids { if case .bytes(let bytes)? = kept.list.state(of: id) { rows[id] = (bytes, way) } else { isMissing = true } }
@@ -850,7 +870,7 @@ final class ProcessLabHand {
     }
 
     /// A typed value for a held row is the held one from now on. One that was not written leaves the row held as it was.
-    private func holdAgain(_ before: [KeptID: Hold], _ plan: KeptPlan, _ answers: [KeptID: KeptAnswer]) async {
+    private func holdAgain(_ before: [KeptID: Hold], _ plan: KeptPlan, _ answers: [KeptID: KeptAnswer], goesOn: Bool) async {
         guard !before.isEmpty, session.changing == .yes else { return }
         var rows: [KeptID: ([UInt8], KeptHoldWay)] = [:]
         for write in plan.writes {
@@ -875,16 +895,17 @@ final class ProcessLabHand {
         let mine = turn, ground = ProcessLabGroundThen()
         ground.map = await session.ground()
         guard turn == mine, session.changing == .yes else { return }
-        await start(grounded(rows, as: before, ground), as: before, on: ground)
+        await start(grounded(rows, as: before, ground, goesOn: goesOn), as: before, on: ground)
     }
 
     // MARK: what is loaded where a value is held (#3547)
 
     /// Those that may be held again with what was held: where the same is known to be loaded. The others stay let go and say why.
-    private func grounded(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], as before: [KeptID: Hold], _ ground: ProcessLabGroundThen, says: Bool = true) -> [KeptID: (bytes: [UInt8], way: KeptHoldWay)] {
+    /// #3594: `goesOn`: also where nobody knew it when it began. `start` then keeps what is known now.
+    private func grounded(_ rows: [KeptID: (bytes: [UInt8], way: KeptHoldWay)], as before: [KeptID: Hold], _ ground: ProcessLabGroundThen, says: Bool = true, goesOn: Bool = false) -> [KeptID: (bytes: [UInt8], way: KeptHoldWay)] {
         var why: KeptMiss?
         let same = rows.filter { id, _ in
-            guard let hold = before[id], let miss = hold.miss(ground.at, here: kept.list.address(of: id) == .at(hold.address)) else { return true }
+            guard let hold = before[id], let miss = hold.miss(ground.at, here: kept.list.address(of: id) == .at(hold.address), goesOn: goesOn) else { return true }
             (lost[id], why) = (miss, miss)
             return false
         }
@@ -1044,7 +1065,7 @@ final class ProcessLabHand {
         }
         if let broken { sayLost(.nowhere(broken)) }
         // #3547: pointers that are read out of another library lead anywhere.
-        await start(grounded(rows, as: old, ground), as: old, on: ground)
+        await start(grounded(rows, as: old, ground, goesOn: true), as: old, on: ground)
         kept.show()
     }
 

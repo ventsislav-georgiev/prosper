@@ -905,6 +905,50 @@ final class ProcessLabLargeWriteTests: XCTestCase {
         XCTAssertTrue(s.program.bytes(Self.heap, Self.long) == Self.numbers(Self.long).prefix(262_144).map { $0 ^ 0x80 } + Self.numbers(Self.long).dropFirst(262_144), "some bytes stay changed")
     }
 
+    // MARK: #3594: the disk with the file hangs
+
+    /// `isEarly`: Cancel comes before the file is asked.
+    func testAFileThatHangsLetsTheLabCloseOnceItIsCancelled() async throws {
+        for isEarly in [false, true] {
+            for closes in [false, true] {
+                let what = "\(isEarly) \(closes)", (s, lab, m) = try await longWindow("\(#function) \(what)"), window = try XCTUnwrap(lab.window as? ProcessLabNSWindow), hands = s.hands
+                let hangs = Shared(true), isAsked = Shared(false)
+                addTeardownBlock { hangs.value = false }
+                m.announce = { hands.said.append($0) }
+                XCTAssertTrue(m.canWrite, what)
+                m.write(.loaded, check: {
+                    isAsked.value = true
+                    while hangs.value { usleep(1_000) }
+                    return nil
+                })
+                if isEarly { m.cancel() }
+                await eventually(s, "the file is asked") { isAsked.value }
+                if !isEarly {
+                    XCTAssertTrue(alarm(s) == nil, what + ": before Cancel nothing waits")
+                    m.cancel()
+                }
+                XCTAssertFalse(m.isStuck, what)
+                XCTAssertFalse(window.windowShouldClose(window), what + ": it may still answer")
+                try XCTUnwrap(alarm(s), what).body()
+                XCTAssertTrue(m.isStuck, what)
+                XCTAssertEqual(hands.said, [ProcessLabLargeWrite.noFile], what)
+                XCTAssertTrue(window.windowShouldClose(window), what)
+                if closes {
+                    lab.close()
+                    XCTAssertEqual(s.rig.session.state, .none, what + ": it waits for nothing")
+                }
+                hangs.value = false
+                await eventually(s, "it is over") { m.isIdle }
+                XCTAssertFalse(m.isStuck, what)
+                XCTAssertEqual(m.noAnswerWords, ProcessLabLargeWrite.noAnswer, what + ": from now on it is the tool")
+                XCTAssertEqual(hands.changes, 0, what + ": nothing was written")
+                if !closes { XCTAssertEqual(m.result, "Cancelled. Nothing was written.", what) }
+                XCTAssertTrue(alarm(s) == nil, what)
+                if !closes { lab.close() }
+            }
+        }
+    }
+
     func testAnOldQuestionForAFileIsOverWithItsWindow() async throws {
         let s = await stage(), made = Shared<[String]>([]), (lab, model) = window(s, Shared(0), made), session = s.rig.session
         try save(s, [Part(start: Self.heap, bytes: [[1]])])

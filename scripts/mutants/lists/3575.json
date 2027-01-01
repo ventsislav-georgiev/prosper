@@ -16,6 +16,9 @@
      "expect": "killed", "filter": "ProcessLabLargeWriteTests/testAToolThatHangsLetsTheLabCloseUntilItAnswers", "note": "sec-1, w1; a made-up tool"},
     {"name": "m5_the_closed_lab_waits_once_more", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
      "old": "        if isStuck { session.writeEnded(self) }\n", "new": "",
-     "expect": "killed", "filter": "ProcessLabLargeWriteTests/testClosingTheLabEndsAToolThatHangsAtOnce", "note": "a made-up tool, the clock of the row"}
+     "expect": "killed", "filter": "ProcessLabLargeWriteTests/testClosingTheLabEndsAToolThatHangsAtOnce", "note": "a made-up tool, the clock of the row"},
+    {"name": "m6_it_waits_for_ever_while_it_puts_back", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabLargeWrite.swift",
+     "old": "guard isAsking, isStopping || phase == .puttingBack, isOpen", "new": "guard isAsking, isStopping, isOpen",
+     "expect": "killed", "filter": "ProcessLabLargeWriteTests/testAToolThatHangsWhileItPutsBackLetsTheLabCloseToo", "note": "#3594; a made-up tool, the clock of the row"}
   ]
 }
