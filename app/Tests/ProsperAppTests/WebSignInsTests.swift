@@ -84,7 +84,7 @@ import XCTest
     /// Opened, with its block.
     func page(_ name: String = "work-vault", _ session: String = "api") async throws -> WebSignInRequest {
         let request = try ask(name, session)
-        XCTAssertEqual(signIns.open(request.id, Self.raw(name)), .state(.page))
+        XCTAssertEqual(signIns.open(request.id, Self.raw(name), by: "n-phone"), .state(.page))
         await until { request.block != nil }
         return request
     }
@@ -124,8 +124,8 @@ import XCTest
         XCTAssertEqual(r.rung, [request.id])
         XCTAssertEqual(r.held, 0, "nothing is held while the phone rings")
         r.holdsOpen = true
-        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw()), .state(.page))
-        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw()), .state(.page), "sent again")
+        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw(), by: "n-phone"), .state(.page))
+        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw(), by: "n-phone"), .state(.page), "sent again")
         XCTAssertEqual(r.held, 1)
         XCTAssertNil(request.block)
         r.holdsOpen = false
@@ -257,7 +257,7 @@ import XCTest
     func testNoBlockComes() async throws {
         let r = SignInRig(), request = try r.ask()
         r.opensNone = true
-        _ = r.signIns.open(request.id, SignInRig.raw())
+        _ = r.signIns.open(request.id, SignInRig.raw(), by: "n-phone")
         await r.until { request.state == .failed }
         XCTAssertEqual([r.held, r.letGo], [1, 1])
         // As it is in every build today.
@@ -272,7 +272,7 @@ import XCTest
             let r = SignInRig(), request = try r.ask()
             r.holdsOpen = true
             if isStuck { r.stuck = ["w-1"] }
-            _ = r.signIns.open(request.id, SignInRig.raw())
+            _ = r.signIns.open(request.id, SignInRig.raw(), by: "n-phone")
             await r.until { r.starts.count == 1 }
             r.ended = ["api"]
             r.signIns.tick()
@@ -311,11 +311,11 @@ import XCTest
         let second = try r.ask("work-vault", "api-qa"), third = try r.ask("shop", "api")
         XCTAssertFalse(second === first)
         XCTAssertEqual(r.rung, [first.id])
-        XCTAssertEqual(r.signIns.open(second.id, SignInRig.raw()), .gone, "not its turn")
+        XCTAssertEqual(r.signIns.open(second.id, SignInRig.raw(), by: "n-phone"), .gone, "not its turn")
         r.signIns.refuse(second.id, quiet: .short)
         XCTAssertEqual(second.state, .waiting, "not its turn")
         r.passes(.seconds(29 * 60))
-        _ = r.signIns.open(first.id, SignInRig.raw())
+        _ = r.signIns.open(first.id, SignInRig.raw(), by: "n-phone")
         await r.until { first.block != nil }
         XCTAssertTrue(try r.ask() === first)
         try r.sent(first)
@@ -727,15 +727,15 @@ import XCTest
         let r = SignInRig(), request = try r.ask()
         var raw = SignInRig.raw()
         raw.sites.append("okta.com")
-        XCTAssertEqual(r.signIns.open(request.id, raw), .bad(.never))
-        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw("shop")), .bad(.name))
+        XCTAssertEqual(r.signIns.open(request.id, raw, by: "n-phone"), .bad(.never))
+        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw("shop"), by: "n-phone"), .bad(.name))
         XCTAssertEqual([request.state], [.waiting])
         XCTAssertEqual(r.held, 0)
         XCTAssertTrue(r.starts.isEmpty)
-        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw()), .state(.page), "and a good one still opens")
-        XCTAssertEqual(r.signIns.open("si-none", SignInRig.raw()), .gone)
+        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw(), by: "n-phone"), .state(.page), "and a good one still opens")
+        XCTAssertEqual(r.signIns.open("si-none", SignInRig.raw(), by: "n-phone"), .gone)
         r.isOn = false
-        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw()), .gone)
+        XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw(), by: "n-phone"), .gone)
         XCTAssertEqual(request.state, .gone)
     }
 
@@ -809,7 +809,7 @@ import XCTest
 
         let second = Task { try await r.send(["id": .string(id)]) }
         try await Task.sleep(for: .milliseconds(20))
-        _ = r.rig.signIns.open(id, SignInRig.raw())
+        _ = r.rig.signIns.open(id, SignInRig.raw(), by: "n-phone")
         let page = fields(try await second.value)
         XCTAssertEqual(page, ["id": .string(id), "state": .string("page"), "target": .string("work-vault"), "block": .string("w-1")])
         let again = fields(try await r.send(target))
@@ -840,7 +840,7 @@ import XCTest
         XCTAssertEqual(lost.code, "gone")
         let request = try XCTUnwrap(r.rig.signIns.current)
         XCTAssertEqual(request.state, .waiting, "nothing is lost")
-        _ = r.rig.signIns.open(request.id, SignInRig.raw())
+        _ = r.rig.signIns.open(request.id, SignInRig.raw(), by: "n-phone")
         let page = fields(try await r.send(["target": .string("work-vault")]))
         XCTAssertEqual([page["id"], page["state"]], [.string(request.id), .string("page")])
         XCTAssertEqual(r.rig.rung.count, 1)
@@ -870,8 +870,9 @@ import XCTest
         defer { defaults.removeObject(forKey: key) }
         let control = try await r.send(["target": .string("work-vault")])
         XCTAssertEqual(control.error, r.registry.offMessage)
-        XCTAssertFalse(EngineSettings(store: scratchDefaults("sign-in")).phoneSignIn, "off by default")
-        XCTAssertFalse(ControlSettings.all().contains { $0.key == EngineSettings.Key.phoneSignIn }, "no command writes it")
+        let real = WebSignIns()
+        XCTAssertFalse(real.isOn(), "off by default")
+        XCTAssertFalse(ControlSettings.all().contains { $0.key == PhoneSignInSwitch.oldSetting }, "no command writes it")
     }
 
     /// sec-1: before the answer the agent does not choose a page of a sign-in host, and until the landing nothing loads.
@@ -1045,7 +1046,7 @@ import XCTest
                 return box.made == nil ? nil : "w-1"
             }
             r.signIns.seams.close = { [unowned r] in r.closed.append($0); box.made?.close(); return true }
-            XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw(strict: strict)), .state(.page))
+            XCTAssertEqual(r.signIns.open(request.id, SignInRig.raw(strict: strict), by: "n-phone"), .state(.page))
             let opened = await until { request.block != nil || request.state.isOver }
             XCTAssertTrue(opened, what)
             let block = try XCTUnwrap(box.made), window = hiddenWindow(block.view)
@@ -1078,7 +1079,7 @@ import XCTest
         let box = Box()
         r.signIns.seams.open = { [unowned self] in box.made = try? await make($0.signIn); return box.made == nil ? nil : "w-1" }
         r.signIns.seams.close = { [unowned r] in r.closed.append($0); box.made?.close(); return true }
-        _ = r.signIns.open(request.id, SignInRig.raw())
+        _ = r.signIns.open(request.id, SignInRig.raw(), by: "n-phone")
         let opened = await until { request.block != nil || request.state.isOver }
         XCTAssertTrue(opened)
         let block = try XCTUnwrap(box.made), window = hiddenWindow(block.view)

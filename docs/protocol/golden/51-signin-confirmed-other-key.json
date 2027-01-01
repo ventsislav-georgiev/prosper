@@ -1,0 +1,19 @@
+{
+  "id": "51-signin-confirmed-other-key",
+  "about": "confirmed with a hash that is not that of the Mac's key gets the code off, from a device the person did not let in too, and the connection stays usable. A device the Mac could look up also gets the why other_key.",
+  "requires_op": "signin_passkey",
+  "steps": [
+    {
+      "send": "36 0000004c 7b2276223a312c22646f223a22636f6e6669726d6564222c226b6579223a2241414141414141414141414141414141414141414141414141414141414141414141414141414141414141227d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+",
+          "code": "string~off"
+        }
+      }
+    }
+  ]
+}

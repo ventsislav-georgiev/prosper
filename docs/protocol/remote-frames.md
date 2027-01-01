@@ -1032,7 +1032,7 @@ Prosper without the word and on a `dch serve` the frame is dropped **without an 
 limit of its own: 25 s for a `wait`, 10 s for the others. No build lists the word yet.
 
 **Who gets an answer.** Only the iPhone the person let in, and only while the person has the switch on. Everybody else on 8772 gets the
-code `off` for whatever they send, a request or not: other devices of the same user, and a device the Mac could not look up
+code `off` for whatever they send but `confirmed`, a request or not: other devices of the same user, and a device the Mac could not look up
 in the tailnet.
 
 **Request:** `{"v": 1, "do": string, …}`, at most 64 KiB. A longer length prefix gets the code `too_large` and a close, on the header
@@ -1049,8 +1049,17 @@ alone. `v` is looked at before `do`: a higher one gets `version`. Unknown keys a
 | `refuse` | `id`, `quiet?`: `15m` or `day`; or `q` and `why`: `no_passkey` or `not_a_site` | the state. `quiet`: no new request for this target that long |
 | `end` | `login` or `all: true`, exactly one | `{ended, left}`: how many ended, and how many could not be closed and stand in the list still |
 | `switch` | `on: false` | `{on: false}`. `true` gets `bad_request` with `why` `only_off`: only the Mac turns it on |
-| `confirmed` | | kept for the phone's "I checked the key of this Mac"; the code `off` until a later version |
+| `confirmed` | `key`: the 43 characters of the hash of the Mac's key, or `""` | `{confirmed}`: `offered`, `on` or `none`, see below. The one word of a device that was not let in |
 
+- **Confirmed** (Prosper #3486): the phone says that it checked the key of this Mac, with the hash it confirmed (the `tls` of the 0x18). It
+  lets nobody in: the person sees the device's name in Settings on the Mac and turns the switch on for it.
+  `{"v": 1, "do": "confirmed", "key": "<hash>"}` gets `{"confirmed": "offered", "v": 1}`, or `"on"` when this device is the one that was let
+  in. `on` says only that: sign-ins can still be unavailable, with the browser pane switched off for example. The Mac holds an offer in memory, three at most, until it restarts or has a new key, so a phone says it again on a later connection.
+  Another hash than the Mac's gets the code `off` with `why` `other_key`, and `off` alone while the Mac cannot compare.
+  `{"v": 1, "do": "confirmed", "key": ""}` takes the word back and gets `{"confirmed": "none", "v": 1}`. That, and another hash, turn the
+  switch off when they come from the device that was let in, and everything it opened ends; from any other device only its own offer goes. The
+  reply does not say which it was. A missing `key`, another type and another length get `bad_request` and change nothing. A device the Mac
+  could not look up in the tailnet gets `off`, for this word too.
 - **The state:** `{id, n, state, until?, person?}`. `n` grows with each change. `until` is when the state runs out, in whole seconds since 1970.
   `person: true`: the page wants a person at the Mac. `state` is `waiting`, `page`, `question`, `sent` or `signed_in` while it
   goes on; any other word is an end. A client treats a word it does not know as an end.
@@ -1143,9 +1152,10 @@ the FIN; 47 a 0x34 during `--xray <name> --follow --json` gets `{"exit":2,"why":
 byte, and a second 0x34 is ignored. 44, 45 and 47 need `create` too (47 `ctl-cancel` as well) and are
 mutating; each cleanup kills its `golden-1562-<n>`.
 
-48-50 are the 0x36 set (#3254): 48 (`unless_op` `signin_passkey`) a 0x36 where the word is not listed gets no frame, and the
-connection still answers a 0x03; 49 and 50 `requires_op` it: 49 a device that was not let in gets the code `off` for a
-request and for what is none, 50 a length of one byte over 64 KiB gets the code `too_large` and the close.
+48-51 are the 0x36 set (#3254): 48 (`unless_op` `signin_passkey`) a 0x36 where the word is not listed gets no frame, and the
+connection still answers a 0x03; 49 to 51 `requires_op` it: 49 a device that was not let in gets the code `off` for a
+request and for what is none, 50 a length of one byte over 64 KiB gets the code `too_large` and the close, 51
+(#3486) a `confirmed` with another hash than the Mac's gets the code `off`.
 
 15 assumes the session runs a shell (dch's default command) that reads input once it has
 started: it is a smoke check of exit and close. A shell whose rc files discard type-ahead, or

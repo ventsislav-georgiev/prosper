@@ -131,7 +131,7 @@ import XCTest
         let request = try await rig.page(), q = try question().q
         let all: [[String: Any]] = [["do": "list"], ["do": "open", "id": request.id, "target": Self.target], ["do": "wait", "id": request.id],
                                     answer(request.id, q), ["do": "refuse", "id": request.id], ["do": "end", "all": true], ["do": "switch", "on": false],
-                                    ["do": "switch", "on": true], ["do": "confirmed", "key": "x"], ["do": "what"], ["v": 9, "do": "list"]]
+                                    ["do": "switch", "on": true], ["do": "what"], ["v": 9, "do": "list"]]
         func off(_ node: TailscaleNode?, _ why: String) async {
             for fields in all {
                 let reply = await ask(fields, from: node)
@@ -154,6 +154,68 @@ import XCTest
         rig.isOn = false
         await off(Self.phone, "the switch is off")
         XCTAssertFalse(DchSignIn.live.letsIn(Self.phone), "the live answer is no")
+    }
+
+    /// #3486, with the real switch over a made-up keychain: without a record `confirmed` is the one word, and it lets nobody in.
+    func testWithoutARecordOnlyConfirmedHasAnAnswer() async throws {
+        let store = MadeUpPhoneStore(), phone = PhoneSignInSwitch(store: store, defaults: scratchDefaults("phone-frames"))
+        phone.macKey(is: MadeUpPhone.key)
+        phone.start()
+        await rig.until { phone.isRead }
+        let signIn = DchSignIn(mayAnswer: { phone.mayAnswer($0.nodeID) }, confirms: { phone.confirmed($0, from: $1) }, isOn: { phone.isOn },
+                               turnOff: { phone.off() }, engine: { [unowned self] in rig.signIns })
+        func says(_ fields: [String: Any], _ node: TailscaleNode?) async -> [String: Any] {
+            let line = Line(.tls, node, signIn)
+            lines.append(line)
+            line.takes(Self.frame(fields))
+            await rig.until { !line.frames.isEmpty }
+            return line.frames.first.map(Self.json) ?? [:]
+        }
+        func word(_ key: Any?, _ node: TailscaleNode? = PhoneSignInFramesTests.phone) async -> String {
+            var fields: [String: Any] = ["do": "confirmed"]
+            fields["key"] = key
+            let got = await says(fields, node)
+            return [got["confirmed"], got["code"], got["why"]].compactMap { $0 as? String }.joined(separator: " ")
+        }
+        let request = try rig.ask()
+        let six: [[String: Any]] = [["do": "list"], ["do": "open", "id": request.id, "target": Self.target], ["do": "wait", "id": request.id],
+                                    answer(request.id, "q-1"), ["do": "refuse", "id": request.id], ["do": "end", "all": true], ["do": "switch", "on": true]]
+        func allOff(_ node: TailscaleNode?, _ why: String) async {
+            for fields in six {
+                let got = await says(fields, node)
+                XCTAssertEqual(got["code"] as? String, "off", "\(why): \(fields["do"] ?? "")")
+            }
+        }
+        await allOff(Self.phone, "no record")
+        for node in [nil, TailscaleNode(userID: 1, name: "iphone")] {
+            let got = await word(MadeUpPhone.key, node)
+            XCTAssertEqual(got, "off", "unverified")
+        }
+        XCTAssertEqual(phone.offers, [])
+        var got = await word(MadeUpPhone.key)
+        XCTAssertEqual(got, "offered")
+        await allOff(Self.phone, "an offer")
+        phone.turnOn(try XCTUnwrap(phone.offers.last))
+        await rig.until { phone.isOn }
+        got = await word(MadeUpPhone.key)
+        XCTAssertEqual(got, "on")
+        await allOff(Self.other, "another device of the same user")
+        // Nothing broken takes the word back.
+        for wrong in [nil, 1, NSNull(), ["a"], "x", MadeUpPhone.key + "k", " "] as [Any?] {
+            got = await word(wrong)
+            XCTAssertEqual(got, "bad_request", "\(String(describing: wrong))")
+        }
+        got = await word("", nil)
+        XCTAssertEqual(got, "off")
+        got = await word("", Self.other)
+        XCTAssertEqual(got, "none")
+        XCTAssertTrue(phone.isOn)
+        got = await word("")
+        XCTAssertEqual(got, "none", "the same answer as for the other device")
+        XCTAssertFalse(phone.isOn)
+        got = await word(MadeUpPhone.newKey)
+        XCTAssertEqual(got, "off other_key")
+        XCTAssertEqual(request.state, .waiting, "the rig has its own switch; the end of all is in AgentSignInsTests")
     }
 
     /// The node goes with `owner` alone, from the same whois, and with a remembered verdict too.
@@ -364,8 +426,8 @@ import XCTest
         let off = await ask(["do": "switch", "on": false])
         XCTAssertEqual(off["on"] as? Bool, false)
         XCTAssertEqual(turnedOff, 1)
-        let confirmed = await code(["do": "confirmed", "key": "x"])
-        XCTAssertEqual(confirmed, "off", "there is no record to offer it for yet")
+        let confirmed = await code(["do": "confirmed", "key": MadeUpPhone.key])
+        XCTAssertEqual(confirmed, "off", "the real switch knows no key under test")
     }
 
     // MARK: wait
@@ -501,7 +563,7 @@ import XCTest
         let first = try rig.ask(), second = try rig.ask("other-vault", "api-qa")
         XCTAssertEqual(rung.map(\.id), [first.id], "the other one is in line")
         XCTAssertEqual(rung.first?.stillWaits(), true)
-        XCTAssertEqual(rig.signIns.open(first.id, SignInRig.raw()), .state(.page))
+        XCTAssertEqual(rig.signIns.open(first.id, SignInRig.raw(), by: "n-phone"), .state(.page))
         XCTAssertEqual(rung.first?.stillWaits(), false, "the person found it in the list")
         rig.signIns.refuse(row: second.id)
         await rig.until { first.block != nil }

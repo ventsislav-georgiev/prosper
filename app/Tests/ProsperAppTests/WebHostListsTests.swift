@@ -586,7 +586,7 @@ extension WebHostListsTests {
     /// Opened, its start page there.
     private func opened(_ l: Landing, _ raw: WebSignInTarget.Raw? = nil, line: UInt = #line) async throws -> (WebSignInRequest, WebBlock) {
         let request = try l.rig.ask("t")
-        XCTAssertEqual(l.commands.signIns.open(request.id, raw ?? self.raw()), .state(.page), line: line)
+        XCTAssertEqual(l.commands.signIns.open(request.id, raw ?? self.raw(), by: "n-phone"), .state(.page), line: line)
         let isThere = await until { request.block != nil || request.state.isOver }
         XCTAssertTrue(isThere, line: line)
         return (request, try XCTUnwrap(request.block.flatMap { l.b.blocks[$0] }, line: line))
@@ -702,7 +702,7 @@ extension WebHostListsTests {
     func testASignInWhoseStartPageDoesNotLoadIsNone() async throws {
         let s = try site(), l = landing(s), request = try l.rig.ask("t")
         l.b.startPort = { proxy, _, onEnd in try await proxy.openPort(onEnd: onEnd) }   // a port that takes every host
-        _ = l.commands.signIns.open(request.id, raw())
+        _ = l.commands.signIns.open(request.id, raw(), by: "n-phone")
         await isIn(request, .failed)
         XCTAssertTrue(request.block == nil && l.b.ids.isEmpty && l.commands.owners.isEmpty)
         let isGone = await until { l.host.removed == ["w-1"] }
@@ -717,7 +717,7 @@ extension WebHostListsTests {
             while !go.value { try? await Task.sleep(for: .milliseconds(5)) }
             return try await port(proxy, names, onEnd)
         }
-        _ = l.commands.signIns.open(request.id, raw())
+        _ = l.commands.signIns.open(request.id, raw(), by: "n-phone")
         let isSeated = await until { l.commands.owners["w-1"] != nil }
         XCTAssertTrue(isSeated)
         l.commands.signIns.endAll()
@@ -741,7 +741,7 @@ extension WebHostListsTests {
             return try await port(proxy, names, onEnd)
         }
         let request = try l.rig.ask("t")
-        _ = l.commands.signIns.open(request.id, raw())
+        _ = l.commands.signIns.open(request.id, raw(), by: "n-phone")
         let isSeated = await until { l.commands.owners["w-1"] != nil }
         XCTAssertTrue(isSeated)
         func walk(_ what: String, line: UInt = #line) async throws {

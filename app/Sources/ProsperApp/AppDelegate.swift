@@ -12,6 +12,7 @@ import Carbon
 import CoreServices
 import ProsperCore
 import ProsperShortcuts
+import ProsperWebBlock
 import UserNotifications
 
 /// Owns the app's long-lived objects and wires them together on launch.
@@ -431,6 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Bring up the Remote Terminal (DchTerm) server if the user left it enabled.
         // No-op + harmless when off or when Tailscale isn't running.
         DchSessionServer.shared.syncToPreference()
+        if WebSignIns.hasPhoneFrames { PhoneSignInSwitch.shared.startLive() }   // #3486
         // Each configured quickdir contributes its own runtime mode prefix (e.g.
         // `p ` → browse ~/projects) on top of the static `qd ` trigger.
         extensions.dynamicModeProvider = { QuickdirStore.modeSpecs() }

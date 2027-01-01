@@ -27,6 +27,19 @@ package enum WebSignInRefused: String, Sendable, CaseIterable {
     }
 }
 
+/// #3486: what the phone's "I have confirmed the key of this Mac" comes to. It is an offer: only a person at the Mac turns it on.
+package enum WebSignInConfirmed: String, Sendable {
+    case offered
+    /// This device is the one that was let in.
+    case on
+    /// It no longer confirms this Mac. The same for the device that was let in and for any other.
+    case none
+    /// The Mac has another key than the phone confirmed.
+    case otherKey = "other_key"
+    /// The Mac has no key to compare now.
+    case off
+}
+
 /// #3254: what goes back to the phone. It can hold the page's question, so it prints as sizes.
 package enum WebSignInReply: Sendable, PasskeyPrivate {
     /// A JSON object.
@@ -56,12 +69,20 @@ package enum WebSignInReply: Sendable, PasskeyPrivate {
     /// The stable id of the device.
     let device: String
     let turnOff: @MainActor () -> Void
+    /// #3486: what the Mac makes of the hash this device has confirmed.
+    let confirms: @MainActor (String) -> WebSignInConfirmed
     /// Asked again after a `wait`: the device may have been let go of meanwhile.
     let isStillIn: @MainActor () -> Bool
 
-    package init(engine: WebSignIns?, device: String, turnOff: @escaping @MainActor () -> Void, isStillIn: @escaping @MainActor () -> Bool) {
-        (self.engine, self.device, self.turnOff, self.isStillIn) = (engine, device, turnOff, isStillIn)
+    package init(engine: WebSignIns?, device: String, turnOff: @escaping @MainActor () -> Void,
+                 confirms: @escaping @MainActor (String) -> WebSignInConfirmed = { _ in .off }, isStillIn: @escaping @MainActor () -> Bool) {
+        (self.engine, self.device, self.turnOff, self.confirms, self.isStillIn) = (engine, device, turnOff, confirms, isStillIn)
     }
+
+    /// #3486: the one word a device that was not let in may use.
+    package static func isConfirmed(_ fields: [String: Any]?) -> Bool { fields?["do"] as? String == "confirmed" }
+    /// Of the hash of a Mac's key: SHA-256 as base64url without padding.
+    nonisolated static let hashLength = 43
 
     /// `fields`: the object of the request; nil when it is none. A key it does not know is ignored.
     package func reply(to fields: [String: Any]?) async -> WebSignInReply {
@@ -80,8 +101,15 @@ package enum WebSignInReply: Sendable, PasskeyPrivate {
             guard !on else { return .refused(.badRequest, why: "only_off") }
             turnOff()
             return Self.done(["on": false])
-        // The phone's word that it holds the Mac's key. The record it is an offer for is not there yet.
-        case "confirmed": return .refused(.off)
+        case "confirmed":
+            // Only a key that is there and empty takes the word back: nothing broken may do that.
+            guard let key = fields["key"] as? String, key.isEmpty || key.utf8.count == Self.hashLength else { return .refused(.badRequest) }
+            let what = confirms(key)
+            return switch what {
+            case .offered, .on, .none: Self.done(["confirmed": what.rawValue])
+            case .otherKey: .refused(.off, why: what.rawValue)
+            case .off: .refused(.off)
+            }
         default: return .refused(.badRequest)
         }
     }

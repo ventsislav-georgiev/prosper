@@ -96,7 +96,6 @@ package struct EngineSettings {
         package static let perfDiagnosticsEnabled = "perfDiagnosticsEnabled"   // #2079
         package static let agentChangeCards = "agentChangeCards"   // #3353
         package static let agentBrowserPane = "agentBrowserPane"   // #2791
-        package static let phoneSignIn = "phoneSignIn"   // #3253
         package static let phoneSignInLimits = "phoneSignInLimits"   // #3253: times and counts, no setting
         package static let launchAtLogin = "launchAtLogin"
         package static let showMenuBarIcon = "showMenuBarIcon"
@@ -184,10 +183,6 @@ extension EngineSettings {
     /// Absent key → on (operator ruling: allowed by default).
     /// #2646: here (a Bool read) so ProsperControl's registry checks it without the app.
     package var agentControlEnabled: Bool { store.object(forKey: Key.agentControlEnabled) as? Bool ?? true }
-
-    /// #3253: whether an agent may ask the phone for a sign-in. Off unless set. It counts only with a confirmed iPhone (#3255).
-    /// Here so ProsperWebBlock reads it without the app.
-    package var phoneSignIn: Bool { store.bool(forKey: Key.phoneSignIn) }
 
     /// #1623: X-ray ref reads may look issues and pull requests up through gh; on unless set off.
     /// #2757 (D6): here (a Bool read) so the engine's xray.ref reads it without the app.

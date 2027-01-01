@@ -173,15 +173,11 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     /// #3255: whether the frames to the phone (#3254) are in this build. Without them nobody can answer, so Settings shows nothing
     /// of sign-ins.
     package nonisolated static let hasPhoneFrames = false
-    /// #3255: the Mac is not told of a confirmed iPhone yet, as only the phone knows what it confirmed (#2945). What tells it
-    /// (#3254) answers here, and calls AgentWebPages.shared.signIns.phoneChanged() at each change. Until then: no.
-    package static let phoneIsConfirmed: @MainActor @Sendable () -> Bool = { false }
 
     package var seams = WebSignInSeams()
-    /// #3255: what the person chose, and whether an iPhone is paired with this Mac and confirmed. Both are read each time.
-    var isChosen: @MainActor () -> Bool = { EngineSettings.current.phoneSignIn }
-    package var isConfirmed: @MainActor () -> Bool = WebSignIns.phoneIsConfirmed
-    lazy var isOn: @MainActor () -> Bool = { [unowned self] in isChosen() && isConfirmed() }
+    /// #3486: whether the iPhone a person let in counts now. Asked each time; the app answers (AgentSignIns), and without it: no.
+    package var isConfirmed: @MainActor () -> Bool = { false }
+    lazy var isOn: @MainActor () -> Bool = { [unowned self] in isConfirmed() }
     /// #3255: a request or a login came, went or changed.
     package var changed: @MainActor () -> Void = {}
     var hasEnded: @MainActor (_ session: String) -> Bool = { _ in false }
@@ -404,7 +400,7 @@ package struct WebSignInRow: Equatable, Identifiable, Sendable {
     package var logins: [WebSignInRequest] { requests.filter { $0.state == .signedIn } }
 
     /// The person tapped "Open". Sent again it answers with the state and opens nothing more.
-    package func open(_ id: String, _ raw: WebSignInTarget.Raw, by device: String? = nil) -> Opened {
+    package func open(_ id: String, _ raw: WebSignInTarget.Raw, by device: String?) -> Opened {
         guard isOn() else {
             endAll()
             return .gone

@@ -131,7 +131,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
             let id = fx["id"] as? String ?? file.lastPathComponent
             // #1562: 44-47 need xray, which no XCTest server lists by default (testXrayFixturesPassWhereXrayIsListed).
             if Self.requiredOps(fx).contains("xray"), !ops.contains("xray") { skipped.append(id); continue }
-            // #3254: 49 and 50 need signin_passkey, which no build lists yet (testSignInFixturesPassWhereTheFramesAre).
+            // #3254: 49 to 51 need signin_passkey, which no build lists yet (testSignInFixturesPassWhereTheFramesAre).
             if Self.requiredOps(fx).contains(DchFrame.signInOp), !ops.contains(DchFrame.signInOp) { skipped.append(id); continue }
             for op in Self.requiredOps(fx) { XCTAssertTrue(ops.contains(op), "\(id) would be skipped") }
             // #838: 22 and 23 run only where create is off (testCtlFixturesAgainstAServerWithCreateOff).
@@ -447,7 +447,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
         XCTAssertEqual(reached.all.count, 6, "\(reached.all)")
     }
 
-    /// #3254: 0x36 on a server whose build has it: the word stands in ops on the TLS port alone, 49 and 50 pass there, and 48 on the plain
+    /// #3254: 0x36 on a server whose build has it: the word stands in ops on the TLS port alone, 49 to 51 pass there, and 48 on the plain
     /// one. The node the owner check gives reaches the check of the frame: the recorded one gets its list, and one that whois did not
     /// vouch for gets `off`, whoever may answer.
     /// Async, so off main: the check of the frame runs there, and the clients here block their thread.
@@ -462,6 +462,14 @@ final class RemoteFramesGoldenTests: XCTestCase {
             do { try run(fx, port: port, tls: tls) } catch { XCTFail("\(id): \(error)") }
         }
         let node = TailscaleNode(userID: 1, nodeID: "n-phone", name: "iphone")
+        // #3486: with a node the same 51 says why.
+        secure?.stop()
+        let (keyed, its) = try serveTLS(owner: Self.owner({ node }), signIn: DchSignIn(mayAnswer: { _ in false }, confirms: { _, _ in .otherKey }))
+        let c = try Client(port: keyed, tls: its)
+        try c.send(DchFrame.encode(DchFrame.signIn, json: ["v": 1, "do": "confirmed", "key": String(repeating: "A", count: 43)]))
+        let (kind, said) = try c.frame()
+        XCTAssertEqual(kind, DchFrame.error)
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: said) as? [String: Any])?["why"] as? String, "other_key")
         let phone = DchSignIn(mayAnswer: { $0.nodeID == "n-phone" }, isOn: { true }, turnOff: {}, engine: { nil })
         let all = DchSignIn(mayAnswer: { _ in true }, isOn: { true }, turnOff: {}, engine: { nil })
         for (owner, signIn, want) in [(Self.owner({ node }), phone, "14"), (Self.owner(), all, "13"),
@@ -1283,7 +1291,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
     private static let xraySet = ["44-ctl-xray-json", "45-ctl-xray-clear", "46-ctl-xray-clear-refused", "47-ctl-xray-cancel"]
 
     /// #3254: who is let in to 0x36, and its size.
-    private static let signInSet = ["49-signin-off", "50-signin-over-64k-closes"]
+    private static let signInSet = ["49-signin-off", "50-signin-over-64k-closes", "51-signin-confirmed-other-key"]
 
     /// #838: "requires_op" is one op or an array of them.
     private static func requiredOps(_ fx: [String: Any]) -> [String] {

@@ -225,7 +225,7 @@ extension AgentWebEngine {
     private var formClosed: AnyCancellable?
     private(set) var engine: (any AgentWebEngine)?
     /// #3255: the sign-ins from the phone, for Settings and the updater.
-    let signIns = AgentSignIns()
+    let signIns: AgentSignIns = AgentSignIns()
     /// #3254: a request has its turn: the push to the phone, as long as `stillWaits`. The rows replace it.
     var ring: @MainActor (_ id: String, _ stillWaits: @escaping @MainActor () -> Bool) -> Void = { ChannelClient.shared.ringSignIn($0, while: $1) }
     /// #3352: where the pages are that a session uses and the person does not see.

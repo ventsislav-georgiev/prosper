@@ -10,7 +10,9 @@ import SwiftUI
     nonisolated static let setting = "Sign in from iPhone"
     nonisolated static let settingDetail = "Claude can ask for a sign-in to a site you set up on your iPhone. You allow each one there, with your passkey."
     nonisolated static let needsBrowser = "Turn on \u{201C}Browser pane for Claude\u{201D} first."
-    nonisolated static let needsPhone = "Pair an iPhone with this Mac first: Pair iPhone, under Remote Terminal."
+    nonisolated static let needsPhone = "No iPhone has confirmed this Mac yet. In Prosper Remote on the iPhone, scan the code of \u{201C}Pair iPhone\u{201D}, under Remote Terminal here."
+    nonisolated static let needsChoice = "More than one device says that it has confirmed this Mac. Turn it on for yours, by its name."
+    nonisolated static let locked = "The Keychain is locked, so no iPhone counts now. Prosper reads it again when you unlock this Mac."
 
     /// nil: no browser pane was used since the start, or it is off.
     private weak var engine: WebSignIns?
@@ -18,8 +20,8 @@ import SwiftUI
     var requests: WebSignIns? { engine }
 
     // The rows replace these.
-    var isConfirmed: @MainActor () -> Bool = WebSignIns.phoneIsConfirmed
-    var defaults: @MainActor () -> UserDefaults = { EngineHost.current.defaults }
+    /// #3486: the iPhone that was let in, which is the switch, and those that say they have confirmed this Mac.
+    var phone: PhoneSignInSwitch = .shared
     var holdsUpdate: @MainActor (Bool) -> Void = { TextViewerDirty.shared.signIn(isOpen: $0) }
     /// After a change, for the tabs of the browser panes.
     var onChange: @MainActor () -> Void = {}
@@ -29,7 +31,7 @@ import SwiftUI
         self.engine?.changed = {}
         self.engine = engine
         engine?.changed = { [weak self] in self?.changed() }
-        engine?.isConfirmed = { [weak self] in self?.isConfirmed() == true }
+        engine?.isConfirmed = { [weak self] in self?.phone.isOn == true }
         changed()
     }
 
@@ -41,27 +43,45 @@ import SwiftUI
 
     // MARK: the switch
 
-    /// Why it is off whatever the person chose; nil: nothing is missing.
-    func missing(browserPane: Bool) -> String? {
-        browserPane ? isConfirmed() ? nil : Self.needsPhone : Self.needsBrowser
-    }
+    func isOn(browserPane: Bool) -> Bool { browserPane && phone.isOn }
 
-    func isOn(browserPane: Bool) -> Bool {
-        missing(browserPane: browserPane) == nil && EngineSettings(store: defaults()).phoneSignIn
+    /// The switch in Settings is the only caller: no command, no agent and no phone comes here. `offer`: the one the person saw.
+    func turnOn(_ offer: PhoneSignInSwitch.Offer, browserPane: Bool) {
+        if browserPane { phone.turnOn(offer) }
     }
+    /// Settings and the phone. Every request and every login ends (`phoneChanged`).
+    func turnOff() { phone.off() }
 
-    /// The switch in Settings, the only place that writes the choice. Off ends every request and every login.
-    func choose(_ on: Bool, browserPane: Bool) {
-        if on, missing(browserPane: browserPane) != nil { return }
-        defaults().set(on, forKey: EngineSettings.Key.phoneSignIn)
-        if !on { engine?.endAll() }
-        objectWillChange.send()
-    }
-
-    /// An iPhone was confirmed, or is no longer: without one everything ends now. The choice stays.
+    /// Another iPhone counts, or none, or one offers itself. Without one that counts everything ends now.
     func phoneChanged() {
-        if !isConfirmed() { engine?.endAll() }
+        if !phone.isOn { engine?.endAll() }
         objectWillChange.send()
+    }
+
+    /// The one offer the switch itself can take; with more of them each has its own button.
+    func onlyOffer(browserPane: Bool) -> PhoneSignInSwitch.Offer? {
+        browserPane && phone.record == nil && phone.offers.count == 1 ? phone.offers.first : nil
+    }
+    func choices(browserPane: Bool) -> [PhoneSignInSwitch.Offer] {
+        browserPane && onlyOffer(browserPane: true) == nil ? phone.offers : []
+    }
+
+    /// Under the switch: for which device it is on, or what is missing.
+    func says(browserPane: Bool) -> String {
+        let isToGo = phone.isToGo
+        if !browserPane { return Self.needsBrowser }
+        if let record = phone.record {
+            let name = AgentSignInText.device(record.name)
+            return phone.isOn ? "On for \(name). \(Self.settingDetail)" : "On for \(name), but it does not count now: this Mac has no key to compare. See \u{201C}Pair iPhone\u{201D}, under Remote Terminal."
+        }
+        let problem = phone.problem.map { AgentSignInText.words($0, isToGo: isToGo) }
+        // First of all whom the switch would let in.
+        if let offer = onlyOffer(browserPane: true) {
+            let asks = "\(AgentSignInText.device(offer.name)) says that it has confirmed this Mac. Turn this on only if that is your iPhone."
+            return [asks, problem].compactMap { $0 }.joined(separator: " ")
+        }
+        if let problem { return problem }
+        return phone.offers.isEmpty ? Self.needsPhone : Self.needsChoice
     }
 
     // MARK: the list
@@ -78,6 +98,8 @@ import SwiftUI
 enum AgentSignInText {
     static let title = "Signed in now", none = "Nothing is signed in from your iPhone."
     static let end = "End", endAll = "End All", refuse = "Refuse"
+    static let on = "Turn On", off = "Turn Off", says = "Says that it has confirmed this Mac."
+    static let instead = "Says that it has confirmed this Mac. Turning it on takes the place of the iPhone above and ends what that one opened."
     static let notTheSite = "End closes the page on this Mac. It does not sign you out at the site."
 
     static func line(_ row: WebSignInRow, time: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }) -> String {
@@ -85,6 +107,20 @@ enum AgentSignInText {
         guard let since = row.since else { return "\(session): \(words(row.state))" }
         guard let ends = row.ends else { return "\(session): could not be closed. It has no way to the network any more." }
         return "\(session), since \(time(since)). Ends at \(time(ends)) unless it is used."
+    }
+
+    static func device(_ name: String) -> String { name.isEmpty ? "A device without a name" : "\u{201C}\(name)\u{201D}" }
+
+    static func words(_ problem: PhoneSignInProblem, isToGo: Bool) -> String {
+        if isToGo {
+            return "It is off. The Keychain did not do what Prosper asked, so the iPhone may still stand in it; it does not count, and Prosper tries again to remove it."
+        }
+        return switch problem {
+        case .noGroup, .underTest: "This build of Prosper has no place in the Keychain, so this cannot be turned on."
+        case .locked: AgentSignIns.locked
+        case .refused(let status): "The Keychain refused (\(status)), so no iPhone counts."
+        case .unreadable: "Prosper cannot read which iPhone was let in, so none counts. Turn it on again from the iPhone\u{2019}s offer, or turn it off."
+        }
     }
 
     static func words(_ state: WebSignInState) -> String {
@@ -116,15 +152,30 @@ struct AgentSignInRows: View {
     let browserPane: Bool
 
     var body: some View {
-        let missing = signIns.missing(browserPane: browserPane), rows = signIns.rows
+        let rows = signIns.rows, phone = signIns.phone, isSet = phone.record != nil
+        let offer = signIns.onlyOffer(browserPane: browserPane), choices = signIns.choices(browserPane: browserPane)
         VStack(alignment: .leading, spacing: sz(10)) {
             // By its name and not as words here: the search index would list a row that is out of sight.
-            NeonRow(AgentSignIns.setting, subtitle: missing ?? AgentSignIns.settingDetail) {
+            NeonRow(AgentSignIns.setting, subtitle: signIns.says(browserPane: browserPane)) {
+                // What could not be read is off and may come back: it can be turned off for good.
+                if !isSet, phone.problem != nil {
+                    Button(AgentSignInText.off) { signIns.turnOff() }.buttonStyle(.neon).fixedSize()
+                        .accessibilityLabel("Turn off \(AgentSignIns.setting)")
+                }
                 Toggle(AgentSignIns.setting, isOn: Binding(
-                    get: { signIns.isOn(browserPane: browserPane) },
-                    set: { signIns.choose($0, browserPane: browserPane) }))
+                    get: { isSet },
+                    set: { on in
+                        // The offer that is drawn here, so the yes is for the device the person read.
+                        if !on { signIns.turnOff() } else if let offer { signIns.turnOn(offer, browserPane: browserPane) }
+                    }))
                     .labelsHidden()
-                    .disabled(missing != nil)
+                    .disabled(!isSet && offer == nil)
+            }
+            ForEach(choices) { offer in
+                NeonRow(AgentSignInText.device(offer.name), subtitle: isSet ? AgentSignInText.instead : AgentSignInText.says) {
+                    Button(AgentSignInText.on) { signIns.turnOn(offer, browserPane: browserPane) }.buttonStyle(.neon).fixedSize()
+                        .accessibilityLabel("Turn on \(AgentSignIns.setting) for \(AgentSignInText.device(offer.name))")
+                }
             }
             if signIns.isOn(browserPane: browserPane) || !rows.isEmpty { list(rows) }
         }
