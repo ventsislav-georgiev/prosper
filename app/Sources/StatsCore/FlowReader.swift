@@ -23,13 +23,15 @@ public struct NetFlow: Sendable, Equatable {
     public let program: FlowProgram, socket: ProcessSocket
     /// Since it began; nil: not told.
     public let received: UInt64?, sent: UInt64?
+    /// #3507: when it began, on a clock of macOS that only goes on; nil: not told.
+    public let began: UInt64?
     /// Whose it is, its protocol and both its ends: all that both ways to read tell alike.
     var ends: String {
         func shown(_ address: ProcessSocket.Address?) -> String { address.map { "\($0.host)%\($0.zone) \($0.port)" } ?? "-" }
         return "\(program.id.pid) \(program.id.startSeconds) \(program.id.startMicroseconds) \(socket.kind == .udp ? "u" : "t") \(shown(socket.local)) \(shown(socket.remote))"
     }
-    public init(id: String, program: FlowProgram, socket: ProcessSocket, received: UInt64? = nil, sent: UInt64? = nil) {
-        (self.id, self.program, self.socket, self.received, self.sent) = (id, program, socket, received, sent)
+    public init(id: String, program: FlowProgram, socket: ProcessSocket, received: UInt64? = nil, sent: UInt64? = nil, began: UInt64? = nil) {
+        (self.id, self.program, self.socket, self.received, self.sent, self.began) = (id, program, socket, received, sent, began)
     }
 }
 
@@ -47,6 +49,7 @@ struct RawFlow: Sendable, Equatable {
     var pid: Int32, socket: ProcessSocket, received: UInt64?, sent: UInt64?
     /// What no other one of the program has.
     var key: String
+    var began: UInt64?
 }
 
 /// What a reading asks. A test gives its own.
@@ -91,7 +94,7 @@ public struct FlowReader: Sendable {
             let before = times[id, default: 0]
             times[id] = before + 1
             if before > 0 { id += " #\(before + 1)" }
-            return NetFlow(id: id, program: program, socket: one.socket, received: counted == nil ? nil : one.received, sent: counted == nil ? nil : one.sent)
+            return NetFlow(id: id, program: program, socket: one.socket, received: counted == nil ? nil : one.received, sent: counted == nil ? nil : one.sent, began: one.began)
         }
         return FlowReading(flows, isCounted: counted != nil || flows.isEmpty, time: source.now())
     }
@@ -149,7 +152,7 @@ public struct FlowSame: Sendable {
             var id = ids[place] ?? given[flow.id] ?? flow.id
             if ids[place] == nil { while !used.insert(id).inserted { id += "'" } }
             if id != flow.id { new[flow.id] = id }
-            reading.flows[place] = NetFlow(id: id, program: flow.program, socket: flow.socket, received: flow.received, sent: flow.sent)
+            reading.flows[place] = NetFlow(id: id, program: flow.program, socket: flow.socket, received: flow.received, sent: flow.sent, began: flow.began)
         }
         (ends, given, isCounted) = (now.mapValues { $0.map { reading.flows[$0].id } }, new, reading.isCounted)
         return reading
@@ -350,7 +353,7 @@ struct FlowWords: Sendable {
         // Of TCP the time when it began is enough, and its addresses can still come. One UDP socket can have several.
         let start = number(.start)?.uint64Value
         let key = "\(isUDP ? "u" : "t") \(start.map(String.init) ?? shown(near.0))" + (isUDP || start == nil ? " " + shown(far?.0) : "")
-        return RawFlow(pid: pid, socket: socket, received: number(.received)?.uint64Value, sent: number(.sent)?.uint64Value, key: key)
+        return RawFlow(pid: pid, socket: socket, received: number(.received)?.uint64Value, sent: number(.sent)?.uint64Value, key: key, began: start)
     }
 
     /// A sockaddr_in or sockaddr_in6. nil: neither. No address: all of them, and no port yet.

@@ -219,6 +219,8 @@ tag from the now-released section and put it on the new top draft.
   that it opens now carry the same small shield, so you can see that they belong together. (#3466)
 - Option-Shift-Backspace now opens Process Inspector, only while the extension is on. It stays off when one of your
   own shortcuts already uses that key, and you can change or clear it in Settings. (#3466)
+- The Process Inspector shows what each of your programs sends and receives: six new columns to switch on, a Network
+  group in Statistics and a Network graph on the Performance page. (#3507)
 
 ## v2.215.0
 

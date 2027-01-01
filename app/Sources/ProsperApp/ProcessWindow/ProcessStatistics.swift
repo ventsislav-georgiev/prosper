@@ -7,17 +7,19 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
     case gpu, gpuPeak, gpuTime
     case memory, memoryChange, peakMemory, virtualSize, faults, faultRate, pageIns, residentMemory
     case diskRead, diskReadRate, diskWritten, diskWriteRate, diskTotal, diskTotalRate, diskAverageRate
+    case networkReceived, networkReceiveRate, networkSent, networkSendRate, networkTotal, networkRate       // #3507
     case openFiles, threads, runningTime, wakeups
     case energy, power
 
     enum Group: String, CaseIterable, Sendable {
-        case cpu, gpu, memory, disk, other, energy
+        case cpu, gpu, memory, disk, network, other, energy
         var title: String {
             switch self {
             case .cpu: "CPU"
             case .gpu: "GPU"
             case .memory: "Memory"
             case .disk: "Disk"
+            case .network: "Network"
             case .other: "Other"
             case .energy: "Energy"
             }
@@ -32,6 +34,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .gpu, .gpuPeak, .gpuTime: .gpu
         case .memory, .memoryChange, .peakMemory, .virtualSize, .faults, .faultRate, .pageIns, .residentMemory: .memory
         case .diskRead, .diskReadRate, .diskWritten, .diskWriteRate, .diskTotal, .diskTotalRate, .diskAverageRate: .disk
+        case .networkReceived, .networkReceiveRate, .networkSent, .networkSendRate, .networkTotal, .networkRate: .network
         case .openFiles, .threads, .runningTime, .wakeups: .other
         case .energy, .power: .energy
         }
@@ -73,6 +76,12 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .diskTotal: ("Total bytes", "Read and written since the start.")
         case .diskTotalRate: ("Total rate", "Read and written now.")
         case .diskAverageRate: ("Average rate", "Total bytes divided by the running time.")
+        case .networkReceived: ("Bytes received", ProcessColumnSpec.aboutCounted)
+        case .networkReceiveRate: ("Receive rate", ProcessColumnSpec.aboutReceive)
+        case .networkSent: ("Bytes sent", ProcessColumnSpec.aboutCounted)
+        case .networkSendRate: ("Send rate", ProcessColumnSpec.aboutSend)
+        case .networkTotal: ("Network total", "Received and sent. " + ProcessColumnSpec.aboutCounted)
+        case .networkRate: ("Network rate", ProcessColumnSpec.aboutNetwork)
         case .openFiles: ("Open files", "Files, connections and pipes it has open now.")
         case .threads: ("Threads", "Threads it has now.")
         case .runningTime: ("Running time", "Since its start, by the clock of this Mac.")
@@ -92,9 +101,9 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .instructionsPerCycle: return String(format: "%.2f", value)
         case .cpuOfMac, .gpu, .gpuPeak: return F.share(value)
         case .systemTime, .userTime, .totalTime, .fastTime, .gpuTime: return F.cpuTime(value)
-        case .memory, .peakMemory, .virtualSize, .residentMemory, .diskRead, .diskWritten, .diskTotal: return StatsFormat.bytes(value)
+        case .memory, .peakMemory, .virtualSize, .residentMemory, .diskRead, .diskWritten, .diskTotal, .networkReceived, .networkSent, .networkTotal: return StatsFormat.bytes(value)
         case .memoryChange: return F.change(value)
-        case .diskReadRate, .diskWriteRate, .diskTotalRate, .diskAverageRate: return StatsFormat.rateMenu(value)
+        case .diskReadRate, .diskWriteRate, .diskTotalRate, .diskAverageRate, .networkReceiveRate, .networkSendRate, .networkRate: return StatsFormat.rateMenu(value)
         case .runningTime: return F.span(value)
         case .energy: return F.energy(value)
         case .power: return F.watts(value)
@@ -113,10 +122,14 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .diskReadRate: sample.diskRead
         case .diskWriteRate: sample.diskWrite
         case .diskTotalRate: sample.disk
+        case .networkReceiveRate: sample.received
+        case .networkSendRate: sample.sent
+        case .networkRate: sample.network
         default: nil
         }
     }
-    static let ofHistory: Set<ProcessStatistic> = [.cpu, .cpuUser, .cpuSystem, .cpuOfMac, .gpu, .memory, .diskReadRate, .diskWriteRate, .diskTotalRate]
+    static let ofHistory: Set<ProcessStatistic> = [.cpu, .cpuUser, .cpuSystem, .cpuOfMac, .gpu, .memory, .diskReadRate, .diskWriteRate, .diskTotalRate,
+                                                .networkReceiveRate, .networkSendRate, .networkRate]
     /// By a call of its own for this program (`ProcessCounts`).
     static let ofCounts: Set<ProcessStatistic> = [.switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .pageIns, .openFiles, .threads]
 }
@@ -128,6 +141,8 @@ struct ProcessStatisticLine: Equatable, Sendable {
     var value: Double?, min: Double?, max: Double?, average: Double?, median: Double?
     /// Why there is no value.
     var why: String?
+    /// #3507: what is to be said about the value.
+    var note: String?
 
     var difference: Double? { min.flatMap { low in max.map { $0 - low } } }
 
@@ -252,6 +267,12 @@ struct ProcessStatistics {
         case .diskTotal: return diskTotal
         case .diskTotalRate: return row.diskRate
         case .diskAverageRate: return diskTotal.flatMap(each)
+        case .networkReceived: return (row.network.value?.received).map { Double($0) }
+        case .networkReceiveRate: return row.network.value?.rates?.received
+        case .networkSent: return (row.network.value?.sent).map { Double($0) }
+        case .networkSendRate: return row.network.value?.rates?.sent
+        case .networkTotal: return row.network.value?.total
+        case .networkRate: return (row.network.value?.rates).map { $0.received + $0.sent }
         case .runningTime: return row.id.startSeconds > 0 ? row.age : nil
         case .wakeups: return rates?.wakeups
         case .energy: return numbers?.energy
@@ -260,20 +281,22 @@ struct ProcessStatistics {
         }
     }
 
-    /// All rows in their usual order.
-    func lines(_ samples: [ProcessSample], ownUser: uid_t = ProcessCellContent.ownUser) -> [ProcessStatisticLine] {
-        ProcessStatistic.allCases.map { id in
+    /// All rows in their usual order. `isPaused`: #3507: nothing reads now.
+    func lines(_ samples: [ProcessSample], ownUser: uid_t = ProcessCellContent.ownUser, isPaused: Bool = false) -> [ProcessStatisticLine] {
+        let since = (row?.network.value?.since).map(ProcessColumnSpec.countedSince)
+        return ProcessStatistic.allCases.map { id in
             let past = ProcessStatistic.ofHistory.contains(id) ? samples.compactMap { id.inHistory($0) } : recent[id]?.all ?? []
             return ProcessStatisticLine(id: id, value: values[id], min: range[id]?.lowerBound, max: range[id]?.upperBound,
                                         average: ProcessStatisticLine.average(past), median: ProcessStatisticLine.median(past),
-                                        why: values[id] == nil ? why(id, ownUser) : nil)
+                                        why: values[id] == nil ? why(id, ownUser, isPaused) : nil,
+                                        note: [.networkReceived, .networkSent, .networkTotal].contains(id) ? since : nil)
         }
     }
 
     static let noTime = "It has used no CPU time yet.", noCycles = "This Mac does not count them."
     static let noCore = "It ran on no core since the last reading."
 
-    private func why(_ id: ProcessStatistic, _ ownUser: uid_t) -> String {
+    private func why(_ id: ProcessStatistic, _ ownUser: uid_t, _ isPaused: Bool) -> String {
         typealias Spec = ProcessColumnSpec
         guard let row else { return Spec.tooEarly }
         let refused = row.userID == ownUser ? Spec.refused : Spec.refusedOther
@@ -294,6 +317,8 @@ struct ProcessStatistics {
         case .priority, .virtualSize, .threads: return asked(counts.task, Spec.refused)
         case .runningTime: return Spec.noStart
         case .gpu, .gpuPeak, .gpuTime: return Spec.lackingGPU(row)
+        case .networkReceived, .networkReceiveRate, .networkSent, .networkSendRate, .networkTotal, .networkRate:
+            return isPaused && row.network == .notAsked ? Spec.paused : Spec.lackingNetwork(row) ?? refused
         default: break
         }
         guard let numbers = row.numbers else { return refused }

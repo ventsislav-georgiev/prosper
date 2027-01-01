@@ -16,16 +16,19 @@ public struct ProcessSample: Sendable, Equatable {
     public var diskRead: Double?, diskWrite: Double?
     /// #3116: of the whole GPU, 0 to 1.
     public var gpu: Double?
+    /// #3507: bytes per second; both or none.
+    public var received: Double?, sent: Double?
 
     public init(time: Date, cpu: Double? = nil, cpuSystem: Double? = nil, memory: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil,
-                gpu: Double? = nil) {
-        self.time = time
+                gpu: Double? = nil, received: Double? = nil, sent: Double? = nil) {
+        (self.time, self.received, self.sent) = (time, received, sent)
         (self.cpu, self.cpuSystem, self.memory, self.diskRead, self.diskWrite, self.gpu) = (cpu, cpuSystem, memory, diskRead, diskWrite, gpu)
     }
 
     /// The part the program itself used.
     public var cpuUser: Double? { cpu.flatMap { all in cpuSystem.map { max(all - $0, 0) } } }
     public var disk: Double? { diskRead.flatMap { read in diskWrite.map { read + $0 } } }
+    public var network: Double? { received.flatMap { received in sent.map { received + $0 } } }
 
     init(_ row: ProcessRow, at time: Date, hasRates: Bool) {
         let rates = hasRates ? row.rates : nil
@@ -33,7 +36,8 @@ public struct ProcessSample: Sendable, Equatable {
         let group = hasRates ? row.ratesOfGroup : nil
         self.init(time: time, cpu: rates?.cpu ?? group?.cpu, cpuSystem: rates?.cpuSystem, memory: (row.numbers?.memory).map { Double($0) },
                   diskRead: rates?.diskRead ?? group?.diskRead, diskWrite: rates?.diskWritten ?? group?.diskWritten,
-                  gpu: hasRates ? row.gpu.value?.share : nil)
+                  gpu: hasRates ? row.gpu.value?.share : nil,
+                  received: hasRates ? row.network.value?.rates?.received : nil, sent: hasRates ? row.network.value?.rates?.sent : nil)
     }
 
     /// Without what is known of its group only; a program's own numbers always come with its memory. The GPU is told of each
@@ -126,6 +130,28 @@ public final class ProcessHistory {
         private(set) var count = 0
         private var next = 0
         var taken = 0
+        /// #3507: the network of the same places. Nothing until a reading had it: most programs never do. NaN: not known.
+        typealias Flow = (received: Float, sent: Float)
+        private var flows = UnsafeMutableBufferPointer<Flow>(start: nil, count: 0)
+        var flowRoom: Int { flows.count }
+        func flow(_ place: Int) -> Flow? {
+            guard flows.count > 0 else { return nil }
+            let flow = flows[(next + place) % count]
+            return flow.received.isFinite && flow.sent.isFinite ? flow : nil
+        }
+        private func put(_ sample: ProcessSample, at place: Int) {
+            func number(_ value: Double?) -> Float { value.map { $0 >= 0 ? Float($0) : .nan } ?? .nan }
+            let flow: Flow = (number(sample.received), number(sample.sent))
+            if flows.count == 0, flow.received.isFinite { makeFlows(kept.count) }
+            if flows.count > 0 { flows[place] = flow }
+        }
+        private func makeFlows(_ room: Int) {
+            let more = UnsafeMutableBufferPointer<Flow>.allocate(capacity: room)
+            more.initialize(repeating: (.nan, .nan))
+            for place in 0..<flows.count { more[place] = flows[place] }
+            flows.deallocate()
+            flows = more
+        }
         /// #3092: `taken` as it was at the last reading of all processes.
         var listed = 0
         /// #3151: the list as it was at that reading, while the window of the program reads on: that turns the ring.
@@ -135,19 +161,22 @@ public final class ProcessHistory {
         var listedCount: Int { held?.count ?? max(count - (taken - listed), 0) }
         func listed(at place: Int) -> PackedProcessSample { held.map { $0[place] } ?? self[place] }
         var room: Int { kept.count }
-        deinit { kept.deallocate() }        // the samples are plain numbers
+        deinit { kept.deallocate(); flows.deallocate() }        // the samples are plain numbers
         var last = Date.distantPast
         /// The reading of all processes that had it last.
         var round = 0
 
-        func add(_ sample: PackedProcessSample) {
+        func add(_ whole: ProcessSample, since start: Date) {
+            let sample = PackedProcessSample(whole, since: start)
             taken += 1
             if count < ProcessHistory.length {
                 if count == kept.count { grow() }
                 kept.initializeElement(at: count, to: sample)
+                put(whole, at: count)
                 count += 1
             } else {
                 kept[next] = sample
+                put(whole, at: next)
                 next = (next + 1) % ProcessHistory.length
             }
         }
@@ -157,6 +186,7 @@ public final class ProcessHistory {
             _ = more.moveInitialize(fromContentsOf: kept[..<count])
             kept.deallocate()
             kept = more
+            if flows.count > 0 { makeFlows(more.count) }
         }
 
         /// `place` 0 is the oldest one.
@@ -181,7 +211,11 @@ public final class ProcessHistory {
     public func newest(_ id: ProcessIdentity, _ most: Int = length) -> [ProcessSample] {
         guard let track = tracks[id], most > 0 else { return [] }
         let all = track.count, shown = min(most, all)
-        return (all - shown..<all).map { track[$0].sample(since: start).own }
+        return (all - shown..<all).map { place in
+            var sample = track[place].sample(since: start).own
+            if let flow = track.flow(place) { (sample.received, sample.sent) = (Double(flow.received), Double(flow.sent)) }
+            return sample
+        }
     }
 
     /// #3092: how many readings of all processes were kept. While it stands still, so do the graphs in the list.
@@ -211,7 +245,7 @@ public final class ProcessHistory {
     }
 
     /// What the samples take, with the room not used yet.
-    var bytes: Int { tracks.values.reduce(0) { $0 + ($1.room + ($1.held?.count ?? 0)) * MemoryLayout<PackedProcessSample>.stride } }
+    var bytes: Int { tracks.values.reduce(0) { $0 + ($1.room + ($1.held?.count ?? 0)) * MemoryLayout<PackedProcessSample>.stride + $1.flowRoom * 8 } }
 
     // MARK: readings
 
@@ -244,8 +278,8 @@ public final class ProcessHistory {
         let since = time.timeIntervalSince(track.last)
         let follows = since >= 0 && since <= longest
         // The rates of the first one after a gap are those of the gap.
-        if !follows, track.taken > 0 { track.add(PackedProcessSample(ProcessSample(time: time), since: start)) }
-        track.add(PackedProcessSample(ProcessSample(row, at: time, hasRates: hasRates && (follows || track.taken == 0)), since: start))
+        if !follows, track.taken > 0 { track.add(ProcessSample(time: time), since: start) }
+        track.add(ProcessSample(row, at: time, hasRates: hasRates && (follows || track.taken == 0)), since: start)
         track.last = time
         track.round = round
         tracks[row.id] = track

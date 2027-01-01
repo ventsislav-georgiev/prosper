@@ -53,7 +53,7 @@
   {
    "name": "the-page-of-a-program-does-not-ask",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
-   "old": "self?.details.showsGPU == true ? .gpu : []",
+   "old": "self?.details.showsGPU == true ? [.gpu, .network] : []",
    "new": "[]",
    "filter": "ProcessGPUColumnTests/testTheListReadsForTheWindowOfAProgram",
    "expect": "killed"

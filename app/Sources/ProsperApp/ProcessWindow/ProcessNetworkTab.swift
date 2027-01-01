@@ -268,6 +268,7 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         for running in [reading, waiting] { running?.cancel() }
         names?.forget()
         reader?.leave()
+        model?.flows?.setTab(false)
         (reading, waiting, watch, model, reader, names, services) = (nil, nil, nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.onOption, list.onColumns, list.opening, list.openingHint) = (nil, nil, nil, nil, nil, nil, nil)
         list.copying = []
@@ -287,6 +288,10 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
     /// The tab, the cover, the pause or the interval changed.
     func look() {
         let isOn = isSeen && !refresh.isPaused, isBack = isSeen && !wasSeen
+        // #3507: the list and the windows of single programs take this tab's readings while it has any.
+        if isOn { model?.flows?.setTab(true) }
+        model?.flowsChanged()
+        if !isOn { model?.flows?.setTab(false) }
         defer { (wasOn, wasSeen) = (isOn, isSeen) }
         if !isSeen { names?.rest() }
         guard isOn else {
@@ -311,8 +316,9 @@ final class ProcessNetworkLive: ObservableObject, ProcessTabField {
         waiting?.cancel()
         waiting = nil
         if state == .paused { state = .late }
+        let flows = model?.flows
         reading = Task { [weak self] in
-            let answer = await ProcessDetailWork.kernel { reader.read() }
+            let answer = await ProcessDetailWork.kernel { flows?.read(by: reader) ?? reader.read() }
             guard let self, !Task.isCancelled else { return reader.leave() }
             if !isSeen || refresh.isPaused { reader.leave() }       // left before the reading began, or asked for while paused
             if isSeen {

@@ -147,6 +147,7 @@ final class ProcessDetailModel: ObservableObject {
     var isCovered = false {
         didSet {
             guard isCovered != oldValue else { return }
+            followFlows()
             if isCovered { list?.rest() }
             if isCovered { restFiles() }
             if isCovered { libraryReader.rest() }
@@ -170,6 +171,8 @@ final class ProcessDetailModel: ObservableObject {
     func togglePause() {
         guard isLive else { return }
         isPaused.toggle()
+        followFlows()
+        refreshNumbers()
         actions.announce(isPaused ? "Paused" : "Reading again")
         guard isPaused else { return run(isAsked: true) }
         if services.state != .late { services.rest() }
@@ -199,12 +202,14 @@ final class ProcessDetailModel: ObservableObject {
     private let interval: () -> Duration, isFed: () -> Bool, now: () -> Date
     private let keepPage: (ProcessPage) -> Void
     private let pause: ProcessInspectorModel.Pause
+    /// #3507: the reader of the connections, which all windows share. nil: nothing is read.
+    private let flows: ProcessFlowDesk?
     private var task: Task<Void, Never>?
     private var isStarted = false, isStopped = false, isAskingFolder = false, isAskingTerminal = false
     /// Goes up when the process runs another program (exec): an older answer is dropped.
     private var program = 0
 
-    init(row: ProcessRow, reading: [ProcessRow] = [], source: ProcessDetailSource, helper: ProcessHelperPages = ProcessHelperPages(.none),
+    init(row: ProcessRow, reading: [ProcessRow] = [], source: ProcessDetailSource, helper: ProcessHelperPages = ProcessHelperPages(.none), flows: ProcessFlowDesk? = nil,
          icon: @escaping ProcessIcons.Fetch = ProcessIcons.usual, signals: ProcessSignals = ProcessSignals(apps: .live),
          interval: @escaping () -> Duration = { ProcessInterval.usual.time }, isFed: @escaping () -> Bool = { false },
          page: ProcessPage = .general, keepPage: @escaping (ProcessPage) -> Void = { _ in },
@@ -217,6 +222,7 @@ final class ProcessDetailModel: ObservableObject {
          ending: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) },
          highlighting: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
         id = row.id
+        self.flows = flows
         let first = ProcessDetailState(row: row, parent: ProcessDetailSource.parent(of: row, in: reading))
         state = first
         general = ProcessGeneralContent(first, now: now())
@@ -291,7 +297,10 @@ final class ProcessDetailModel: ObservableObject {
         actions.select([id])
     }
 
-    deinit { task?.cancel() }
+    deinit {
+        task?.cancel()
+        flows?.hold(ObjectIdentifier(self), false)
+    }
 
     var title: String {
         let name = "\(state.row.shownName) (\(id.pid))"
@@ -306,7 +315,10 @@ final class ProcessDetailModel: ObservableObject {
         count(state.row)
         refreshPage()
         run()
-        if isFed() { startGPU() }          // else `run` reads it now
+        if isFed() {                       // else `run` reads it now
+            startGPU()
+            startFlows()
+        }
     }
 
     /// #3198: the page that names the Agent Session can be seen.
@@ -338,8 +350,18 @@ final class ProcessDetailModel: ObservableObject {
         Task { _ = await ProcessDetailWork.kernel { gpu(look(id), true) } }
     }
 
+    /// #3507: these pages have the numbers of the network too.
+    private func followFlows(isRead: Bool = false) { flows?.hold(ObjectIdentifier(self), isRead ? seesGPU : showsGPU) }
+    /// As with the GPU: a rate needs two readings.
+    private func startFlows() {
+        followFlows()
+        guard showsGPU, let flows, state.row.network == .notAsked else { return }
+        Task { await ProcessDetailWork.kernel { flows.read() } }
+    }
+
     func stop() {
         isStopped = true
+        followFlows()
         rest()
         for list in [threads, files, connections, libraries, memory] { list.rest() }
         threadStarts.stop()
@@ -382,16 +404,22 @@ final class ProcessDetailModel: ObservableObject {
         rest()
         guard isLive, !isCovered else { return }
         guard isAsked || !isPaused else { return }
-        let id = id, look = source.look, gpu = source.gpu, pause = pause
+        let id = id, look = source.look, gpu = source.gpu, flows = flows, pause = pause
         task = Task { [weak self] in
             var isAsked = isAsked
             while let isFed = self?.isFed() {
                 if isAsked || !isFed {
                     let showsGPU = self?.seesGPU ?? false
                     self?.isLooking = true
-                    let found = await ProcessDetailWork.kernel { gpu(look(id), showsGPU) }
+                    self?.followFlows(isRead: true)
+                    let found = await ProcessDetailWork.kernel { () -> ProcessLook in
+                        let found = gpu(look(id), showsGPU)
+                        guard showsGPU, let flows, case .there(let row, let parent) = found else { return found }
+                        return .there(flows.fill([row]).first ?? row, parent: parent)
+                    }
                     if Task.isCancelled { return }          // closed or covered meanwhile: dropped
                     self?.isLooking = false
+                    self?.followFlows()
                     self?.take(found)
                 }
                 isAsked = false
@@ -503,10 +531,10 @@ final class ProcessDetailModel: ObservableObject {
         switch page {
         case .general, .threads, .libraries, .memory, .environment, .rights, .files, .connections, .services: break
         case .statistics:
-            let lines = statistics.lines(history.newest(id))
+            let lines = statistics.lines(history.newest(id), isPaused: isPaused)
             if lines != live.lines { live.lines = lines }
         case .performance:
-            let new = ProcessPerformance(history.newest(id), newest: history.taken(id), row: state.row)
+            let new = ProcessPerformance(history.newest(id), newest: history.taken(id), row: state.row, isPaused: isPaused)
             if new != live.performance { live.performance = new }
         }
     }
@@ -538,6 +566,7 @@ final class ProcessDetailModel: ObservableObject {
         ended = now()
         state.isEnded = true
         isPaused = false            // nothing is left to go on with
+        followFlows()
         rest()
         actions.select([])
         services.rest()
@@ -584,6 +613,7 @@ final class ProcessDetailModel: ObservableObject {
             environmentReader.showLast()
         }
         if showsGPU, !hadGPU { startGPU() }
+        if showsGPU, !hadGPU { startFlows() } else { followFlows() }
         refreshPage()
         askFileCount()
     }
@@ -1020,6 +1050,8 @@ final class ProcessDetailWindows {
     let helper: ProcessHelperPages
     /// #3202: whether it is asked at all. Off, and in a build without the helper, nothing reaches it.
     let allFacts: ProcessHelperSwitch
+    /// #3507: for the list of the main window too, so that there is one reader. It reads nothing before one of them shows it.
+    let flows = ProcessFlowDesk()
     init(allFacts: ProcessHelperSwitch = ProcessHelperSwitch(), windowBook: ProcessWindowBook = ProcessWindowBook()) {
         (self.allFacts, self.windowBook) = (allFacts, windowBook)
         helper = ProcessHelperPages(.of(allFacts.client))
@@ -1029,7 +1061,7 @@ final class ProcessDetailWindows {
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var makeModel: (ProcessRow, [ProcessRow]) -> ProcessDetailModel = { [unowned self] row, reading in
         let model = ProcessDetailModel(row: row, reading: reading,
-                           source: .live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }, helper: helper,
+                           source: .live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }, helper: helper, flows: flows,
                            interval: { Preferences.processInspectorInterval.time }, isFed: { [weak self] in self?.isFed() ?? false },
                            page: Preferences.processInspectorPage, keepPage: { Preferences.processInspectorPage = $0 },
                            history: history, layout: Preferences.processInspectorStatistics,

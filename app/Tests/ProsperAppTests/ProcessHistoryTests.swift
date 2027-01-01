@@ -10,13 +10,14 @@ import XCTest
 /// #3128: a made-up process with every number. `nil` rates: a first reading.
 private func made(_ pid: Int32 = 7, start: Int = 10, name: String = "tool", user: UInt32 = geteuid(), state: ProcessState = .running, cpu: Double? = 0.5,
                   system: Double? = 0.1, memory: UInt64 = 40 << 20, peak: UInt64 = 60 << 20, read: Double = 0, write: Double = 0,
-                  isRefused: Bool = false, age: Double? = 100, gpu: ProcessAnswer<ProcessGPU> = .notAsked) -> ProcessRow {
+                  isRefused: Bool = false, age: Double? = 100, gpu: ProcessAnswer<ProcessGPU> = .notAsked,
+                  network: ProcessRowNetwork = .notAsked) -> ProcessRow {
     ProcessRow(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0), parentPID: 1, userID: user, user: "example", state: state, nice: 0,
                name: name, path: "/opt/example/\(name)",
                numbers: isRefused ? nil : ProcessNumbers(cpuSeconds: 50, memory: memory, diskRead: 3 << 20, diskWritten: 1 << 20, systemSeconds: 10, peakMemory: peak,
                                                          residentMemory: 30 << 20, energy: 7_200, fastSeconds: 20, cycles: 9_000_000),
                rates: isRefused ? nil : cpu.map { ProcessRates(cpu: $0, diskRead: read, diskWritten: write, cpuSystem: system, wakeups: 3, memoryChange: 0, power: 0.2, instructionsPerCycle: 0) },
-               age: age, gpu: gpu)
+               age: age, gpu: gpu, network: network)
 }
 private func at(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_000_000 + seconds) }
 
@@ -198,7 +199,7 @@ final class ProcessStatisticsTests: XCTestCase {
         var all = ProcessStatistics()
         XCTAssertTrue(all.isEmpty)
         XCTAssertTrue(all.lines([]).allSatisfy { $0.value == nil && $0.why == ProcessColumnSpec.tooEarly })
-        all.take(made(cpu: 0, system: 0, gpu: .given(.unused)))
+        all.take(made(cpu: 0, system: 0, gpu: .given(.unused), network: .given(ProcessNetwork(received: 0, sent: 0, rates: FlowRates(received: 0, sent: 0), since: at(0)))))
         all.take(counts(0, files: 0), at: at(0), longest: 5)
         let lines = all.lines([])
         XCTAssertEqual(lines.map(\.id), ProcessStatistic.allCases)
@@ -209,7 +210,7 @@ final class ProcessStatisticsTests: XCTestCase {
         for line in lines where line.id != .switchRate && line.id != .faultRate { XCTAssertTrue(ProcessStatisticColumn.value.text(line) != nil, "\(line.id)") }
 
         var other = ProcessStatistics()
-        other.take(made(user: geteuid() + 1, isRefused: true, age: nil))
+        other.take(made(user: geteuid() + 1, isRefused: true, age: nil, network: .refused))
         other.take(ProcessCounts(task: .refused, files: .refused), at: at(0), longest: 5)
         for line in other.lines([]) where line.id != .nice && line.id.group != .gpu {
             let cell = ProcessStatisticCellContent(line, .value)
@@ -294,13 +295,14 @@ final class ProcessStatisticsTests: XCTestCase {
         }
         let calm = ProcessSample(time: at(0), cpu: 0.4, cpuSystem: 0.1, memory: Double(40 << 20), diskRead: 10, diskWrite: 5)
         let busy = ProcessSample(time: at(0), cpu: 3.4, cpuSystem: 0.4, memory: Double(70 << 20), diskRead: 3e6, diskWrite: 1e6)
-        XCTAssertEqual(edges([calm], made()), ["100%", "60 MB", "1.0 MB/s", "100%"])
-        XCTAssertEqual(edges([busy, calm], made()), ["500%", "70 MB", "5.0 MB/s", "100%"])
-        XCTAssertEqual(edges([busy, calm, calm], made(), width: 4), ["100%", "70 MB", "1.0 MB/s", "100%"], "the visible peak")
-        XCTAssertEqual(edges([], made(isRefused: true)), ["100%", "1 MB", "1.0 MB/s", "100%"])
+        XCTAssertEqual(edges([calm], made()), ["100%", "60 MB", "1.0 MB/s", "1.0 MB/s", "100%"])
+        XCTAssertEqual(edges([busy, calm], made()), ["500%", "70 MB", "5.0 MB/s", "1.0 MB/s", "100%"])
+        XCTAssertEqual(edges([busy, calm, calm], made(), width: 4), ["100%", "70 MB", "1.0 MB/s", "1.0 MB/s", "100%"], "the visible peak")
+        XCTAssertEqual(edges([], made(isRefused: true)), ["100%", "1 MB", "1.0 MB/s", "1.0 MB/s", "100%"])
         XCTAssertEqual(edges([calm], made(), width: -5).first, "100%")
-        let all = ProcessPerformance([calm], newest: 1, row: made(cpu: 0.031, system: 0.01, read: 12_000, write: 3_000, gpu: .given(ProcessGPU(clients: 1, seconds: 2, share: 0.256))))
-        XCTAssertEqual(all.all.map(\.corner), ["3.1%  (system 1.0%, user 2.1%)", "40 MB", "Read 12 KB/s,  write 3 KB/s", "25.6%"])
+        let all = ProcessPerformance([calm], newest: 1, row: made(cpu: 0.031, system: 0.01, read: 12_000, write: 3_000, gpu: .given(ProcessGPU(clients: 1, seconds: 2, share: 0.256)),
+                                                                           network: .given(ProcessNetwork(received: 9, sent: 9, rates: FlowRates(received: 15_000, sent: 4_000), since: at(0)))))
+        XCTAssertEqual(all.all.map(\.corner), ["3.1%  (system 1.0%, user 2.1%)", "40 MB", "Read 12 KB/s,  write 3 KB/s", "Receive 15 KB/s,  send 4 KB/s", "25.6%"])
         XCTAssertEqual(ProcessPerformance([], newest: 0, row: made(user: geteuid() + 1, isRefused: true)).cpu.corner, "Not told: it belongs to example")
     }
 
@@ -395,7 +397,7 @@ final class ProcessPagesTests: XCTestCase {
         XCTAssertEqual(model.live.performance.cpu.samples.count, 512, "full from the first moment")
         await settle(window)
         let graphs = views(ProcessGraphView.self, in: window.contentView)
-        XCTAssertEqual(graphs.map(\.data.title), ["CPU per Core", "Memory", "Disk", "GPU"])
+        XCTAssertEqual(graphs.map(\.data.title), ["CPU per Core", "Memory", "Disk", "Network", "GPU"])
         XCTAssertEqual(graphs.first?.data.samples.count, 512)
         await read(r, [made(cpu: 0.7), made(8)])
         XCTAssertEqual(model.live.performance.cpu.newest, 602)
@@ -553,7 +555,7 @@ final class ProcessPagesTests: XCTestCase {
             (0..<table.numberOfRows).compactMap { (table.item(atRow: $0) as? ProcessStatisticsController.Node).map { $0.statistic?.words.title ?? "# \($0.group.title)" } }
         }
         let usual = titles()
-        XCTAssertEqual(usual.filter { $0.hasPrefix("#") }, ["# CPU", "# GPU", "# Memory", "# Disk", "# Other", "# Energy"])
+        XCTAssertEqual(usual.filter { $0.hasPrefix("#") }, ["# CPU", "# GPU", "# Memory", "# Disk", "# Network", "# Other", "# Energy"])
         XCTAssertEqual(usual.last, "# Energy", "folded as it was kept")
         XCTAssertEqual(Array(usual.prefix(4)), ["# CPU", "CPU per Core", "CPU (user)", "CPU (system)"])
         let rate = try XCTUnwrap(usual.firstIndex(of: "Switches per second"))
@@ -628,9 +630,9 @@ final class ProcessPagesTests: XCTestCase {
                 model.turn(to: .performance)
                 await settle(window)
                 let graphs = views(ProcessGraphView.self, in: window.contentView), heights = graphs.map(\.bounds.height)
-                XCTAssertEqual(graphs.count, 4)
+                XCTAssertEqual(graphs.count, 5)
                 XCTAssertLessThanOrEqual((heights.max() ?? 0) - (heights.min() ?? 0), 1, "\(heights)")
-                XCTAssertGreaterThan(heights.reduce(0, +), (window.contentView?.bounds.height ?? 0) * 0.55, "they fill the page")
+                XCTAssertGreaterThan(heights.reduce(0, +), (window.contentView?.bounds.height ?? 0) * 0.45, "they fill the page, the lines above and between the five aside")
             }
             r.done()
         }

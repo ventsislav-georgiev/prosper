@@ -1,0 +1,30 @@
+{
+ "entry": 3507,
+ "filter": "ProcessNetworkColumnsTests",
+ "mutants": [
+  {"name": "reads-while-no-column-is-shown", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "frame.otherList == nil && columns.contains { $0.spec.reads.contains(.network) }", "new": "frame.otherList == nil",
+   "filter": "ProcessNetworkColumnsTests/testOffAtFirstAndNothingIsReadWithoutAColumn", "expect": "killed"},
+  {"name": "reads-while-covered", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "isStarted && !isStopped && !isCovered && frame.otherList == nil", "new": "isStarted && !isStopped && frame.otherList == nil",
+   "filter": "ProcessNetworkColumnsTests/testCoveredPausedAndClosed", "expect": "killed"},
+  {"name": "the-bytes-of-a-closed-connection-are-lost", "file": "app/Sources/StatsCore/ProcessFlows.swift",
+   "old": "        for (id, more) in gained {", "new": "        for gone in connections where new[gone.key] == nil { programs[gone.value.owner] = nil }\n        for (id, more) in gained {",
+   "filter": "ProcessNetworkColumnsTests/testTheBookCountsFromItsFirstReading", "expect": "killed"},
+  {"name": "the-number-alone-is-the-program", "file": "app/Sources/StatsCore/ProcessFlows.swift",
+   "old": "$0.owner == flow.program.id ? $0 : nil", "new": "$0.owner.pid == flow.program.id.pid ? $0 : nil",
+   "filter": "ProcessNetworkColumnsTests/testTheSameNumberForAnotherProgram", "expect": "killed"},
+  {"name": "unknown-is-0", "file": "app/Sources/StatsCore/ProcessFlows.swift",
+   "old": "guard isCounted else { return .uncounted }", "new": "guard isCounted else { return .given(ProcessNetwork(received: 0, sent: 0, rates: nil, since: .distantPast)) }",
+   "filter": "ProcessNetworkColumnsTests/testReadingsThatSayLess", "expect": "killed"},
+  {"name": "two-readers-at-once", "file": "app/Sources/StatsCore/ProcessFlows.swift",
+   "old": "guard !holders.isEmpty, !isTabOn else { return false }", "new": "guard !holders.isEmpty else { return false }",
+   "filter": "ProcessNetworkColumnsTests/testTheTabAndTheListNeverReadAtOneTime", "expect": "killed"},
+  {"name": "a-count-that-goes-back-counts-nothing", "file": "app/Sources/StatsCore/ProcessFlows.swift",
+   "old": "sent: sent - old.sent) : bytes)", "new": "sent: sent - old.sent) : Bytes())",
+   "filter": "ProcessNetworkColumnsTests/testACountThatGoesBackIsANewStart", "expect": "killed"},
+  {"name": "a-total-without-its-since", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+   "old": "isRate ? nil : row.network.value.map { countedSince($0.since) }", "new": "nil",
+   "filter": "ProcessNetworkColumnsTests/testEachWordForTheUnknown", "expect": "killed"}
+ ]
+}

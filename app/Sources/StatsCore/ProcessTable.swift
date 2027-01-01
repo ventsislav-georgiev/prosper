@@ -113,6 +113,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
     /// #3233: by ProcessArgumentBook, which a reading never waits for.
     public static let arguments = ProcessReads(rawValue: 1_048_576)
     public static let folders = ProcessReads(rawValue: 2_097_152)
+
+    /// #3507: the connections of this person's programs, by ProcessFlowDesk; `ProcessTable.read` does not look at them.
+    public static let network = ProcessReads(rawValue: 4_194_304)
 }
 
 /// What came of a call that is made only when asked for.
@@ -228,6 +231,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public var workingFolder: ProcessDetailAnswer<String>?
     /// #3303: also when the list does not ask for `task`, for the program's own window. nil: macOS tells it, or nobody did.
     package internal(set) var told: ProcessToldTask?
+    public var network = ProcessRowNetwork.notAsked                // #3507
 }
 
 /// #3232: the service that a program is, by its label. `newer`: the program started after the list of services was read.

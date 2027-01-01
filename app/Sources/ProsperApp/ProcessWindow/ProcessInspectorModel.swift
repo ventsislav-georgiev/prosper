@@ -42,6 +42,8 @@ actor ProcessReader {
     private let totals: ProcessTotalsBook?
     /// #3116: nil: the rows come with their GPU, or without.
     private let gpu: ProcessGPUBook?
+    /// #3507: nil: the rows come without their network. It is the windows', and stays when this one closes.
+    private let flows: ProcessFlowDesk?
     /// #3201
     let helper: ProcessHelperBook
     /// #3402: nil: no name of a team is read.
@@ -49,8 +51,8 @@ actor ProcessReader {
 
     init(source: Source? = nil, table: ProcessTable = ProcessTable(), helper: ProcessHelperSource = .none,
          facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
-         totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil, makers: ProcessMakerStore? = nil) {
-        self.makers = makers
+         totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil, flows: ProcessFlowDesk? = nil, makers: ProcessMakerStore? = nil) {
+        (self.makers, self.flows) = (makers, flows)
         self.source = source
         self.table = table
         self.helper = ProcessHelperBook(helper)
@@ -88,6 +90,10 @@ actor ProcessReader {
         guard var rows = read else { return nil }
         let time = Date(), steady = NetworkReader.monotonicSeconds()        // #3133: of the numbers, not of the facts after them
         if let gpu { rows = gpu.fill(rows, reads) }
+        if let flows {
+            flows.keep(rows)
+            if reads.contains(.network) { rows = await ProcessDetailWork.kernel { [rows] in flows.fill(rows) } }
+        }
         // Who belongs together is one of the facts.
         let isGrouped = groups != nil && !reads.isDisjoint(with: .groups)
         if let book {
@@ -278,6 +284,8 @@ final class ProcessInspectorModel: ObservableObject {
     /// #3196: "Collapse All at Start" was on when the window opened, and the first list has not come yet.
     private var isToFold = false
     private let reader: ProcessReader
+    /// #3507: reads for the columns of the network, and for the windows of single programs. nil: nothing is read.
+    let flows: ProcessFlowDesk?
     private let pause: Pause, resting: Pause, highlighting: Pause
     private let keepColours: (Set<ProcessRowKind>) -> Void
     private let keep: (ProcessInterval) -> Void, keepColumns: ([ProcessColumn]) -> Void
@@ -289,6 +297,7 @@ final class ProcessInspectorModel: ObservableObject {
          coalitions: (any CoalitionReader)? = nil,
          totals: ProcessTotalsBook? = nil,
          gpu: ProcessGPUBook? = nil,
+         flows: ProcessFlowDesk? = nil,
          helper: ProcessHelperSource = .none,
          makers: ProcessMakerStore? = nil,
          signals: ProcessSignals = ProcessSignals(apps: .live),
@@ -312,7 +321,8 @@ final class ProcessInspectorModel: ObservableObject {
         choice = ProcessColumnChoice(sets: sets, keep: keepSets)
         (self.notes, self.readArguments) = (notes, readArguments)
         noteLook.notes = notes?.notes ?? ProcessNotes()
-        reader = ProcessReader(source: source, helper: helper, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, makers: makers)
+        reader = ProcessReader(source: source, helper: helper, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, flows: flows, makers: makers)
+        self.flows = flows
         self.makers = makers
         self.keep = keep
         self.columns = columns
@@ -342,6 +352,7 @@ final class ProcessInspectorModel: ObservableObject {
         marking?.cancel()
         reader.close()
         if let naming { makers?.end(naming) }       // #3402
+        flows?.hold(ObjectIdentifier(self), false)
     }
 
     func start() {
@@ -365,6 +376,7 @@ final class ProcessInspectorModel: ObservableObject {
         actions.noteItems = nil
         reader.close()
         followNames()       // #3402: nobody any more
+        followFlows()
         saveWidths()
         (onWidths, keepWidths) = (nil, { _ in })
         (onChange, onColumns, onNew, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil, nil)
@@ -398,6 +410,7 @@ final class ProcessInspectorModel: ObservableObject {
         guard !isStopped else { return }
         refresh.isPaused.toggle()
         if refresh.isPaused { dropMarks() }
+        followFlows()
         announce(refresh.spoken)
         guard !isReading else { return }
         if refresh.isPaused { rest() } else { run() }
@@ -459,6 +472,7 @@ final class ProcessInspectorModel: ObservableObject {
 
     private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast, ProcessNoteLook, ProcessSessionLook?, ProcessServiceLook?, ProcessWindowNews?, ProcessArgumentLook?, Bool, Bool?) {
         followNames()
+        followFlows(isRead: true)
         isReading = true
         begun = now()
         round += 1
@@ -474,6 +488,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// nil reading: the list could not be read; the old rows stay until the next try.
     private func endReading(_ reading: ProcessReader.Reading?, startedWith started: FlatTree, _ searched: RowSearch) -> Next {
         isReading = false
+        defer { followFlows() }
         took = begun.map { $0.duration(to: now()) } ?? .zero
         let query = query
         var came = Set<ProcessIdentity>()
@@ -485,7 +500,7 @@ final class ProcessInspectorModel: ObservableObject {
             noted = isNoted ? reading.noted : noteLook.fill(&last)
             // #3198: an answer that came during the reading, or the column went: these rows, what is known now.
             // #3402: the names of the teams likewise.
-            let isAnswered = reading.sessions == sessionLook?.edition && reading.services == serviceLook?.at && reading.windows == windowLook?.edition
+            let isAnswered = !markPaused() && reading.sessions == sessionLook?.edition && reading.services == serviceLook?.at && reading.windows == windowLook?.edition
                 && reading.arguments == argumentLook?.edition
                 && (!wantsNames || reading.makers == makers?.edition)
             if !isAnswered {
@@ -953,7 +968,40 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// What the next reading has to take: for the shown columns and for the one the rows are sorted by.
     /// #3231: and for the search and the rules.
-    private var reads: ProcessReads { ProcessColumn.reads(columns, sort: tree.sort).union(query.needsSigners ? .signing : []) }
+    private var reads: ProcessReads {
+        let all = ProcessColumn.reads(columns, sort: tree.sort).union(query.needsSigners ? .signing : [])
+        return showsFlows ? all : all.subtracting(.network)
+    }
+
+    // MARK: the network (#3507)
+
+    /// One of its columns is on screen.
+    private var showsFlows: Bool {
+        isStarted && !isStopped && !isCovered && frame.otherList == nil && columns.contains { $0.spec.reads.contains(.network) }
+    }
+    /// `isRead`: for the one reading that is asked for while paused.
+    private func followFlows(isRead: Bool = false) { flows?.hold(ObjectIdentifier(self), showsFlows && (isRead || !refresh.isPaused)) }
+
+    /// Another tab, the cover or the pause. What the last reading did not take is read now.
+    func flowsChanged() {
+        followFlows()
+        guard showsFlows, hasRead else { return }
+        if !refresh.isPaused {
+            if !lastReads.contains(.network) { refreshNow() }
+        } else if markPaused() {
+            reorder()
+        }
+    }
+    /// A number that was never read says so while nothing reads.
+    private func markPaused() -> Bool {
+        guard refresh.isPaused, showsFlows, last.contains(where: { $0.network == .notAsked }) else { return false }
+        for place in last.indices where last[place].network == .notAsked { last[place].network = .paused }
+        return true
+    }
+    /// Since when the three totals count.
+    private func flowsSince(_ column: ProcessColumn) -> String? {
+        [.networkReceived, .networkSent, .networkTotal].contains(column) ? flows?.since.map(ProcessColumnSpec.countedSince) : nil
+    }
 
     /// #3198: who finds the sessions. nil: the column stays empty.
     var sessions: ProcessSessionBook?
@@ -998,7 +1046,7 @@ final class ProcessInspectorModel: ObservableObject {
     func whyEmpty(_ column: ProcessColumn) -> String? { column == .windowTitle && windowBook?.lacksTitles == true ? ProcessWindowList.noTitles : nil }
     /// More about a column, for its header.
     func about(_ column: ProcessColumn) -> String? {
-        let all = [column.spec.about, whyEmpty(column)].compactMap { $0 }
+        let all = [column.spec.about, flowsSince(column), whyEmpty(column)].compactMap { $0 }
         return all.isEmpty ? nil : all.joined(separator: "\n")
     }
 
@@ -1095,6 +1143,7 @@ final class ProcessInspectorModel: ObservableObject {
                 if query.isNeeded { match() }
             }
         }
+        if refresh.isPaused { flowsChanged() } else { followFlows() }       // #3507
         // #3198: what was found for a column that went is not kept.
         if !refresh.isPaused, !lastReads.isSuperset(of: came) || came.contains(.sessions) { refreshNow() }
     }

@@ -196,6 +196,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.facts.bundle = .given(ProcessBundle(name: "App \(k)", version: "\(k).0", identifier: "com.example.\(k)"))
         row.facts.responsible = .given(ProcessResponsible(pid: 50, name: "owner \(k)"))
         row.gpu = .given(ProcessGPU(clients: 1, seconds: Double(k), share: Double(k) / 10))
+        row.network = .given(ProcessNetwork(received: u, sent: u, rates: FlowRates(received: n, sent: n), since: Date(timeIntervalSince1970: 0)))      // #3507
         row.comment = "note \(k)"
         (row.isBackground, row.service) = (k == 1, .label("com.example.\(k)"))
         row.window = .title("Window \(k)", more: 0)
@@ -223,6 +224,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.window = .title("Orders\n\u{202E}2026", more: 2)
         (row.commandLine, row.workingFolder) = (.line("--all \"a b\""), .given("/opt/a\n\u{202E}b"))     // #3233
         row.gpu = .given(ProcessGPU(clients: 2, seconds: 75.5, share: 0.12345))
+        row.network = .given(ProcessNetwork(received: 3 << 20, sent: 2 << 30, rates: FlowRates(received: 2_000_000, sent: 3_000), since: row.id.started))
         row.comment = "Keep\n[this](https://example.com)\u{202E}"
         row.session = ProcessRowSession(name: "api\u{202E}", master: row.id)
         row.group = ProcessGroup(members: 3, memory: Double(70 << 20), membersWithoutMemory: 1, usage: .given(CoalitionUsage()),
@@ -239,6 +241,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .gpu: "12.35%", .gpuTime: "1:15.50", .gpuHistory: "12.35%",
             .memory: "50 MB", .peakMemory: "80 MB", .memoryChange: "\u{2212}5 MB", .residentMemory: "60 MB", .virtualSize: "4.0 GB",
             .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB", .diskTotal: "2.0 GB",
+            .networkReceive: "2.0 MB/s", .networkSend: "3 KB/s", .network: "2.0 MB/s", .networkReceived: "3 MB", .networkSent: "2.0 GB", .networkTotal: "2.0 GB",
             .user: "root", .root: "Yes", .nice: "5", .background: "Yes", .state: "Sleeping",
             .threads: "9", .switches: "250", .faults: "4096", .wakeups: "12", .openFiles: "11",
             .power: "250 mW", .energy: "2.0 Wh", .fastCores: "10.0%", .cycles: "12.35 G", .appCPU: "175%", .appMemory: "70 MB", .appPower: "3.2 W",
@@ -309,6 +312,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
         XCTAssertEqual(calls, [.children, .cpuOfMac, .cpuHistory, .cpu, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
+                               .networkReceive, .networkSend, .network, .networkReceived, .networkSent, .networkTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
                                .signer, .team, .sandboxed, .hardened, .protected, .appName, .version, .bundleID, .responsible, .session, .service, .windowTitle, .arguments, .folder])
     }

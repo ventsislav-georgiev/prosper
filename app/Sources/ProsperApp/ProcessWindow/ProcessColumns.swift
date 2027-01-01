@@ -11,6 +11,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case gpu, gpuTime, gpuHistory
     case memory, memoryHistory, peakMemory, memoryChange, residentMemory, virtualSize
     case disk, diskHistory, diskRead, diskWrite, diskReadTotal, diskWrittenTotal, diskTotal
+    case networkReceive, networkSend, network, networkReceived, networkSent, networkTotal       // #3507
     case user, root, nice, background, state
     case threads, switches, faults, wakeups, openFiles
     case power, energy, fastCores, cycles
@@ -31,6 +32,7 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         switch self {
         case .cpuOfMac, .cpu, .cpuSystem, .cpuProgram, .gpu, .memory, .memoryChange, .residentMemory, .virtualSize,
              .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal, .diskTotal,
+             .networkReceive, .networkSend, .network, .networkReceived, .networkSent, .networkTotal,
              .threads, .switches, .faults, .wakeups, .openFiles, .power, .energy, .cycles: true
         case .name, .pid, .parentPID, .children, .cpuHistory, .cpuAverage, .cpuTime, .gpuTime, .gpuHistory, .memoryHistory, .peakMemory,
              .diskHistory, .user, .root, .nice, .background, .state, .fastCores, .appCPU, .appMemory, .appPower, .started, .age, .path, .comment,
@@ -130,6 +132,20 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             }, group: { all in
                 (all.usage.value?.diskRead).flatMap { read in (all.usage.value?.diskWritten).map { Double(read) + Double($0) } }
             }).saying("What the program has read and what it has written, as one number.")
+
+        // #3507
+        case .networkReceive:
+            return .network("Receive/s", "Receive rate", isRate: true, about: ProcessColumnSpec.aboutReceive) { $0.rates?.received }
+        case .networkSend:
+            return .network("Send/s", "Send rate", isRate: true, about: ProcessColumnSpec.aboutSend) { $0.rates?.sent }
+        case .network:
+            return .network("Network", "Network rate", isRate: true, about: ProcessColumnSpec.aboutNetwork) { $0.rates.map { $0.received + $0.sent } }
+        case .networkReceived:
+            return .network("Received", about: "What the program has received. " + ProcessColumnSpec.aboutCounted) { Double($0.received) }
+        case .networkSent:
+            return .network("Sent", about: "What the program has sent. " + ProcessColumnSpec.aboutCounted) { Double($0.sent) }
+        case .networkTotal:
+            return .network("Net total", "Network total", about: "What the program has received and sent, as one number. " + ProcessColumnSpec.aboutCounted) { $0.total }
 
         case .user:
             return .words("User", width: 130, isUsual: true, text: { $0.user.map(ProcessText.shown) ?? String($0.userID) },
@@ -294,6 +310,25 @@ struct ProcessColumnSpec: Sendable {
         }
     }
 
+    // #3507
+    static let aboutReceive = "What the program receives now: all its TCP and UDP connections together, also those inside this Mac."
+    static let aboutSend = "What the program sends now: all its TCP and UDP connections together, also those inside this Mac."
+    static let aboutNetwork = "What the program receives and sends now, as one number: all its TCP and UDP connections, also those inside this Mac."
+    static let aboutCounted = "Counted since Prosper began to look, not since the program started. A connection that came and went while nobody looked is missing."
+    static let uncounted = "macOS gave the connections without their bytes."
+    static let paused = "Paused. Known when Prosper reads again."
+    @Sendable static func countedSince(_ date: Date) -> String { "Counted since \(date.formatted(date: .abbreviated, time: .shortened))" }
+
+    /// Why there is no number of the network. nil: macOS refuses it.
+    @Sendable static func lackingNetwork(_ row: ProcessRow) -> String? {
+        switch row.network {
+        case .notAsked, .given: tooEarly
+        case .paused: paused
+        case .uncounted: uncounted
+        case .refused: nil
+        }
+    }
+
     @Sendable static func noBundle(_ bundle: ProcessBundle) -> String {
         switch bundle.problem {
         case .noBundle: noApp
@@ -443,6 +478,13 @@ struct ProcessColumnSpec: Sendable {
         return spec
     }
 
+    /// #3507
+    static func network(_ title: String, _ name: String? = nil, isRate: Bool = false, about: String, value: @escaping @Sendable (ProcessNetwork) -> Double?) -> Self {
+        number(title, name, width: isRate ? 100 : 90, isRate: isRate, reads: .network, lacking: lackingNetwork,
+               note: { row in isRate ? nil : row.network.value.map { countedSince($0.since) } },
+               text: isRate ? StatsFormat.rateMenu : StatsFormat.bytes) { $0.network.value.flatMap(value) }.saying(about)
+    }
+
     /// #3201: the root helper told the CPU of this program and nothing of its memory and disk.
     static let lackingUsage: @Sendable (ProcessRow) -> String? = { row in row.numbers.flatMap { $0.memory == nil ? refused : nil } }
 
@@ -518,6 +560,7 @@ struct ProcessColumnSpec: Sendable {
         let isGiven: Bool? = if reads.contains(.files) { row.openFiles.isGiven }
             else if reads.contains(.task) { row.task.isGiven }
             else if reads.contains(.children) { row.children.map { _ in true } }
+            else if reads.contains(.network) { false }
             else if !reads.isDisjoint(with: .facts) { false }       // `lacking` has said everything else; so it has of an app
             else { row.numbers != nil }
         return switch isGiven {

@@ -17,7 +17,9 @@ final class ProcessFeed: @unchecked Sendable {
     var held: Bool { get { lock.withLock { _held } } set { lock.withLock { _held = newValue } } }
     var reads: Int { lock.withLock { _reads } }
     /// #3087: what each reading was told to take, and who answers it in place of `rows`.
-    var asked: [ProcessReads] { lock.withLock { _asked.map { $0.subtracting(.totals).subtracting(.gpu) } } }
+    var asked: [ProcessReads] { lock.withLock { _asked.map { $0.subtracting(.totals).subtracting([.gpu, .network]) } } }
+    /// #3507: and the connections.
+    var askedNetwork: [Bool] { lock.withLock { _asked.map { $0.contains(.network) } } }
     /// #3116: whether it was told to take the GPU.
     var askedGPU: [Bool] { lock.withLock { _asked.map { $0.contains(.gpu) } } }
     /// #3117: and of the numbers of the whole Mac.
@@ -45,14 +47,14 @@ final class ProcessFeed: @unchecked Sendable {
                           highlighting: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) },
                           notes: ProcessNoteStore? = nil,
                           readArguments: @escaping @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments> = { _ in .not(.refused) },
-                          facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil, totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil,
+                          facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil, totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil, flows: ProcessFlowDesk? = nil,
                           helper: ProcessHelperSource = .none, makers: ProcessMakerStore? = nil,
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil },
                                   suspendRefusal: { _ in nil }, setSuspended: { _, _, _ in XCTFail("a signal"); return "a test" },
                                   isSuspended: { _ in nil }, list: { nil })
-        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, helper: helper, makers: makers, signals: signals ?? none,
+        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu, flows: flows, helper: helper, makers: makers, signals: signals ?? none,
                                           interval: interval, keep: keep,
                                           columns: columns, keepColumns: keepColumns, sets: sets, keepSets: keepSets,
                                           notes: notes, readArguments: readArguments, coloursOff: coloursOff, keepColours: keepColours, now: now,

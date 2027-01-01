@@ -73,6 +73,7 @@ struct ProcessStatisticCellContent: Equatable {
             case .below: (text, tone, spoken) = ("\u{25BC} \(shown)", .below, "\(shown), below its average")
             case nil: (text, tone) = (shown, .plain)
             }
+            hint = line.note
         default: (text, tone) = (shown, .dim)
         }
     }

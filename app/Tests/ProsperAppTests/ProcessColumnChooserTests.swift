@@ -274,8 +274,8 @@ final class ProcessColumnChooserTests: XCTestCase {
         XCTAssertEqual(s.feed.said.count, said)
         XCTAssertEqual(all.delegate?.tableView?(all, shouldSelectRow: 0), false, "a heading")
         all.selectRowIndexes([row(all, "Disk write rate")], byExtendingSelection: false)
-        for _ in 0..<4 { all.keyDown(with: try key(125)) }
-        XCTAssertEqual(all.selectedRow, row(all, "Wakeups per second"), "over the heading")
+        for _ in 0..<10 { all.keyDown(with: try key(125)) }        // #3507: the six of the network lie between
+        XCTAssertEqual(all.selectedRow, row(all, "Wakeups per second"), "over the headings")
     }
 
     func testTheOrderByKeysButtonsAndDragging() async throws {

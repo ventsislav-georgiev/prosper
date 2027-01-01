@@ -286,8 +286,8 @@ final class ProcessInspectorWindow {
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var machine = SystemMachine(.current)
     var look: (ProcessIdentity) -> ProcessLook = ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.look
-    lazy var makeModel: () -> ProcessInspectorModel = { [helper = details.helper.source] in
-        let model = ProcessInspectorModel(helper: helper, makers: .live, interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
+    lazy var makeModel: () -> ProcessInspectorModel = { [helper = details.helper.source, flows = details.flows] in
+        let model = ProcessInspectorModel(flows: flows, helper: helper, makers: .live, interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
                               columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 },
                               sets: Preferences.processInspectorColumnSets, keepSets: { Preferences.processInspectorColumnSets = $0 },
                               notes: .live, readArguments: ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.arguments,
@@ -342,7 +342,7 @@ final class ProcessInspectorWindow {
         model.windowBook = windowBook
         model.services = { [weak self] in self?.details.services.book.programs }
         model.alsoReads = { [weak self] in
-            var reads: ProcessReads = self?.details.showsGPU == true ? .gpu : []
+            var reads: ProcessReads = self?.details.showsGPU == true ? [.gpu, .network] : []
             if self?.details.showsSession == true { reads.insert(.sessions) }
             reads.formUnion(self?.small.wanted ?? [])       // #3441
             return reads
