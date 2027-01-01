@@ -10,6 +10,7 @@
 // in the background with the app idle.
 
 import Foundation
+import ProsperEngineKernel
 import Darwin
 import CoreWLAN
 
@@ -80,13 +81,15 @@ public final class NetLinkReader {
         URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
             guard let self else { return }
             defer { self.lock.withLock { self.fetching = false } }
-            guard let data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-            self.lock.withLock {
-                self.publicIP = obj["ip"] as? String
-                self.country = (obj["country"] as? String)?.uppercased()
-            }
+            guard let data, let place = Self.place(data) else { return }
+            self.lock.withLock { (self.publicIP, self.country) = place }
         }.resume()
+    }
+
+    /// The service's answer; nil when it is no object, or nests too deep for this thread's stack (#3610).
+    package static func place(_ data: Data) -> (ip: String?, country: String?)? {
+        guard let obj = JSONDepth.object(data) as? [String: Any] else { return nil }
+        return (obj["ip"] as? String, (obj["country"] as? String)?.uppercased())
     }
 
     /// The hardware MAC of `iface`, formatted aa:bb:cc:dd:ee:ff.

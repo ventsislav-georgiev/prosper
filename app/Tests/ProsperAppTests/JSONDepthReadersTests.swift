@@ -5,6 +5,7 @@ import ProsperControl
 @testable import ProsperDCH
 @testable import ProsperEngine
 import ProsperEngineKernel
+@testable import StatsCore
 import XCTest
 
 /// #3606: what other programs write as JSON (a transcript, X-ray, History, the phone, the model server's requests, dch's
@@ -187,6 +188,7 @@ final class JSONDepthReadersTests: XCTestCase {
         },
         Reader("a translation", #"{"primary":"hola","other":@}"#) { CoreBridge.parseTranslation(words($0)).primary == "hola" },
         Reader("the relay's count", #"{"down_seq":7,"other":@}"#) { ChannelClient.downSeq($0) == 7 },
+        Reader("the public address", #"{"ip":"192.0.2.7","country":"bg","other":@}"#) { NetLinkReader.place($0).map { $0 == ("192.0.2.7", "BG") } == true },
     ]
 
     private static let all = transcript + xray + history + phone + server + answers + pool + others
@@ -447,6 +449,7 @@ final class JSONDepthReadersTests: XCTestCase {
         // #3610: files of other folders by name: none goes around, or as often as its reason allows
         for (path, n) in [
             "ProsperApp/HFModelImporter.swift": 0, "ProsperApp/Extensions/MarketClient.swift": 0, "ProsperApp/CoreBridge.swift": 0,
+            "ProsperApp/ModelFiles.swift": 0, "StatsCore/NetLinkReader.swift": 0,
             "ProsperApp/Licensing/LiveStatusPublisher.swift": 0, "ProsperApp/Licensing/ChannelClient.swift": 0,
             "ProsperWebBlock/PasskeyAnswer.swift": 0,
             "ProsperWebBlock/WebReader.swift": 1,         // main actor; our own script makes the shape, a page only gives texts

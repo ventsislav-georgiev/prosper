@@ -438,7 +438,7 @@ let package = Package(
         // ProsperApp; this is the pure data layer. See .omc/plans/system-stats-modules.md.
         .target(
             name: "StatsCore",
-            dependencies: ["SMCKit"],
+            dependencies: ["SMCKit", "ProsperEngineKernel"],   // the kernel for JSONDepth (#3610)
             linkerSettings: [
                 .linkedFramework("IOKit"),
                 .linkedFramework("Foundation"),

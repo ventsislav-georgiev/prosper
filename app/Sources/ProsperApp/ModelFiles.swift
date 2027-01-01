@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngineKernel
 
 /// Locates and reveals the on-disk model cache used by swift-transformers /
 /// MLXHuggingFace. The Hub download base is `~/.config/prosper/hf` (set via
@@ -59,7 +60,7 @@ enum ModelFiles {
         }
         let index = dir.appendingPathComponent("model.safetensors.index.json")
         if let data = fm.contents(atPath: index.path) {
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let json = JSONDepth.object(data) as? [String: Any],
                   let map = json["weight_map"] as? [String: String], !map.isEmpty
             else { return false }
             return Set(map.values).allSatisfy(present)
