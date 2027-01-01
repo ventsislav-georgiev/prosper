@@ -99,84 +99,82 @@ The tool never pauses what is in `LabBrakes`. Whoever adds a program to Prosper 
 
 `LabCall.mapStart` makes a map of the pointers of the opened program (`PointerMapJob`), never beside a search: whichever comes second is
 refused. `cancel` ends either. The map stays open in the tool (`LabMap`), which also searches it (below): of what is in the map Prosper hears
-numbers only. Its file loses its name as soon as it is open, so it goes with the tool, also in a crash. What a crash leaves before that is taken away at the
-next start, once it is a minute old. Nothing in Prosper asks for a map yet.
+numbers only. Its file has a name in the tool's folder while it is written and loses it as soon as it is open, so then it goes with the tool, also in a
+crash. What a crash leaves before that is taken away at the next start of the tool, once it is a minute old.
 
-## The open file of the map or of the paths (#3614)
+## Saved starts (#3614 to #3618, #3628)
 
-Prosper can hold the file of a saved start open. It never reads that file and never maps it, and of what is in it Prosper hears numbers only.
-One type holds it (`StageFile`): it can look at what the file is, send it and close it, and gives its number to nobody. Only the
-model of the saved starts asks for one (#3617), and no script, no agent and no `ctl` has a way to it.
+A saved start is the map of one run of the program and the address the value had in it. A path that leads to the value in several starts is hardly
+there by chance. `ProcessMemoryToolRestartTests` shows it with a program that is really started again.
 
-Version 17 of the wire. `handMap(address)` and `handPaths` are answered by `handed(size)`, and the open file goes with the first byte of that frame.
-Nothing is made for it, and a map with names that a person gave stays in the tool. Each end looks at the file: open for reading only, a regular file
-of this user without a name, as long as was said, 20 GB at most. Both ends read this pipe with `recvmsg` alone (`StagePipe.receiveLoad`), as a plain
-read leaves a file that came along open in the reader. A file without a message that needs one, a message without its file, two files at once, or
-more than there is room for: all are closed and the pipe has ended. Who sent it is asked before that.
+**Where it lies, and for how long.** Prosper holds the open file (`ProcessLabStarts`, one for each window of the paths). It has no name on the disk, and
+Prosper never reads or maps it: it knows the size, the address and the time. At most 4 starts and 20 GB together. A start is of the program whose path
+macOS gives, never of a name. Saving again in the same run replaces the older one. The starts, and the list of paths found with them, stay when the
+program ends. They are closed with Forget Starts, with the window of Process Lab, when the lab is switched off and when Prosper ends, not with the window
+of the paths.
 
-### A saved start goes back (#3615)
+**Forget Starts** also tells the tool (`letGoStarts`): all starts go there, and the list when it came from an earlier start or a check made it of such a
+one. A list that a search found in the program as it runs stays. What a
+stopped search with starts has left goes too (below).
 
-Version 18 of the wire. `takeStart(number, address, size)` brings such a file to the next tool, the same way round: the open file goes with the
-first byte of the frame. Both ends look at it as above. The tool makes a clone of its own without a name, takes it only when its tables are those of
-a map, and refuses a map with names that a person gave, one of another program (the path of the main program in the file against the one macOS
-loaded here) and an address in no region of it. Another version of the same program is taken, and the answer says so. It reads the tables for that,
-never the pairs. Numbers go from 1 to 16; one that is there already is replaced. All starts together have 20 GB, by the sizes of the files as they
-were checked, and 10 GB stay free on the disk. None is taken while a search for paths runs.
+**Who can ask.** Only the window, by `ProcessLabStartsDoor` and `MemoryStartsTool`, and only while the lab's own program is open. An access that only
+reads gets `onlyReading`. No script, no agent and no `ctl` has a way to any of it.
 
-`pathsStart` names the starts it compares with. An unknown number is refused (`noStart`), and with none it is the search below. The comparison
-(`PointerComparison`) is made in the work of the search, where `cancel` ends it too, never in the call. What it cannot compare is said as news
-(`pathsStopped`) with a reason and the number of that start. `pathsFound` says how many libraries a start does not have and how many it has in
-another version. Once the end of a search is said, no start is held any more, named or not, however it ended; they also go when the program is closed.
-A search that is refused leaves them. No script, no agent and no `ctl` can hand one over.
+### The file on the pipe
 
-### A list of paths goes back, and is checked (#3616)
+`handMap(address)` and `handPaths` are answered by `handed(size)`; `takeStart(number, address, size)` and `takePaths(size)` bring such a file to the next
+tool. The open file goes with the first byte of the frame. A map with names that a person gave stays in the tool. Each end looks at the file: open for
+reading only, a regular file of this user without a name, as long as was said, 20 GB at most. In between one type holds it (`StageFile`), which can look
+at what it is, send it and close it. Both ends read this pipe with `recvmsg` alone (`StagePipe.receiveLoad`), as a plain read leaves a file that came
+along open in the reader. A file without a message that needs one, a message without its file, two files at once, or more than there is room for: all are
+closed and the pipe has ended. Who sent it is asked before that.
 
-Version 19 of the wire. `takePaths(size)` brings the list of an earlier start to the next tool, the same way round and looked at the same way at both
-ends. The tool makes a clone of its own without a name and reads every row of it once. A list of another program is refused (`otherProgram`): the path
-of the main program in the file counts, and when no path of the list starts in the main program, only the same build. The list is then followed in the
-program as it runs now; a library that is not there, or there twice, is missing and gives no address. The list that was there goes only when the new
-one is whole. None is taken while a search for paths or a check runs.
+### Searching with starts
 
-`checkPaths(address)` (`LabCheck`) keeps the paths that lead to that address now, as a new list. It is one of the long jobs and is told as often as the
-map (`checkProgress`), then `pathsChecked` says how many there were and are, and how many libraries are missing or of another version. It never asks at
-a limit. A cancel, too little free space, the end of the program or a fault of the file end it with `checkStopped`, and the list that was there stays.
-An address where nothing can be read is refused (`notInMemory`). No script, no agent and no `ctl` can ask for either.
+To take a start the tool makes a clone of its own without a name and reads its tables, not its pairs. It refuses what is no map, one with names that a person
+gave, one of another program (by the path of the main program) and an address in no region of it. Another version of the program is taken, and the answer
+says so. Numbers go from 1 to 16; one that is there already is replaced. All together have 20 GB, and 10 GB must be free on the disk. None is taken while
+a search for paths or a check runs.
 
-### The saved starts in the app (#3617)
+`pathsStart` names the starts it compares with. An unknown number is refused (`noStart`), and with none it is the plain search below. The comparison
+(`PointerComparison`) is made in the work of the search, where `cancel` ends it too. What cannot be compared is said as news (`pathsStopped`) with a
+reason and, when it is one start's, its number. `pathsFound` says how many libraries a start does not have and how many it has in another version. Once
+the end of a search is said the tool holds no start any more, named or not; they also go when the program is closed. A search that is refused leaves them.
 
-Version 20 of the wire. The app holds the files (`ProcessLabStarts`, one for each window of the paths) and never reads them: what it has is a
-`MemoryStartFile`, which tells its size. At most 4 starts and 20 GB together. They stay when the program ends, and are closed with Forget Starts, with
-the window of Process Lab, when the lab is switched off and when Prosper ends. They never have a name on the disk. A start is of the program whose path
-macOS gives, never of a name. The same start saved twice replaces the older one.
+### Taking a list and checking it
 
-The way to the tool is `MemoryStartsTool`, apart from `MemoryAsk`, and is there only while the lab's own program is open (`ProcessLabStartsDoor`). An
-access that only reads (`owner` is not the lab) gets `onlyReading`. No script, no agent and no `ctl` can ask for any of it.
+`takePaths` puts the list of an earlier start in place of the one that is there, once it is whole; every row of it is read once. A list of another
+program is refused: by the path of the main program, and when no path starts in that, only the same build is taken. `pathsTaken` says whether it is of
+another version. The list is then followed in the program as it runs now; a library that is not there, or there twice, gives no address. None is taken
+while a search for paths or a check runs. A cancel ends a taking too, also one that still waits for its turn.
 
-`letGoStarts` makes the tool forget too: all starts, and the list when it came from one or a check made it of such a list. A list that a search found in
-the program as it runs stays. A cancel ends a taking (`takePaths`) as well, also one that still waits for its turn: each call knows how many cancels
-there were when it came. The list that was there stays then.
+`checkPaths(address)` (`LabCheck`) keeps the paths that lead to that address now, as a new list. `checkProgress` tells how far it is, then `pathsChecked`
+how many there were and are, and how many libraries are missing or of another version. It never asks at a limit. A cancel, too little free space, the end
+of the program or a fault of the file end it with `checkStopped`, and the list that was there stays. An address where nothing can be read is refused
+(`notInMemory`).
 
-**In the window (#3618).** One line between the options and the map (`ProcessLabStartsLine`), 32 high, with what to do next, each saved start with its
+### In the window
+
+One line between the options and the map (`ProcessLabStartsLine`), 32 high, with what to do next, each saved start with its
 time and address, and the buttons; all of it comes from `ProcessLabStarts.line`. Until the first start is saved there is no line, only Save This Start
 beside the map. Cancel ends what runs for the starts and nothing else: the tool has one cancel for whatever runs, so it does not hear of it while a
 search for a value, a look for texts or a map runs there (`runsBesidePaths`). A list that it takes all the same is let go, and the cancel of a check is
 sent once the other one is refused or over. Ways are checked once in each start. While the line waits for the program to start again and can be seen, the
 window of Process Lab reads its list of programs for "Open Again" (`waysWait`), also when that window is covered, and never otherwise. VoiceOver is
-told once how a saving, a search or a check ended, never while the window is hidden. The addresses stay in the window.
+told once how a saving, a search or a check ended, never while the window is hidden.
 
-### A stopped search goes on (#3628)
+### A stopped search goes on
 
-Version 21 of the wire. What a stopped search has not gone through (`PointerPathsRest`) is a few KB in the tool's memory, beside the map and the list,
-and is never written. `pathsFound` says that there is a rest, and how much was done, in thousandths and as a guess. `pathsGoOn` copies the list into a
+What a stopped search has not gone through (`PointerPathsRest`) is in the tool's memory, beside the map and the list: a few KB, and at most a few thousand
+paths that had no room in the list. It is never written. `pathsFound` says that there is a rest, and how much was done, in thousandths and as a guess. `pathsGoOn` copies the list into a
 new file without a name and searches on from there: no path twice and none missing, however often it is stopped. After an end at a limit that limit is
 twice as high. What ends this early (no room, a cancel while it copies, other starts) leaves the old list and the rest as they were.
 
 The rest goes with its map, with the next search, with a list that is taken or checked, and with the program; then the answer is `restGone`. A search
 with saved starts goes on with the same ones, which the app hands over again, for the tool lets go of them at each end; any others give `otherStarts`.
 With Forget Starts the rest of such a search goes as well, for it knows where the value was in each of them, and one that still runs then leaves none
-(`letGoStarts(restToo:)`, #3682); the rest of a search without starts stays. At 2^26 paths there is no rest. In the window Go On stands behind the count while there is one; Search begins anew.
-
-`pathsTaken` also says whether the list is of another version of the program, and the line of the starts tells it.
+(`letGoStarts(restToo:)`, #3682); the rest of a search without starts stays. At 2^26 paths there is no rest. In the window Go On stands behind the
+count while there is one and its starts are all still saved; Search begins anew.
 
 ## The paths in it (#3478)
 
@@ -187,8 +185,7 @@ than 2^26 paths. `cancel` ends it, also while it asks, and what was found stays.
 
 `LabCall.paths` gives a page in this order: the main program first, then fewer steps, then the smaller sum of the offsets. The order is a
 list in the tool, 4 MB for a million paths and 16 MB more while it is made; the file stays as it is. Each path is followed when the page
-is asked for, with the map's mask, and says where it leads and what is there, or at which step it is broken. Nothing in Prosper asks for
-paths yet.
+is asked for, with the map's mask, and says where it leads and what is there, or at which step it is broken.
 
 ## The texts in the memory (#3514)
 

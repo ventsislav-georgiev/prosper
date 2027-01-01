@@ -1,0 +1,22 @@
+{
+  "entry": 3620,
+  "filter": "ProcessMemoryToolRestartTests",
+  "mutants": [
+    {
+      "name": "the-search-compares-nothing",
+      "file": "app/Sources/ProcessMemoryCore/PointerCompare.swift",
+      "old": "        for number in others.indices where !others[number].leads(",
+      "new": "        for number in others.indices.prefix(0) where !others[number].leads(",
+      "filter": "ProcessMemoryToolRestartTests/testAfterARestartTheKnownWayIsFoundAndOneByChanceIsNot",
+      "expect": "killed"
+    },
+    {
+      "name": "the-check-looks-for-the-old-address",
+      "file": "app/Sources/ProcessMemoryToolCore/LabCheck.swift",
+      "old": "wish = PointerCheckWish(.address(address))",
+      "new": "wish = PointerCheckWish(.address(old.results.target))",
+      "filter": "ProcessMemoryToolRestartTests/testAfterARestartTheKnownWayIsFoundAndOneByChanceIsNot",
+      "expect": "killed"
+    }
+  ]
+}
