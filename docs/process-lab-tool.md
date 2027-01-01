@@ -100,7 +100,12 @@ The tool never pauses what is in `LabBrakes`. Whoever adds a program to Prosper 
 `LabCall.mapStart` makes a map of the pointers of the opened program (`PointerMapJob`), never beside a search: whichever comes second is
 refused. `cancel` ends either. The map stays open in the tool (`LabMap`), which also searches it (below): of what is in the map Prosper hears
 numbers only. Its file has a name in the tool's folder while it is written and loses it as soon as it is open, so then it goes with the tool, also in a
-crash. What a crash leaves before that is taken away at the next start of the tool, once it is a minute old.
+crash. What a crash leaves before that is taken away at the next start of the tool, once it is a minute old. Prosper does the same for the folders of the
+maps and of the paths (`ProcessLabLeft`): at its own start, also while Process Lab is off, and about 70 seconds after each end of the tool.
+
+What was in a file without a name, or in one that was taken away, stays in free blocks of the disk until they are used again; it is not wiped. That holds
+for the maps, the lists and the saved starts, and for the file of a search (`OldValueFile`), which has real values of the program. FileVault is what
+protects those blocks.
 
 ## Saved starts (#3614 to #3618, #3628)
 
@@ -161,7 +166,8 @@ beside the map. Cancel ends what runs for the starts and nothing else: the tool 
 search for a value, a look for texts or a map runs there (`runsBesidePaths`). A list that it takes all the same is let go, and the cancel of a check is
 sent once the other one is refused or over. Ways are checked once in each start. While the line waits for the program to start again and can be seen, the
 window of Process Lab reads its list of programs for "Open Again" (`waysWait`), also when that window is covered, and never otherwise. VoiceOver is
-told once how a saving, a search or a check ended, never while the window is hidden.
+told once how a saving, a search or a check ended, never while the window is hidden. The address of each start stands in the hint of the line and in what
+VoiceOver says of it, as it does on the screen: a program with the Accessibility right can read it there. It is in no log (`PointerMapPrivate`).
 
 ### A stopped search goes on
 

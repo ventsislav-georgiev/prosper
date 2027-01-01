@@ -1,0 +1,27 @@
+{
+  "entry": 3690,
+  "filter": "ProcessLabLeftTests",
+  "mutants": [
+    {"name": "the_folder_of_the_paths_is_left_out", "file": "app/Sources/ProcessMemoryToolCore/LabProgram.swift",
+     "old": "for room in [LabMap.room(settings), LabPaths.room(settings)] {", "new": "for room in [LabMap.room(settings)] {",
+     "expect": "killed", "filter": "ProcessLabLeftTests/testAnOldFileGoesAtTheStartOfProsper"},
+    {"name": "no_later_sweep_after_the_end_of_a_tool", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
+     "old": "            ended()\n            left()\n", "new": "            _ = left\n            ended()\n",
+     "expect": "killed", "filter": "ProcessLabLeftTests/testEachEndOfAToolAsksForTheLaterSweep"},
+    {"name": "the_later_sweep_does_not_wait", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
+     "old": "            await pause(Self.wait)\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabLeftTests/testAYoungFileStaysAndGoesAtTheLaterSweep"},
+    {"name": "the_sweep_at_the_start_sits_behind_the_switch", "file": "app/Sources/ProsperApp/AppDelegate.swift",
+     "old": "        ProcessLabLeft.live.atStart()", "new": "        if processLabExtLive { ProcessLabLeft.live.atStart() }",
+     "expect": "killed", "filter": "ProcessLabLeftTests/testProsperAsksForBothWhateverTheSwitchSays"},
+    {"name": "the_sweep_at_the_start_is_on_the_main_thread", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabTool.swift",
+     "old": "{ Task.detached(priority: .utility) { sweep() } }", "new": "{ Task { @MainActor in sweep() } }",
+     "expect": "killed", "filter": "ProcessLabLeftTests/testAnOldFileGoesAtTheStartOfProsper"},
+    {"name": "prosper_looks_in_a_folder_of_its_own", "file": "app/Sources/ProcessMemoryToolAppSide/MemoryToolStart.swift",
+     "old": "{ LabProgram.folder }", "new": "{ URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent(LabProgram.folder.lastPathComponent, isDirectory: true) }",
+     "expect": "killed", "filter": "ProcessLabLeftTests/testProsperAndTheToolHaveTheSameFolder"},
+    {"name": "a_start_tells_its_address", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabStarts.swift",
+     "old": "struct Start: PointerMapPrivate {", "new": "struct Start {",
+     "expect": "killed", "filter": "ProcessLabLeftTests/testNoAddressOfASavedStartGetsIntoAText"}
+  ]
+}

@@ -14,6 +14,10 @@ struct ProcessLabToolCalls: Sendable {
     /// Whether the program runs in one of Prosper's sessions. Only with `none` the tool opens anything.
     var session: @MainActor @Sendable (ProcessIdentity) async -> MemoryToolStart.Session = { await ProcessLabToolCalls.session(of: $0, .live()) }
 
+    /// #3690: after each end of a tool, on any thread. Nothing by itself, so that a test never comes to the real folder.
+    var left: @Sendable () -> Void = {}
+    static let live = ProcessLabToolCalls(left: { ProcessLabLeft.live.later() })
+
     /// #3210: by the reader of the Process Inspector, also while that one is off.
     @MainActor static func session(of id: ProcessIdentity, _ tools: ProcessSessionBook.Tools) async -> MemoryToolStart.Session {
         switch await tools.place(of: id) {
@@ -36,7 +40,7 @@ struct ProcessLabToolCalls: Sendable {
     }
 
     /// The program is checked twice: at the press, and when the word about the sessions is there, right before the tool is made.
-    @MainActor static func maker(_ calls: ProcessLabToolCalls = ProcessLabToolCalls(), clock: ProcessLabClock = .live, turns: ProcessLabTurns = .shared,
+    @MainActor static func maker(_ calls: ProcessLabToolCalls = .live, clock: ProcessLabClock = .live, turns: ProcessLabTurns = .shared,
                                  program: String = ProcessLabToolCalls.program) -> ProcessLabSession.Maker {
         { choice, news in
             guard calls.check(choice) != nil else { return nil }
@@ -48,7 +52,7 @@ struct ProcessLabToolCalls: Sendable {
 
     /// #3561: the same for the memory windows of the Process Inspector: another tool, started as only reading, and the Inspector gets
     /// no more of it than a `MemoryReading`.
-    @MainActor static func reader(_ calls: ProcessLabToolCalls = ProcessLabToolCalls(), clock: ProcessLabClock = .live, turns: ProcessLabTurns = .shared,
+    @MainActor static func reader(_ calls: ProcessLabToolCalls = .live, clock: ProcessLabClock = .live, turns: ProcessLabTurns = .shared,
                                   program: String = ProcessLabToolCalls.program) -> ProcessMemoryDesk.Maker {
         { choice, news, taken in
             guard calls.check(choice) != nil else { return nil }
@@ -66,8 +70,12 @@ struct ProcessLabToolCalls: Sendable {
 
     /// The one call that makes a tool. Whoever calls says what it may do.
     @MainActor private func tool(_ choice: ProcessLabChoice, _ session: MemoryToolStart.Session, reach: MemoryToolStart.Reach, program: String,
-                                 _ news: @escaping @Sendable (MemoryNews) -> Void, _ gone: @escaping @Sendable () -> Void) -> (any MemoryTool)? {
-        check(choice).map {
+                                 _ news: @escaping @Sendable (MemoryNews) -> Void, _ ended: @escaping @Sendable () -> Void) -> (any MemoryTool)? {
+        let gone: @Sendable () -> Void = { [left] in
+            ended()
+            left()
+        }
+        return check(choice).map {
             MemoryToolStart.make(pid: choice.id.pid, $0, path: choice.path, asker: "Prosper", session: session, reach: reach, program: program, news, gone: gone)
         }
     }
@@ -75,6 +83,33 @@ struct ProcessLabToolCalls: Sendable {
     static var program: String { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/ProsperMemoryTool").path }
     /// #3210: whether this Prosper has it. Asked by ProcessLabGate.isOffered alone.
     static func isThere(_ program: String = ProcessLabToolCalls.program) -> Bool { FileManager.default.isExecutableFile(atPath: program) }
+}
+
+/// #3690: what a crash of the tool leaves in its folder, a map or a list of ways, goes with Prosper too, whether Process Lab is on or not. Never on
+/// the main thread. Each of the two gives its work back, for the rows.
+struct ProcessLabLeft: Sendable {
+    /// Seconds from the end of a tool. A file that is younger than a minute stays at a sweep: another tool may be about to open it.
+    static let wait = 70.0
+    static let live = ProcessLabLeft()
+
+    var folder: @Sendable () -> URL = MemoryToolStart.folder
+    var now: @Sendable () -> Date = { Date() }
+    var pause: @Sendable (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+
+    /// At the start of Prosper.
+    @discardableResult
+    func atStart() -> Task<Void, Never> { Task.detached(priority: .utility) { sweep() } }
+
+    /// Once more when what the tool left at its end is old enough.
+    @discardableResult
+    func later() -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
+            await pause(Self.wait)
+            sweep()
+        }
+    }
+
+    private func sweep() { MemoryToolStart.sweep(folder(), now: now()) }
 }
 
 /// #3210: the tool until there is one: it asks where the program stands in the sessions, waits so long and no longer, and then makes the

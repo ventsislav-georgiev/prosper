@@ -12,7 +12,7 @@ final class ProcessLabStarts: ObservableObject {
     /// Of one window, and bytes of all of them together.
     static let most = 4, mostBytes: UInt64 = 20 << 30
 
-    struct Start {
+    struct Start: PointerMapPrivate {
         let run: ProcessIdentity, at: Date, address: UInt64, file: any MemoryStartFile
         /// What stood in the field.
         let typed: String
@@ -58,8 +58,8 @@ final class ProcessLabStarts: ObservableObject {
         let whyNot: String?
         var hint: String { whyNot ?? act.help }
     }
-    struct Saved: Equatable { let time: String, address: String, spoken: String }
-    struct Line: Equatable {
+    struct Saved: Equatable, PointerMapPrivate { let time: String, address: String, spoken: String }
+    struct Line: Equatable, PointerMapPrivate {
         let state: State, sentence: String, buttons: [Button]
         /// Each saved start, in the order of time.
         let starts: [Saved]

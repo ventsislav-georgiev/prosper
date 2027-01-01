@@ -718,7 +718,7 @@ final class ProcessLabPathsTests: XCTestCase {
             XCTAssertFalse(text.unicodeScalars.reduce(into: (run: 0, most: 0)) { $0.run = $1 == "\u{301}" ? $0.run + 1 : 0; $0.most = max($0.most, $0.run) }.most > 3, "a heap of marks")
         }
         XCTAssertEqual(s.held.window?.title, ProcessLabPathsWindow.title)
-        XCTAssertEqual("\(try XCTUnwrap(model.row(0)))", "ProcessLabPath(2 steps)", "a log would get no more")
+        XCTAssertEqual("\(try XCTUnwrap(model.row(0)))", "ProcessLabPath", "a log would get no more")
     }
 
     /// With the files of the program the segment is known.

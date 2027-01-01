@@ -1,7 +1,8 @@
 import Foundation
 
-/// #3467: the folder of the maps that nobody has asked to keep. A map has a name there only from its last step until it is
-/// open: from then on the open one is all there is of it, and its room on the disk is free when that goes, also in a crash.
+/// #3467: the folder of the maps that nobody has asked to keep. A map has a name there for as long as it is
+/// written and until it is open: from then on the open one is all there is of it, and its room on the disk is free when that goes, also in a crash.
+/// What a crash leaves before that, `sweep` takes away: at the start of the tool, and by Prosper (#3690).
 package struct PointerMapRoom: Sendable {
     package let folder: URL
     package init(folder: URL) { self.folder = folder }

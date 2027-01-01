@@ -3,8 +3,8 @@ import Combine
 import ProcessMemoryCore
 import ProsperCore
 
-/// #3497: one way of the list, as the tool last gave it. Its texts are made for the rows in sight only.
-struct ProcessLabPath: Equatable, Sendable {
+/// #3497: one way of the list, as the tool last gave it: places and values of another program. Its texts are made for the rows in sight only.
+struct ProcessLabPath: Equatable, Sendable, PointerMapPrivate {
     let library: MemoryPathsLibrary, distance: UInt64, offsets: [Int64], now: MemoryPath.Now
 
     init?(_ row: MemoryPath, _ libraries: [MemoryPathsLibrary]) {
@@ -21,8 +21,6 @@ struct ProcessLabPath: Equatable, Sendable {
         return KeptContent(data: KeptData(place: place, kind: .number(type), show: .usual, path: path))
     }
 }
-// Places and values of another program.
-extension ProcessLabPath: SizesOnly { var sizes: String { "\(offsets.count) steps" } }
 
 /// #3497: the ways to an address: makes the map of pointers when there is none, searches it, and shows what was found. The map and the
 /// ways lie in the tool; here are the rows in sight and those near them. Addresses go to the window and the clipboard only.

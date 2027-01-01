@@ -239,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessMenuBar.openSmall = { ProcessInspectorWindow.shared.small.clicked($0, $1) }
         ProcessMenuBar.shared.extLive = processInspectorExtLive   // #3440: its item in the menu bar, off at first
         ProcessLabGate.shared.isOn = processLabExtLive   // #3210: opt-in too
+        ProcessLabLeft.live.atStart()   // #3690: also with the lab off, and in a Prosper without it
 
         // Per-app volume mixer: opt-in, so no status item and no audio taps
         // until the preference is on (the controller re-checks it on reload).

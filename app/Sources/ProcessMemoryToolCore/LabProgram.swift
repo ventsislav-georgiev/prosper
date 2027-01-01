@@ -44,11 +44,17 @@ package struct LabProgram: Sendable {
     static func limitCore(_ set: (Int32, rlimit) -> Int32) -> Bool { set(RLIMIT_CORE, rlimit(rlim_cur: 0, rlim_max: 0)) == 0 }
 
     /// The tool's own, in this person's folder for what is short-lived. Asked of macOS: the tool has no environment.
-    static var folder: URL {
+    package static var folder: URL {
         var path = [CChar](repeating: 0, count: Int(PATH_MAX))
         let isTold = confstr(_CS_DARWIN_USER_TEMP_DIR, &path, path.count) > 0
         let above = isTold ? String(decoding: path.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self) : NSTemporaryDirectory()
         return URL(fileURLWithPath: above, isDirectory: true).appendingPathComponent("eu.illegible.prosper.memory-tool", isDirectory: true)
+    }
+
+    /// #3690: what a crash left in `folder`, as the tool itself does at its start. Prosper does it too: the tool may never start again.
+    package static func sweep(_ folder: URL, now: Date) {
+        let settings = ScanSettings(folder: folder)
+        for room in [LabMap.room(settings), LabPaths.room(settings)] { room.sweep(now: now) }
     }
 }
 

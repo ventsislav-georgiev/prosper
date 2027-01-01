@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 import ProcessMemoryCore
 import ProcessMemoryToolCore
 import ProsperAppBlock
@@ -16,6 +17,11 @@ package enum MemoryToolStart {
         package let unique: UInt64, version: UInt32
         package init(unique: UInt64, version: UInt32) { (self.unique, self.version) = (unique, version) }
     }
+
+    /// #3690: the folder of the tool by the tool's own function. NSTemporaryDirectory could name another one here: Prosper has an environment.
+    @Sendable package static func folder() -> URL { LabProgram.folder }
+    /// Takes away what a crash of the tool left there.
+    package static func sweep(_ folder: URL, now: Date) { LabProgram.sweep(folder, now: now) }
 
     @Sendable package static func numbers(_ pid: Int32) -> Numbers? {
         LabSystem().look(pid).map { Numbers(unique: $0.unique, version: $0.version) }
