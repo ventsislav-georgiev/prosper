@@ -5,7 +5,7 @@ import ProsperEngine
 import ProsperEngineKernel
 
 /// #3354: sessions.say with `host`, and the first message of a session resumed on another Mac: one
-/// `dch --host H --say NAME --json -- TEXT` on the island's one runner, as a spoken message goes (SessionTalkRunner).
+/// `dch --host H --say NAME --say-stdin --json < TEXT` (#3669; an older dch: `--json -- TEXT`) on the island's one runner, as a spoken message goes (SessionTalkRunner).
 /// Before it: the text by the local rule and the remote one, the session by ControlFar.session, its state as its Mac lists
 /// it now. What that Mac does not tell is refused. After it that Mac's dch decides: it types only into an empty composer,
 /// never over a question, and says why not. Its codes are read, its sentences are not passed on.
@@ -36,7 +36,8 @@ extension ControlFar {
         case .refused(let why): throw ControlError(why)
         case .text(let t): text = t
         }
-        guard SessionTalkCard.wired(text) <= SessionTalkCard.farCap else { throw ControlError(tooLong) }
+        // #3669: an older dch here puts the text in its request; a Mac there that needs that form for a longer one is told as too old
+        guard (try? ControlSessions.store())?.pipesSay == true || SessionTalkCard.wired(text) <= SessionTalkCard.farCap else { throw ControlError(tooLong) }
         return text
     }
 
@@ -135,6 +136,26 @@ extension ControlFar {
         default: nil
         }
         return .failure(ControlError(AgentWindowText.named(why, codex: r.agent == .codex), code: code))
+    }
+
+    // MARK: sessions.resume with a model or an effort (#3669)
+
+    static let launchAlone = "model and effort go to another Mac with a resume only without a message: send it with sessions.say and host once it is up"
+    static func launchTaken(_ title: String, _ host: String) -> String {
+        "a session named \(shown(title)) runs on \(shown(host)): model and effort go there only while its name is free"
+    }
+
+    /// The end of such a resume: the name it runs under, or its row's words; `unknown` when none came in time.
+    static func resumed(title: String, host: String, up: ControlSessionsTalk.Once<Resumed>) async throws -> ControlJSON {
+        let sleep = ControlSessionsTalk.sleep, bound = ControlSessionsTalk.resumeBound
+        let timer = Task { @MainActor in await sleep(bound); up.give(nil) }
+        let r = await withCheckedContinuation { up.wait($0) }
+        timer.cancel()
+        guard let r else {
+            return .object(["resumed": .string("unknown"), "note": .string("still resuming on \(shown(host)): sessions.list with host tells")])
+        }
+        guard let name = r.name else { throw ControlError("\(shown(title)) on \(shown(host)): \(OutsideText.shown(r.text, max: 200))") }
+        return .string(OutsideText.shown(name, max: 256))
     }
 
     // MARK: sessions.resume with a message

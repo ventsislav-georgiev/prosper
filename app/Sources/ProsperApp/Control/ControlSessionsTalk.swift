@@ -171,13 +171,16 @@ enum ControlSessionsTalk {
         + "\(Int(AgentIslandController.firstWait)) s after the resume; sessions.wait or sessions.screen tells"
 
     /// sessions.resume (ControlSessions.resume): the change is recorded once the resume runs, whatever the message does.
-    /// Without a message the reply is the name, at once. With one it waits (at most `resumeBound`) for sayFirst:
+    /// Without a message the reply is the name, at once (#3669: with a model or an effort for another Mac, how it ended). With one it waits (at most `resumeBound`) for sayFirst:
     /// {"name", "delivered": true}; a failure throws naming the resume and why; no outcome in time is "unknown".
     static func resume(_ args: [String: ControlJSON], changes: ControlChanges, sender: String? = nil) async throws -> ControlJSON {
         let once = Once<String?>(), up = Once<ControlFar.Resumed>()
         let c = try ControlSessions.resume(args, far: { up.give($0) }) { once.give(.some($0)) }
         changes.record(command: "sessions.resume", change: c, sender: sender)
-        guard ControlSessions.string(args, "message") != nil else { return c.result }
+        guard ControlSessions.string(args, "message") != nil else {
+            guard let host = c.host, !host.isEmpty, args["model"] != nil || args["effort"] != nil else { return c.result }
+            return try await ControlFar.resumed(title: c.target ?? "", host: host, up: up)   // #3669
+        }
         if let host = c.host, !host.isEmpty {   // #3354
             return try await ControlFar.firstMessage(try ControlFar.message(args, key: "message"), title: c.target ?? c.object ?? "", host: host, up: up, changes)
         }

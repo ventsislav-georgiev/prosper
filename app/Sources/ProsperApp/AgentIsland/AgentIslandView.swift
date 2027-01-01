@@ -650,6 +650,14 @@ final class AgentIslandStore: ObservableObject {
         shim.map { _ in DchCommand.Gate.refused(AgentIsland.shimRefusal) } ?? DchCommand.gate(controlDch, masters: [], minimum: AgentIsland.launchFlagsMinimum)
     }
 
+    /// #3669: 1.320.0: Resume of another Mac's record takes them too.
+    var launchFarGate: DchCommand.Gate {
+        shim.map { _ in DchCommand.Gate.refused(AgentIsland.shimRefusal) } ?? DchCommand.gate(controlDch, masters: [], minimum: DchSay.minimumDch)
+    }
+
+    /// #3669: a message goes to the dch here on its stdin.
+    var pipesSay: Bool { shim == nil && controlDch.map { DchCommand.isAtLeast($0.version, DchSay.minimumDch) } ?? false }
+
     /// #669: Resume (no message)'s gate, 1.27.0; refused, its controls do not show (Resume stays).
     var reviveNoMessageGate: DchCommand.Gate {
         shimGate("revive") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.reviveNoMessageMinimum)

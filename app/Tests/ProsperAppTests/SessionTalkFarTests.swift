@@ -338,6 +338,8 @@ final class SessionTalkFarTests: XCTestCase {
         XCTAssertEqual(try card("tell api to \(long)x").refusal, SessionTalkCard.farLongText)
         here("web")
         XCTAssertTrue(try card("tell web to \(long)x").refusal == nil, "this Mac takes it")
+        controller.store?.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 320, 0])
+        XCTAssertTrue(try card("tell api to \(long)x").refusal == nil, "#3669: on its stdin")
     }
 
     func testADchShimHereSpeaksForThisMacOnly() throws {

@@ -29,7 +29,10 @@ package enum DCHControlSessions {
     /// #2786: sessions.restart's and sessions.resume's optional model and effort (sessions.resume is registered by the app).
     package static let launchModel = ControlArg(type: "string", summary: "the model Claude relaunches on, an alias or a full id (opus, claude-opus-5-6); when absent the conversation keeps its model")
     package static let launchEffort = ControlArg(type: "string", allowed: effortLevels, summary: "the effort Claude relaunches at; when absent the effort it last ran at stays")
-    package static let launchNote = "The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.296.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
+    package static let launchNote = launchWords + " They need dch 1.296.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
+    /// #3669: sessions.resume's: another Mac's record takes them too.
+    package static let launchResumeNote = launchWords + " They need dch 1.296.0 or later and a Claude Code record; otherwise the call is refused and nothing runs. A record of another Mac takes them without a message, while no session there has its name and with dch 1.320.0 or later here and there; the call then waits (up to 60 s) for how the resume ended: the name, an error, or {resumed: \"unknown\", note}."
+    private static let launchWords = "The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again."
 
     /// The commands, each once, through `port`. Names, summaries, args and `mutates` moved as text from
     /// ControlRegistry.registerSessions and registerSessionsTalk (PA:Control; Fixtures/ctl-describe.json pins them).
@@ -60,7 +63,7 @@ package enum DCHControlSessions {
                                   args: [:], mutates: false) { _, _ in try port.history() })
         // #1875: awaited (reply(to:) calls runAsync); the record is made here once delivered or unknown, with the sender.
         // #3354: with host ControlFar.say.
-        r.register(hosted(ControlCommand(name: "sessions.say", summary: "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo). A refusal can carry code: working, blocked (a question waits for the person), relaunching, busy or not_in_front. With host, what that Mac does not tell of the session is a refusal too, and a text over 60 KB is refused.", args: [
+        r.register(hosted(ControlCommand(name: "sessions.say", summary: "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo). A refusal can carry code: working, blocked (a question waits for the person), relaunching, busy or not_in_front. With host, what that Mac does not tell of the session is a refusal too, and a text over 60 KB needs dch 1.320.0 or later here and there.", args: [
             "name": name,
             "text": ControlArg(type: "string", required: true, summary: "the message; line breaks and tabs allowed, no other control characters"),
         ], mutates: true, run: { _, _ in throw ControlError("sessions.say waits for its outcome: send it through the control channel") },

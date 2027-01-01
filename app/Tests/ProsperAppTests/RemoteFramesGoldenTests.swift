@@ -564,7 +564,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
 
     /// #838: a server with create off (dch serve without --allow-create; on Prosper only through the
     /// createAllowed seam): no "create" in ops, so 22 and 23 run and pass in both runners, 18 and 24
-    /// (they need create) skip, and no ctl gets as far as choosing a dch.
+    /// (they need create) skip, and no ctl runs a dch; only 58 and 59 (#3669) ask for its version.
     func testCtlFixturesAgainstAServerWithCreateOff() throws {
         let reached = Recorder()
         let off = DchSessionServer(bindHost: { "127.0.0.1" }, port: 0, retryBase: 60, onReady: {},
@@ -579,14 +579,15 @@ final class RemoteFramesGoldenTests: XCTestCase {
         let dir = tempDir("golden-838-fixtures")
         let files = try FileManager.default.contentsOfDirectory(at: try goldenDir(), includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.contains("-ctl-") }
-        XCTAssertEqual(files.count, 20, "17-30, 40, 41, 44-47")
+        XCTAssertEqual(files.count, 23, "17-30, 40, 41, 44-47, 58-60")
         for f in files { try FileManager.default.copyItem(at: f, to: dir.appendingPathComponent(f.lastPathComponent)) }
         let (status, text) = try python([try goldenDir().appendingPathComponent("run.py").path, "127.0.0.1:\(port)",
                                           "--mutating", "--fixtures", dir.path])
         XCTAssertEqual(status, 0, text)
         for id in ["17-ctl-listed-with-proto-1-1", "19-ctl-unlisted-flag-refused", "20-ctl-dash-name-refused",
                    "21-ctl-short-argv-refused", "25-ctl-colon-name-refused", "30-ctl-xray-refused",
-                   "40-ctl-duplicate-argv-refused", "41-ctl-bom-refused"] + Self.createOffOnly {
+                   "40-ctl-duplicate-argv-refused", "41-ctl-bom-refused",
+                   "58-ctl-say-stdin-over-limit", "59-ctl-say-stdin-no-count", "60-ctl-revive-model-dash"] + Self.createOffOnly {
             XCTAssertTrue(text.contains("PASS \(id)"), text)
         }
         for id in ["18-ctl-read-round-trip", "24-ctl-spawn-cwd-missing"] + Self.cancelSet {
@@ -597,7 +598,7 @@ final class RemoteFramesGoldenTests: XCTestCase {
                 with: Data(contentsOf: try goldenDir().appendingPathComponent("\(id).json"))) as? [String: Any])
             XCTAssertNoThrow(try run(fx, port: port), id)
         }
-        XCTAssertEqual(reached.all, [], "every refusal comes before the dch is chosen")
+        XCTAssertEqual(reached.all, [["ctl"], ["ctl"]], "every refusal comes before the dch is chosen, but for 58 and 59: what --say takes is by its version (#3669)")
     }
 
     /// QA #625 INFO-R3-4: a session that keeps drawing and never exits fails fixture 15's

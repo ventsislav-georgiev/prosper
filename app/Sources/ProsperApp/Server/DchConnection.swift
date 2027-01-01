@@ -94,7 +94,7 @@ enum DchFrame {
     static let web: UInt8 = 0x39       // {v, do: list | open | carry | look | act, …} → ok {v, …} | error {message, code}; after carry only data and webEnd
     static let webEnd: UInt8 = 0x3a    // (empty), both directions: no more data from this side
     static let webPicture: UInt8 = 0x3b   // #3519: the answer to a look: WebDevicePicture.payload; "web_look" in ops
-    static let ctlStdin: UInt8 = 0x38   // raw bytes C→S: of the N the last 0x30 said with "stdin" (#3320); "ctl-stdin", "ctl-put", "ctl-tell" in ops
+    static let ctlStdin: UInt8 = 0x38   // raw bytes C→S: of the N the last 0x30 said with "stdin" (#3320); "ctl-stdin", "ctl-say-stdin", "ctl-put", "ctl-tell" in ops
 
     /// QA #606 F1: the requests that change the list. After one, the list frame forks until
     /// the island has caught up (DchWatchHub.changed).
@@ -152,7 +152,8 @@ enum DchFrame {
         var all = ops.filter { (create || $0 != "create" && $0 != DchGroupEdit.op) && (ctl || !$0.hasPrefix("ctl")) && shimOn($0) }
             + ((shim == nil ? reviveNoMessage : shimOn("revive_no_message")) ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
         all += (chat ? ["chat"] : []) + (commands ? ["commands"] : []) + (watch ? ["watch"] : []) + (xray ? ["xray"] : [])
-        all += ctl ? served : []   // #3319: DchCtlOps.servedOps, by the version of the dch ctl runs
+        // #3319: DchCtlOps.servedOps, by the version of the dch ctl runs. #3669: a --revive starts a process, so its op goes with create
+        all += ctl ? served.filter { create || $0 != DchCtl.reviveModelOp } : []
         all += signIn ? [signInOp] : []   // #3254: on the TLS listener only
         all += web ? DchWeb.ops : []   // #3516: only for a device the owner check named
         all += look ? [DchWeb.lookOp] : []   // #3519: only for the iPhone that may look
@@ -1012,10 +1013,11 @@ final class DchConnection: @unchecked Sendable {
         // (dch path, refusal). With xray off --xray is refused before any shape, as dch serve before 1.55.0
         // did (rframe.c:574-576@v1.54.0; 1.55.0+ runs it, ctl_xray, v1.57.0 rframe.c:682-683). The xray probe
         // may take seconds, so an --xray is vetted off this queue, and so is a verb of DchCtl.served (#3319: the same
-        // probe, of the very path it then runs) or a --spawn with --say-stdin (#3320); every other 0x30 here.
-        let probes = argv.first.map { $0 == "--xray" || DchCtl.served[$0] != nil || DchCtl.saysStdin(argv) } ?? false
+        // probe, of the very path it then runs), a --spawn or --say with --say-stdin (#3320, #3669) or a --revive with a model or an effort; every other 0x30 here.
+        let byVersion = DchCtl.saysStdin(argv) || DchCtl.revivesOn(argv) || argv.first.map { DchCtl.served[$0] != nil } ?? false
+        let probes = byVersion || argv.first == "--xray"
         let vet: @Sendable () -> (String?, String?) = {
-            if let verb = argv.first, DchCtl.served[verb] != nil || DchCtl.saysStdin(argv) {
+            if byVersion {
                 let path = ctl.path()
                 if let why = DchCtl.refusal(argv, create: create, dch: path.flatMap { ctl.dch($0) }, stdin: count) ?? cwdWhy { return (nil, why) }
                 return (path, nil)   // never nil here: with no path there is no version, and refusal() refuses that

@@ -86,6 +86,107 @@ final class DchCtlInputTests: XCTestCase {
         XCTAssertEqual(DchCtlInput.room, 1 << 20)
     }
 
+    // MARK: - #3669: a message on --say's stdin, a model and an effort with --revive
+
+    private static let far = [1, 320, 0]
+    private static let said = ["--say", "api", "--say-stdin", "--json"]
+    private static let revived = ["--revive", "docs", "--json", "--model", "opus", "--effort", "high"]
+
+    func testTheTwoFormsPassOnlyFromTheirVersionOn() {
+        let revives = [Self.revived, ["--revive", "docs", "--json", "--model", String(repeating: "m", count: 128)], ["--revive", "docs", "--json", "--effort", "high"]]
+        XCTAssertNil(why(Self.said, 5, dch: Self.far))
+        XCTAssertNil(why(Self.said, 5, create: false, dch: Self.far), "as --say today: not behind create")
+        for argv in revives {
+            XCTAssertNil(why(argv, nil, dch: Self.far), "\(argv)")
+            XCTAssertEqual(why(argv, nil, create: false, dch: Self.far), DchCtl.createOff)
+            XCTAssertEqual(why(argv, 1, dch: Self.far), "--revive takes no stdin")
+        }
+        for dch in [nil, [1, 319, 9]] as [[Int]?] {
+            XCTAssertEqual(why(Self.said, 5, dch: dch), "--say needs -- before its text")
+            XCTAssertEqual(why(Self.revived, nil, dch: dch), "ctl does not allow --model with --revive")
+        }
+        XCTAssertNil(why(["--say", "api", "--json", "--", "--say-stdin"], nil, dch: Self.far), "today's form, its text a word like the flag")
+        XCTAssertNil(why(["--revive", "docs", "--as", "x", "--no-message", "--json"], nil, dch: Self.far), "today's form")
+    }
+
+    func testNothingNearTheTwoFormsPasses() {
+        for argv in [
+            ["--say", "api", "--json", "--say-stdin"], ["--say", "--say-stdin", "api", "--json"], ["--say", "api", "--say-stdin"],
+            ["--say", "api", "--say-stdin", "--say-stdin", "--json"], ["--say", "api", "--say-stdin", "--json", "--json"],
+            ["--say", "api", "web", "--say-stdin", "--json"], ["--say", "api", "--say-stdin", "--json", "--", "x"],
+            ["--say", "api", "--say-stdin", "--json", "x"], ["--say", "--say-stdin", "--json"], ["--say", "", "--say-stdin", "--json"],
+            ["--say", "-k", "--say-stdin", "--json"], ["--say", "--all", "--say-stdin", "--json"], ["--say", "a:b", "--say-stdin", "--json"],
+            ["--say", "a\nb", "--say-stdin", "--json"],
+        ] {
+            for n in [nil, 5] as [Int?] { XCTAssertNotNil(why(argv, n, dch: Self.far), "\(argv)") }
+        }
+        let head = ["--revive", "docs", "--json"]
+        for argv in [
+            ["--revive", "docs", "--model", "opus", "--json"], ["--revive", "--json", "docs", "--model", "opus"],
+            head + ["--effort", "high", "--model", "opus"], head + ["--model", "opus", "--model", "opus"], head + ["--effort", "high", "--effort", "high"],
+            head + ["--json", "--model", "opus"], Self.revived + ["x"], Self.revived + ["--json"], head + ["--model"], head + ["--model", "opus", "--effort"],
+            head + ["--model", "--effort", "high"], head + ["--model", ""], head + ["--model", "-x"], head + ["--effort", "-x"],
+            head + ["--model", "a b"], head + ["--model", "opus\n"], head + ["--model", "é"], head + ["--model", String(repeating: "m", count: 129)],
+            ["--revive", "", "--json", "--model", "opus"], ["--revive", "-k", "--json", "--model", "opus"], ["--revive", "a:b", "--json", "--model", "opus"],
+            ["--revive", "--all", "--json", "--model", "opus"], ["--revive", "docs", "web", "--json", "--model", "opus"],
+            ["--revive", "docs", "--as", "x", "--json", "--model", "opus"], ["--revive", "docs", "--no-message", "--json", "--model", "opus"],
+        ] { XCTAssertNotNil(why(argv, nil, dch: Self.far), "\(argv)") }
+    }
+
+    func testAMessageHasItsLimitAndASpawnsTime() {
+        for n in [1, 262_144] { XCTAssertNil(why(Self.said, n, dch: Self.far), "\(n)") }
+        for n in [nil, 0, -1, 262_145, Int.max] as [Int?] {
+            XCTAssertEqual(why(Self.said, n, dch: Self.far), "--say wants \"stdin\" with 1 to 262144 bytes", "\(n ?? -9)")
+        }
+        XCTAssertEqual(DchCtlOps().timeout(for: Self.said), 660)
+        XCTAssertEqual(DchCtlOps().grace(for: Self.said), 660)
+    }
+
+    func testTheirTwoOpsFollowTheVersionAndCreate() {
+        let both = ["ctl-revive-model", "ctl-say-stdin"]
+        func listed(_ dch: [Int]?, ctl: Bool = true, create: Bool = true) -> [String] {
+            let info = DchFrame.machineInfo(deviceID: "d", hostname: "h", wakeId: nil, create: create, ctl: ctl, served: DchCtl.servedOps(dch))
+            return (info["ops"] as? [String] ?? []).filter(both.contains).sorted()
+        }
+        XCTAssertEqual(listed(Self.far), both)
+        XCTAssertEqual(listed(Self.far, create: false), ["ctl-say-stdin"], "a resume starts a program")
+        XCTAssertEqual(listed(Self.far, ctl: false), [])
+        for dch in [nil, [1, 319, 9]] as [[Int]?] { XCTAssertEqual(listed(dch), []) }
+        XCTAssertTrue(DchCtl.servedOps(Self.far).contains("ctl-stdin"))
+    }
+
+    /// The text goes to the dch's stdin whole, also with a letter cut by the frames, and into no argv and no answer.
+    func testAMessageReachesDchOnItsStdinOnly() throws {
+        let f = try fake(#"printf '%s\n' "$@" > "$D/argv"; "# + Self.copies), r = rig(f.path), text = Data("héy 😀 there".utf8)
+        r.conn.ctl.dch = { _ in Self.far }
+        r.send(Self.ask(Self.said, text.count))
+        for b in text { r.send(Self.bytes(Data([b]))) }
+        XCTAssertTrue(wait { !r.box.finals.isEmpty })
+        XCTAssertEqual(r.box.finals, [Self.ok])
+        XCTAssertEqual(f.data("in-api"), text)
+        XCTAssertEqual(f.text("len-api"), "\(text.count)\n")
+        XCTAssertEqual(f.text("argv"), Self.said.joined(separator: "\n") + "\n")
+        XCTAssertTrue(r.box.all.allSatisfy { $0.range(of: Data("there".utf8)) == nil })
+        r.send(Self.ask(Self.revived, nil))
+        XCTAssertTrue(wait { r.box.finals == [Self.ok, Self.ok] })
+        XCTAssertEqual(f.text("argv"), Self.revived.joined(separator: "\n") + "\n")
+        XCTAssertEqual(f.text("len-docs"), "none\n")
+    }
+
+    func testARefusedMessageOrResumeStartsNothing() throws {
+        for (argv, n, create) in [(Self.said, 262_145, true), (Self.said + ["--json"], 5, true), (Self.revived + ["--json"], nil, true),
+                                  (Self.revived, nil, false)] as [([String], Int?, Bool)] {
+            let f = try fake(), r = rig(f.path)
+            r.conn.ctl.dch = { _ in Self.far }
+            r.conn.createAllowed = { create }
+            r.send(Self.ask(argv, n))
+            XCTAssertTrue(wait { r.box.closes == 1 }, "\(argv)")
+            XCTAssertEqual(r.box.all.count, 1)
+            XCTAssertEqual(r.box.all.first?.first, DchFrame.error)
+            XCTAssertNil(f.pid, "nothing ran")
+        }
+    }
+
     // MARK: - On a connection
 
     private final class Box: @unchecked Sendable {

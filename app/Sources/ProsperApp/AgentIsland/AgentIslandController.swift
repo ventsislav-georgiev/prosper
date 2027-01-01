@@ -3348,9 +3348,7 @@ extension AgentPromptIO {
 
     static func liveSay(_ args: [String], _ env: [String: String]) -> Data {
         let path = DchCommand.dchPath   // on the caller's thread
-        return DchCommand.bounded(sayTimeout) { onPid, onExit in
-            DchCommand.runCapturingBoth(args: args, env: env, path: path, onPid: onPid, onExit: onExit).out
-        } ?? Data()
+        return DchSay.run(args, env: env, path: path, timeout: sayTimeout) ?? Data()   // #3669: the text on its stdin
     }
 }
 

@@ -138,11 +138,11 @@ enum ControlSessions {
 
     /// #2786: why model and effort cannot go to `title`'s relaunch, nil when they can: they are Claude Code's launch flags,
     /// and the dch Prosper calls must know them.
-    static func launchRefusal(_ title: String, codex: Bool, claude: Bool, without: String = "does not run Claude Code",
+    static func launchRefusal(_ title: String, codex: Bool, claude: Bool, without: String = "does not run Claude Code", far: Bool = false,
                               in st: AgentIslandStore) -> String? {
         if codex { return "\(title) runs Codex: model and effort are Claude Code launch flags" }
         guard claude else { return "\(title) \(without): model and effort are Claude Code launch flags" }
-        guard let why = st.launchFlagsGate.refusal else { return nil }
+        guard let why = (far ? st.launchFarGate : st.launchFlagsGate).refusal else { return nil }
         let found = st.shim == nil ? ", found \(st.controlDch.map { DchCommand.versionString($0.version) } ?? "none")" : ""
         return "Not run: model and effort (\(why)\(found))"
     }
@@ -492,7 +492,7 @@ enum ControlSessions {
     /// Mac) or the window's resumeRemote (another Mac). `message`: resumed as Resume (no message), then the New session
     /// first prompt's path (sayFirst: it waits for the revived Claude's prompt); refused for a record that is no agent's. Another Mac's: #3354 below.
     /// #1992: a Codex record too (dch 1.173.0+ revives it with `codex resume`, then types the message like Claude's).
-    /// #3354: a record of another Mac takes a message too, without its model or effort: dch relays neither. `far` gets the end
+    /// #3354: a record of another Mac takes a message too, or (#3669) a model and an effort: a host server takes those only in a resume of nothing else. `far` gets the end
     /// of that resume; the message is the caller's to send then (ControlFar.firstMessage).
     /// No undo: a resume is not reversible. #1877: `said` gets the message's outcome on main, only when one was sent:
     /// nil when delivered, else the error naming the resume (ControlSessionsTalk.resume awaits it).
@@ -519,9 +519,9 @@ enum ControlSessions {
             guard ControlFar.remotes().remoteFollows != false else { throw ControlError(ControlFar.messageNeeds) }
         }
         if !launch.args.isEmpty {   // #2786
-            guard !remote else { throw ControlError("model and effort go only to a session on this Mac: dch sends neither to another Mac with a resume") }
+            guard !remote || message == nil else { throw ControlError(ControlFar.launchAlone) }   // #3669
             if let why = launchRefusal(r.title, codex: AgentIsland.recordRunsCodex(r), claude: AgentIsland.recordResumesClaude(r),
-                                       without: "has no saved Claude Code conversation", in: st) {
+                                       without: "has no saved Claude Code conversation", far: remote, in: st) {
                 throw ControlError(why)
             }
         }
@@ -530,7 +530,8 @@ enum ControlSessions {
         if remote {
             guard let m = model() else { throw ControlError(islandOff) }   // its record came from this model's rows
             guard m.remoteResumeText[r.id] != AgentIsland.resumingText else { throw ControlError(busy) }
-            m.resumeRemote(r, noMessage: message != nil, then: far)
+            guard launch.args.isEmpty || !m.remoteNameTaken(r) else { throw ControlError(ControlFar.launchTaken(r.title, String(r.key.dir.dropFirst()))) }   // #3669
+            m.resumeRemote(r, noMessage: message != nil, launch: launch, then: far)
             // resumeRemote shows its running text only when the job started (busy: nothing ran, nothing shown).
             guard m.remoteResumeText[r.id] == AgentIsland.resumingText else { throw ControlError(busy) }
         } else {
@@ -576,7 +577,7 @@ extension ControlRegistry {
         })
         // #1833: the History rows' Resume (#2738: sessions.history is DCHControlSessions').
         // #1877: awaited (reply(to:) calls runAsync) when it carries a message; ControlSessionsTalk.resume records the change.
-        r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. A message for a record of another Mac goes out once that Mac lists the session as waiting; one that is not out within the 60 s is never sent later, and the error says so. \(DCHControlSessions.launchNote)", args: [
+        r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. A message for a record of another Mac goes out once that Mac lists the session as waiting; one that is not out within the 60 s is never sent later, and the error says so. \(DCHControlSessions.launchResumeNote)", args: [
             "id": ControlArg(type: "string", required: true, summary: "the record's id from sessions.history"),
             "noMessage": ControlArg(type: "boolean", summary: "Resume (no message): dch types no carry-on message"),
             "message": ControlArg(type: "string", summary: "your first message once it is up, instead of dch's (a Claude or Codex session, on this Mac or another)"),

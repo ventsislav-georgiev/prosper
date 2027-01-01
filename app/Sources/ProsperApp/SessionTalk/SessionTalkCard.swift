@@ -69,9 +69,10 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
     let next: Step
 
     /// nil: nobody is left to get it, no visible word, or an order that sends nothing (open).
+    /// #3669: `pipes`: the dch here takes the words on its stdin.
     /// `canStop`: the island's own rule; SessionTalkRunner.card gives the store's, which knows a dch shim too.
     init?(_ order: SessionTalkPhrase.Order, sessions all: [AgentSession], far: [SessionTalkFar] = [], text: String, id: UUID = UUID(),
-          canStop: (AgentSession) -> Bool = AgentIsland.canStop) {
+          pipes: Bool = false, canStop: (AgentSession) -> Bool = AgentIsland.canStop) {
         let said: SessionTalkPhrase.Targets
         switch order {
         case .open: return nil
@@ -124,7 +125,7 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
             // The island's own two limits on what it gives to dch. dch refuses "!" with --all; "all" as names would pass it.
             refusal = words.utf8.count > AgentIsland.messageCap ? AgentIsland.messageTooLongText
                 : AgentWindowDriver.isShell(words) && !one ? AgentIsland.messageShellGroupText
-                : able.contains { $0.mac != nil } && Self.wired(words) > Self.farCap ? Self.farLongText : nil
+                : !pipes && able.contains { $0.mac != nil } && Self.wired(words) > Self.farCap ? Self.farLongText : nil
         } else {
             refusal = nil
         }
@@ -135,6 +136,7 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
     static let dashedText = "Nobody here can get it"
     static let farText = "Nothing can go out now"
     /// #3286: dch sends another Mac a request of at most 64 KiB (its RF_CTRL_MAX), the words as JSON and the names in it.
+    /// #3669: not for a dch here that sends the words on their own (DchSay); an older Mac there then says it is too old.
     static let farCap = 60 * 1024
     static let farLongText = "Message not sent: too long for a session of another Mac"
 

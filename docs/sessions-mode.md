@@ -39,7 +39,7 @@ They work the same way when Agent Island lists them. Everywhere you see one, its
 - `all` means the sessions of this Mac only. The card says **on this Mac** then.
 - A session whose Mac does not answer now is shown, but nothing is sent to it and it is not stopped.
 - A session appears here only when its Mac says that Claude or Codex runs in it.
-- A message to another Mac can be up to about 60 KB long.
+- A message to another Mac can be up to 256 KB long. With a dch older than 1.320.0 on either Mac, up to about 60 KB.
 - Questions and permissions of a session on another Mac are not answered from the launcher.
 
 If the sessions of other Macs are off in the settings of Agent Island, only this Mac is searched and a line says so.

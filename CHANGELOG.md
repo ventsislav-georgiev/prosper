@@ -342,6 +342,9 @@ tag from the now-released section and put it on the new top draft.
   include the files that programs read and write. If you have that switch on already, you find the tab without a new
   question. macOS leaves out some activity when there is a lot of it, so the sums are not
   complete, and it pauses its own background recording of such activity while the tab is in front. (#3676)
+- Messages you send to sessions, here and on your other Macs, no longer show up in the Mac's process list, and can now
+  be up to 256 KB for another Mac too. Resuming a session of another Mac through Prosper's control commands can also
+  set its model and effort. Both need dch 1.320.0 on each Mac; with an older one, messages go as before. (#3669)
 
 ## v2.215.0
 

@@ -1,0 +1,21 @@
+{
+  "id": "58-ctl-say-stdin-over-limit",
+  "about": "ctl --say --say-stdin with one byte more than 262144 announced answers 0x13 and runs nothing, then the FIN (#3669, dch 1.320.0; an older server refuses the form).",
+  "requires_op": "ctl",
+  "steps": [
+    {
+      "send": "30 00000049 7b2261726776223a5b222d2d736179222c22676f6c64656e2d333636392d3538222c222d2d7361792d737464696e222c222d2d6a736f6e225d2c22737464696e223a3236323134357d"
+    },
+    {
+      "expect": {
+        "type": "13",
+        "json": {
+          "message": "string~.+"
+        }
+      }
+    },
+    {
+      "expect_close": true
+    }
+  ]
+}

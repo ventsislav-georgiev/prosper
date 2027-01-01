@@ -123,7 +123,9 @@ package struct DchBackend: SessionBackend {
     package func keys(_ key: AgentSessionKey, _ keys: [String]) -> Bool { run(["--keys", key.name] + keys, dir: key.dir)?.status == 0 }
 
     package func say(_ key: AgentSessionKey, text: String) -> Data? {
-        run(["--say", key.name, "--json", "--", text], dir: key.dir, timeout: DchCommand.sayTimeout)?.out
+        let args = ["--say", key.name, "--json", "--", text]
+        if DchCommand.callStandIn != nil { return run(args, dir: key.dir, timeout: DchCommand.sayTimeout)?.out }
+        return DchSay.run(args, env: DchHere.env(DchCommand.listEnv(dir: key.dir), dir: key.dir, args: args), path: path, timeout: DchCommand.sayTimeout)   // #3669
     }
 
     package func status(_ key: AgentSessionKey) -> String? { run(["--status", key.name], dir: key.dir).map { String(decoding: $0.out, as: UTF8.self) } }

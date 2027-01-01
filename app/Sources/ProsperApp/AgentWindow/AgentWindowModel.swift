@@ -5211,20 +5211,22 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// "Other machines" on the next list, never attached or selected by this.
     /// #3289: `noMessage`: Resume (no message), on its local gate. False: nothing ran.
     /// #3354: `then`: how it ended, once.
+    /// #3669: `launch`: `--model` and `--effort` last, never beside `--as` or `--no-message` (a host server takes no other form).
     @discardableResult
-    func resumeRemote(_ r: DchHistoryRecord, noMessage: Bool = false, then: (@MainActor @Sendable (ControlFar.Resumed) -> Void)? = nil) -> Bool {
+    func resumeRemote(_ r: DchHistoryRecord, noMessage: Bool = false, launch: AgentIsland.ClaudeLaunch = .init(), then: (@MainActor @Sendable (ControlFar.Resumed) -> Void)? = nil) -> Bool {
         guard Self.isRemote(r), let store, case .ok(let dch) = noMessage ? store.reviveNoMessageGate : store.resumeGate
         else { return false }
+        guard launch.args.isEmpty || (!noMessage && store.launchFarGate.isOK && !remoteNameTaken(r)) else { return false }
         let host = String(r.key.dir.dropFirst()), key = r.id, name = r.name
         let live = Set(remoteSessions.filter { $0.host == host }.map(\.name))
         let records = Set(remoteHistory.filter { $0.host == host && $0.record.key != r.key }.map(\.record.name))
         let arg = r.recordArg(exact: true, taken: live.union(records))   // #1340: the argument reviveArgs passes
-        guard AgentSidebar.remoteOK(host), let args = AgentIsland.reviveArgs(r, live: live, records: records, noMessage: noMessage, exact: true)
+        guard AgentSidebar.remoteOK(host), let args = AgentIsland.reviveArgs(r, live: live, records: records, noMessage: noMessage, exact: true, launch: launch)
         else { return false }
         let started = remoteVerb(key, dch, ["--host", host] + args) { [weak self] res in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    let end = self?.remoteResumed(key, name: name, arg: arg, res, noMessage: noMessage)
+                    let end = self?.remoteResumed(key, name: name, arg: arg, res, noMessage: noMessage, launched: !launch.args.isEmpty)
                     then?(end ?? .init(text: "Agent Sessions was closed"))
                 }
             }
@@ -5235,11 +5237,22 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         return true
     }
 
+    /// #3669: a session of its name runs on its Mac, so it comes back under another (`--as`).
+    func remoteNameTaken(_ r: DchHistoryRecord) -> Bool {
+        let host = String(r.key.dir.dropFirst())
+        return AgentIsland.reviveAs(r, live: Set(remoteSessions.filter { $0.host == host }.map(\.name)), records: []) != nil
+    }
+
     /// #1324 (c): the result in the island's words; then the list and History are read again at once.
     @discardableResult
-    func remoteResumed(_ key: AgentSessionKey, name: String, arg: String, _ res: DchActionResult, noMessage: Bool = false) -> ControlFar.Resumed {
+    func remoteResumed(_ key: AgentSessionKey, name: String, arg: String, _ res: DchActionResult, noMessage: Bool = false, launched: Bool = false) -> ControlFar.Resumed {
         let named = DchControlOps.renamed(res, arg, to: name)
-        let text = AgentIsland.rowText(named, name: name, noMessage ? .resumeNoMessage : .resume)
+        // #3669: an older dch or Prosper there; nothing was sent
+        let old = launched && res.status == 6 && !res.stopped && res.dchLine?.contains("does not support --revive --model and --effort") == true
+        let mac = AgentSidebar.shortHost(String(key.dir.dropFirst()))
+        let text = old ? "Not resumed: Prosper or dch on \(mac) is too old"
+            : launched && res.status == 7 && !res.stopped ? "\(mac) did not answer: it is not known whether it resumed. Look at it there."
+            : AgentIsland.rowText(named, name: name, noMessage ? .resumeNoMessage : .resume)
         remoteResumeText[key] = OutsideText.shown(text)   // R1330-s1: the other machine's text
         let up = text.hasPrefix("Resumed"), other = up ? AgentRemoteActions.resumedName(named) : nil
         farResumed(key, as: other)   // #3289

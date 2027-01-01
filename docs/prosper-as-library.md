@@ -202,7 +202,8 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   only while that Mac lists the session's agent as waiting and in front; what it does not tell is a refusal, and no
   answer is `{"delivered": "unknown"}`. `sessions.new` with `host` takes a prompt, images, a model and an effort
   (`AgentRemoteStart`), and `sessions.resume` of another Mac's record takes a message, sent by the same say once the
-  session is listed as waiting; no model or effort there, as dch relays neither with `--revive`.
+  session is listed as waiting, or a model and an effort without a message (#3669, dch 1.320.0 here and there). A message
+  goes to dch on its stdin (`DchSay`), to an older dch here or there as its last argument.
 - **Open to hosts (#2740, step 13 done).** What moved: DCH's commands (`sessions.*`, `history.pin/unpin`, `xray.*`,
   ProsperEngine/Control/DCHControl*.swift, #2736-#2738, #2756, #2758) and the pool's (`pool.*`, `ccpool.*`,
   AgentPoolControl*.swift, #2739) are the engine's, and `Engine.registerControlCommands(into:)` is public: a host

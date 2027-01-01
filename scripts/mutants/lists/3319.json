@@ -26,7 +26,7 @@
   {"name": "shim-judged-by-dchs-version", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlServedTests/testAShimIsJudgedByItsCompatDch",
    "old": "return shim.path == path ? shim.handshake?.compatDch : nil", "new": "return shim.path == path ? shim.handshake?.compatDch : probe(path)", "expect": "killed"},
   {"name": "ops-without-ctl", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "filter": "DchCtlServedTests/testTheHelloListsTheOpsOfTheDchCtlRuns",
-   "old": "all += ctl ? served : []", "new": "all += served", "expect": "killed"},
+   "old": "all += ctl ? served.filter { create || $0 != DchCtl.reviveModelOp } : []", "new": "all += served", "expect": "killed"},
   {"name": "restart-signalled-at-a-server-stop", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlSignalTests/testAServerStopLeavesARestartRunningUnsignalled",
    "old": "            if finish { ended = true; return 0 }\n", "new": "", "expect": "killed"},
   {"name": "cut-restart-killed-at-the-grace", "file": "app/Sources/ProsperApp/Server/DchCtl.swift", "filter": "DchCtlSignalTests/testACutRestartIsNeverSIGKILLed",

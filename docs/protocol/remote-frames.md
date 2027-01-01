@@ -135,6 +135,8 @@ the key `tls` ignores it, as any unknown key.
   without `act`. Still `proto` `"1.1"`.
 - **1.1 amendment, 2027-01-01** (Prosper #3672): a `tap` is pressed only while the page is as in its picture, and the reply `stale` can have `taken`: a new optional key. Still
   `proto` `"1.1"`.
+- **1.1 amendment, 2027-01-02** (Prosper #3669, with dch 1.320.0): `ctl-say-stdin` (`--say --say-stdin`, a message's text as input, in no argv) and `ctl-revive-model`
+  (`--model` and `--effort` with `--revive`). Prosper serves both as `dch serve` 1.320.0, each in one exact form. Still `proto` `"1.1"`: new `ops` names.
 - A minor bump only adds: new optional keys, new frames, new `ops` names. A client ignores
   keys and `ops` it does not know.
 - A major bump breaks. A client that reads a newer major than its own refuses the host
@@ -339,6 +341,8 @@ Prosper's ops and their frames:
 | `ctl-files` | 0x30 with `--read-file` | dch serve 1.309.0+; Prosper with dch 1.309.0 or later (#3319) |
 | `ctl-tail` | 0x30 with `--tail` | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3319) |
 | `ctl-stdin` | 0x30 with `--spawn … --say-stdin --json`, and 0x38 | dch serve 1.308.0+; Prosper with dch 1.308.0 or later (#3320) |
+| `ctl-say-stdin` | 0x30 with `--say <name> --say-stdin --json`, and 0x38 | dch serve 1.320.0+; Prosper with dch 1.320.0 or later (#3669) |
+| `ctl-revive-model` | 0x30 with `--revive <name> --json` and `--model`, `--effort` | dch serve 1.320.0+; Prosper with dch 1.320.0 or later and only with `create` (#3669) |
 | `ctl-put` | 0x30 with `--put-file`, and 0x38 | dch serve 1.310.0+; Prosper with dch 1.310.0 or later (#3320) |
 | `ctl-tell` | 0x30 with `--tell`, and 0x38 | dch serve 1.315.0+; Prosper with dch 1.315.0 or later (#3334) |
 | `ctl-interrupt` | 0x30 with `--interrupt` | dch serve 1.316.0+; Prosper with dch 1.316.0 or later (#3334) |
@@ -681,12 +685,14 @@ appear in any order after the name.
 | `--spawn` | `<name> --say-stdin --json [--] [cmd...]`, `"cwd"` and `"stdin"` | `ctl-stdin`; create gate; 660 s; the new agent's first prompt as input |
 | `--put-file` | `<file name> --json`, and `"stdin"` | `ctl-put`; no session, no host, not behind the create gate; 660 s; the file as input |
 | `--revive` | `<name> [--as <new>] [--no-message] --json` | create gate; never `--all` |
+| `--revive` | `<name> --json` and then `--model <m>`, `--effort <e>` or both | `ctl-revive-model`; create gate; each value one word of 1 to 128 printable ASCII characters, no leading `-`. Prosper takes exactly this order and nothing beside it; `dch serve` takes any order, `--as` and `--no-message` too |
 | `--history` | `--json` | no name |
 | `--ls-json` | nothing | the phone's Agents and Shells tabs; no name, no flag. `dch serve` has it from 1.227.0 (#778); the Mac allows it for older serve too (#2176). Refusals: `unexpected <word> after --ls-json`, `<flag> is not allowed with --ls-json` |
 | `--pin`, `--unpin` | `<name>... --json` | |
 | `--forget` | `<name>... --json` or `--all --json` | never both, never `-f` |
 | `--stop` | `<name>... --json` | no `--all` |
 | `--say` | `<name> --json -- <text...>` | the `--` is required |
+| `--say` | `<name> --say-stdin --json`, and `"stdin"` | `ctl-say-stdin`; 660 s; the message as input. Prosper takes exactly this order; `dch serve` takes the two flags in either one |
 | `--xray` | `<name> --json` | only with `xray` in `ops` (below) |
 | `--xray` | `<name> --ref <text> [--scope session\|project\|all] [--full] [--budget-ms <n>] --json` | NDJSON on 0x31; 60 s (dch's own 10 s cap normally ends it first) |
 | `--xray` | `<name> --follow --json` | streams; no cap, no timeout |
@@ -781,8 +787,8 @@ The rules behind it:
 
 #### A ctl with input (0x38)
 
-Three verbs take bytes: `--tell … - --json` (above), 1 to 12001, `--put-file <file name> --json`, 1 to 33554432 (32 MiB), and `--spawn <name> --say-stdin --json [--]
-[cmd...]`, 1 to 262144. Their 0x30 has `"stdin": N` and exactly N bytes follow in 0x38 frames of at most 64 KiB, in order; a
+Four verbs take bytes: `--tell … - --json` (above), 1 to 12001, `--put-file <file name> --json`, 1 to 33554432 (32 MiB), and `--spawn <name> --say-stdin --json [--]
+[cmd...]` and `--say <name> --say-stdin --json`, 1 to 262144 each. Their 0x30 has `"stdin": N` and exactly N bytes follow in 0x38 frames of at most 64 KiB, in order; a
 client may send them right behind the 0x30. Only a 0x34 may come in between. A client that does not see the verb's op in
 `ops` sends neither `stdin` nor a 0x38. Both servers (`dch serve` 1.310.0,
 serve.c:1690-1780, :2120-2165, :2424-2452; Prosper #3320):
@@ -1349,6 +1355,9 @@ page. Its `sample` is the reply after an agent acted, which needs a page and an 
 
 52 and 53 are of 0x39 (#3516), both `requires_op` `web_blocks`: 52 a `do` nobody knows gets `bad_request` and the close (`off` where the browser
 pane is off), 53 a length of one byte over 64 KiB gets `too_large` and the close.
+
+58-60 are the two forms of dch 1.320.0 (#3669), each `requires_op` `ctl` and each a 0x13 and the FIN with nothing run, also on an older server, which
+refuses the form: 58 `--say <name> --say-stdin --json` with a `stdin` of 262145, 59 the same with none, 60 `--revive <name> --json --model -x`.
 
 15 assumes the session runs a shell (dch's default command) that reads input once it has
 started: it is a smoke check of exit and close. A shell whose rc files discard type-ahead, or

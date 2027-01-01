@@ -259,9 +259,36 @@ enum DchCtl {
     static let sayStdinMax = 262_144    // SAY_IN_MAX
     static let tellMax = 12_001         // TELL_MAX + 1: the text and one LF
 
-    /// --say-stdin among --spawn's flags: before "--" and before its command's first word.
+    /// #3669: serve's "ctl-say-stdin" and "ctl-revive-model": the first dch whose --say takes --say-stdin, and whose
+    /// --revive there takes --model and --effort (rframe.c@v1.320.0).
+    static let farTalkMinDch = [1, 320, 0]
+    static let reviveModelOp = "ctl-revive-model"
+    static func hasFarTalk(_ dch: [Int]?) -> Bool { dch.map { DchCommand.isAtLeast($0, farTalkMinDch) } ?? false }
+
+    /// #3669: exactly `--say <name> --say-stdin --json`. serve takes the two flags in either order; dch sends them in this one.
+    static func sayPiped(_ argv: [String]) -> Bool {
+        argv.count == 4 && argv[0] == "--say" && argv[2] == "--say-stdin" && argv[3] == "--json"
+    }
+
+    /// #3669: exactly `--revive <name> --json`, then `--model <m>`, `--effort <e>` or both, in this order.
+    static func revivesOn(_ argv: [String]) -> Bool {
+        guard argv.count >= 5, argv[0] == "--revive", argv[2] == "--json" else { return false }
+        var rest = argv.dropFirst(3)
+        for flag in ["--model", "--effort"] where rest.first == flag {
+            guard let value = rest.dropFirst().first, modelOK(value) else { return false }
+            rest = rest.dropFirst(2)
+        }
+        return rest.isEmpty
+    }
+
+    /// dch's ctl_model_ok (rframe.c:732-740@v1.320.0): one word of 1 to 128 printable ASCII characters, no leading "-".
+    static func modelOK(_ s: String) -> Bool {
+        (1...128).contains(s.utf8.count) && s.utf8.first != 0x2d && s.utf8.allSatisfy { (0x21...0x7e).contains($0) }
+    }
+
+    /// --say-stdin among --spawn's flags: before "--" and before its command's first word. #3669: or a --say's one form.
     static func saysStdin(_ argv: [String]) -> Bool {
-        argv.first == "--spawn" && argv.dropFirst(2).prefix { isFlag($0) && $0 != "--" }.contains("--say-stdin")
+        sayPiped(argv) || argv.first == "--spawn" && argv.dropFirst(2).prefix { isFlag($0) && $0 != "--" }.contains("--say-stdin")
     }
 
     /// The most bytes `argv` may have on its stdin; nil: it takes none.
@@ -307,7 +334,8 @@ enum DchCtl {
 
     static func servedOps(_ dch: [Int]?) -> [String] {
         guard let dch else { return [] }
-        return Set(served.values.filter { DchCommand.isAtLeast(dch, $0.minDch) }.map(\.op) + (hasSayStdin(dch) ? ["ctl-stdin"] : [])).sorted()
+        return Set(served.values.filter { DchCommand.isAtLeast(dch, $0.minDch) }.map(\.op) + (hasSayStdin(dch) ? ["ctl-stdin"] : [])
+            + (hasFarTalk(dch) ? [reviveModelOp, "ctl-say-stdin"] : [])).sorted()
     }
 
     /// DchCtlOps.dch's body. With a dch shim only its own `compat_dch`, and only for its own path: never dch's version.
@@ -419,7 +447,7 @@ enum DchCtl {
     private static func unlisted(_ w: String, _ verb: String) -> String { "ctl does not allow \(shown(w)) with \(verb)" }
 
     /// nil when `argv` may run, else 0x13's reason. `create`: the create gate. `dch`: the version of the dch it would run
-    /// on, for `served` and --say-stdin (nil: not known, refused). `stdin`: the request's "stdin", nil without one.
+    /// on, for `served`, --say-stdin and a --revive's --model and --effort (nil: not known, refused). `stdin`: the request's "stdin", nil without one.
     static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil, dch: [Int]? = nil, stdin: Int?) -> String? {
         refusal(argv, create: create, xrayDch: xrayDch, dch: dch) ?? stdinRefusal(argv, stdin)
     }
@@ -493,6 +521,7 @@ enum DchCtl {
             }
             return nil
         case .revive:
+            if revivesOn(argv), hasFarTalk(dch) { return nil }   // #3669; any other --model or --effort is unlisted below
             var i = 0
             while i < after.count {
                 switch after[i] {
@@ -506,6 +535,7 @@ enum DchCtl {
             }
             return json(after, verb)
         case .say:
+            if sayPiped(argv), hasFarTalk(dch) { return nil }   // #3669
             let text = after.first == "--json" ? Array(after.dropFirst()) : after
             guard text.first == "--" else { return "--say needs -- before its text" }
             return after.first == "--json" ? nil : "--say needs --json"

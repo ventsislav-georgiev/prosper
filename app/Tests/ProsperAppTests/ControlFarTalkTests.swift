@@ -20,15 +20,17 @@ final class ControlFarTalkTests: XCTestCase {
         var ended: [pid_t] { lock.withLock { _ended } }
         var out: (text: String, status: Int32) { get { lock.withLock { _out } } set { lock.withLock { _out = newValue } } }
         var gate: DispatchSemaphore? { get { lock.withLock { _gate } } set { lock.withLock { _gate = newValue } } }
-        func runner() -> DchActionRunner {
-            DchActionRunner(launch: { path, args, _, _, onPid, onOutput in
-                self.lock.withLock { self._calls.append((path, args)) }
+        private var _texts: [Data?] = []
+        var texts: [Data?] { lock.withLock { _texts } }
+        func runner(_ version: [Int]? = nil) -> DchActionRunner {
+            DchActionRunner(launchInput: { path, args, _, _, stdin, onPid, onOutput, _ in
+                self.lock.withLock { self._calls.append((path, args)); self._texts.append(stdin) }
                 onPid(4242)
                 _ = self.gate?.wait(timeout: .now() + 60)
                 let (text, status) = self.out
                 onOutput(Data(text.utf8))
                 return (status, Data(text.utf8))
-            }, signal: { pid in
+            }, version: { _ in version }, signal: { pid in
                 self.lock.withLock { self._ended.append(pid) }
                 self.gate?.signal()
             })
@@ -122,6 +124,26 @@ final class ControlFarTalkTests: XCTestCase {
         XCTAssertEqual(notices.last?.session, ControlNoticeSession(name: "api", mac: .other("studio.local")))
         XCTAssertTrue(notices.last?.text.title.contains("api on studio") == true, notices.last?.text.title ?? "")
         XCTAssertTrue(notices.last.map { $0.undo == nil } == true)
+    }
+
+    /// #3669: with dch 1.320.0 here a text longer than a request goes out; its Mac too old for it says so, and nothing is sent again.
+    func testALongTextGoesOutOnStdin() async throws {
+        let store = try XCTUnwrap(ControlSessions.islandStore()), runner = proc.runner([1, 320, 0])
+        store.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 320, 0])
+        ControlFar.talk = { (runner, { ["DCH_SOCKET_DIR": $0] }) }
+        let long = String(repeating: "a", count: DchSay.maxBytes)
+        proc.out = (said("ok"), 0)
+        let r = await say(long)
+        XCTAssertEqual(r.result, .object(["delivered": .bool(true)]), r.error ?? "")
+        proc.out = ("dch: studio.local: does not support --say --say-stdin (needs dch serve 1.320.0+)\n", 6)
+        let old = await say(long)
+        XCTAssertEqual(old.error, "api on studio: not delivered: Not sent: Prosper or dch on studio is too old")
+        let form = ["--host", "studio.local", "--say", "api", "--say-stdin", "--json"]
+        XCTAssertEqual(proc.calls.map(\.args), [form, form])
+        XCTAssertTrue(proc.texts == [Data(long.utf8), Data(long.utf8)])
+        let more = await say(long + "a")
+        XCTAssertNotNil(more.error)
+        XCTAssertEqual(proc.calls.count, 2)
     }
 
     func testOnlyAnAgentThatWaitsInFrontIsTypedInto() async {
@@ -416,7 +438,7 @@ final class ControlFarTalkTests: XCTestCase {
         m.ageInterval = 3600
         m.remoteRun = { _, _ in nil }
         m.remoteHistoryRun = { _, _ in
-            Data(#"[{"name":"docs","alias":"","argv":["claude"],"cwd":"/Users/example/docs","ended":1799999500,"end":"stopped","file":"docs","host":"studio.local","stale":false}]"#.utf8)
+            Data(#"[{"name":"docs","alias":"","argv":["claude"],"cwd":"/Users/example/docs","ended":1799999500,"end":"stopped","file":"docs","agent":{"kind":"claude","session_id":"0b7c2f3e-1111-2222-3333-444455556666"},"host":"studio.local","stale":false}]"#.utf8)
         }
         m.remoteFollowVersion = { [1, 319, 0] }
         m.remoteFollowStart = { args, _, data, exit in
@@ -517,8 +539,9 @@ final class ControlFarTalkTests: XCTestCase {
         for (more, error) in [
             (["message": "/clear"], "a message cannot start with / or !: slash commands and shell mode stay with the person"),
             (["message": String(repeating: "a", count: SessionTalkCard.farCap + 1)], ControlFar.tooLong),
-            (["model": "opus"], "model and effort go only to a session on this Mac: dch sends neither to another Mac with a resume"),
-            (["message": "hi", "effort": "high"], "model and effort go only to a session on this Mac: dch sends neither to another Mac with a resume"),
+            (["model": "opus"], "Not run: model and effort (needs dch 1.320.0, found 1.319.0)"),   // #3669
+            (["model": "-x"], "argument 'model': " + (AgentIsland.modelRefusal("-x") ?? "")),
+            (["message": "hi", "effort": "high"], ControlFar.launchAlone),
         ] {
             let r = await resume(more.mapValues { .string($0) })
             XCTAssertEqual(r.error, error)
@@ -539,6 +562,61 @@ final class ControlFarTalkTests: XCTestCase {
         await until { m.remotes.remoteFollows == false }
         let old = await resume()
         XCTAssertEqual(old.error, ControlFar.messageNeeds)
+        XCTAssertEqual(verbs.calls, [])
+    }
+
+    // MARK: #3669: a model and an effort with it
+
+    private static let far = DchCommand.Binary(path: "/fake/dch", version: [1, 320, 0])
+    private static let opus: [String: ControlJSON] = ["model": .string("opus"), "effort": .string("high")]
+
+    func testAResumeThereTakesAModelAndAnEffort() async throws {
+        for (more, words) in [(Self.opus, ["--model", "opus", "--effort", "high"]), (["effort": .string("high")], ["--effort", "high"])] {
+            let (m, _, verbs) = try await history()
+            m.store?.controlDch = Self.far
+            let task = Task { await resume(more) }
+            await until { verbs.done.count == 1 }
+            XCTAssertEqual(verbs.calls, [["--host", "studio.local", "--revive", "docs.json", "--json"] + words])
+            verbs.done[0](Self.revived)
+            let r = await task.value
+            XCTAssertEqual(r.result, .string("docs"), r.error ?? "")
+        }
+        XCTAssertEqual(proc.calls.count, 0, "no message")
+    }
+
+    func testHowSuchAResumeFailsIsTold() async throws {
+        let old = "dch: studio.local: does not support --revive --model and --effort (needs dch serve 1.320.0+)"
+        for (status, line, error) in [(6, old, "Not resumed: Prosper or dch on studio is too old"),
+                                      (7, "dch: studio.local: unreachable", "studio did not answer: it is not known whether it resumed. Look at it there."),
+                                      (4, "dch: studio.local: no", "Resume failed: dch: studio.local: no")] as [(Int32, String, String)] {
+            let (m, _, verbs) = try await history()
+            m.store?.controlDch = Self.far
+            let task = Task { await resume(Self.opus) }
+            await until { verbs.done.count == 1 }
+            verbs.done[0](AgentIsland.actionResult(status: status, output: Data((line + "\n").utf8)))
+            let r = await task.value
+            XCTAssertEqual(r.error, "docs on studio.local: " + error)
+            XCTAssertEqual(verbs.calls.count, 1, "never run again")
+        }
+    }
+
+    func testSuchAResumeWithNoEndInTimeIsUnknown() async throws {
+        let (m, _, verbs) = try await history()
+        m.store?.controlDch = Self.far
+        ControlSessionsTalk.sleep = { _ in }
+        let r = await resume(Self.opus)
+        XCTAssertEqual(field(r, "resumed"), .string("unknown"), r.error ?? "")
+        await until { verbs.done.count == 1 }
+        verbs.done[0](Self.revived)
+    }
+
+    func testAModelDoesNotGoBesideAnotherName() async throws {
+        let (m, child, verbs) = try await history()
+        m.store?.controlDch = Self.far
+        child.send(Self.all(Self.row(), Self.row("docs")) + "\n")
+        await until { m.remotes.remoteSessions.contains { $0.name == "docs" } }
+        let r = await resume(Self.opus)
+        XCTAssertNotNil(r.error)
         XCTAssertEqual(verbs.calls, [])
     }
 

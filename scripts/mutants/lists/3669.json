@@ -1,0 +1,86 @@
+{
+  "entry": 3669,
+  "filter": "DchCtlInputTests|DchSayTests|ControlFarTalkTests",
+  "mutants": [
+    {
+      "name": "a-message-form-with-more-words-passes",
+      "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+      "old": "argv.count == 4 && argv[0] == \"--say\"",
+      "new": "argv.count >= 4 && argv[0] == \"--say\"",
+      "expect": "killed",
+      "filter": "DchCtlInputTests/testNothingNearTheTwoFormsPasses"
+    },
+    {
+      "name": "a-resume-form-with-more-words-passes",
+      "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+      "old": "        return rest.isEmpty\n    }\n\n    /// dch's ctl_model_ok",
+      "new": "        return true\n    }\n\n    /// dch's ctl_model_ok",
+      "expect": "killed",
+      "filter": "DchCtlInputTests/testNothingNearTheTwoFormsPasses"
+    },
+    {
+      "name": "a-model-may-begin-with-a-dash",
+      "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+      "old": " && s.utf8.first != 0x2d && s.utf8.allSatisfy { (0x21",
+      "new": " && s.utf8.allSatisfy { (0x21",
+      "expect": "killed",
+      "filter": "DchCtlInputTests/testNothingNearTheTwoFormsPasses"
+    },
+    {
+      "name": "the-resume-op-without-create",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "served.filter { create || $0 != DchCtl.reviveModelOp }",
+      "new": "served",
+      "expect": "killed",
+      "filter": "DchCtlInputTests/testTheirTwoOpsFollowTheVersionAndCreate"
+    },
+    {
+      "name": "sent-again-after-any-end",
+      "file": "app/Sources/ProsperDCH/DchSay.swift",
+      "old": "status == 6 && String(",
+      "new": "status != 0 && String(",
+      "expect": "killed",
+      "filter": "DchSayTests/testNoOtherEndIsSentAgain"
+    },
+    {
+      "name": "sent-again-after-a-cancel",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "            guard !job.cancelled else { return false }\n            (job.pid",
+      "new": "            (job.pid",
+      "expect": "killed",
+      "filter": "DchSayTests/testACancelledMessageIsNotSentAgain"
+    },
+    {
+      "name": "no-count-beside-the-text",
+      "file": "app/Sources/ProsperDCH/DchSay.swift",
+      "old": "env.merging([\"DCH_STDIN_LEN\": String(stdin.count)]) { $1 }",
+      "new": "env",
+      "expect": "killed",
+      "filter": "DchSayTests/testAMessageGoesOnStdinHereAndThere"
+    },
+    {
+      "name": "a-model-beside-another-name",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": " != nil\n    }\n\n    /// #1324 (c)",
+      "new": " != nil && false\n    }\n\n    /// #1324 (c)",
+      "expect": "killed",
+      "filter": "ControlFarTalkTests/testAModelDoesNotGoBesideAnotherName"
+    },
+    {
+      "name": "sent-again-after-exit-6-without-the-sentence",
+      "file": "app/Sources/ProsperDCH/DchSay.swift",
+      "old": " && String(decoding: out, as: UTF8.self).contains(\"does not support --say --say-stdin\")",
+      "new": "",
+      "expect": "killed",
+      "filter": "DchSayTests/testNoOtherEndIsSentAgain"
+    },
+    {
+      "name": "this-macs-own-message-is-sent-again",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "if call.args.first == \"--host\", DchSay.unsupported(",
+      "new": "if DchSay.unsupported(",
+      "expect": "killed",
+      "filter": "DchSayTests/testNoOtherEndIsSentAgain"
+    }
+  ]
+}

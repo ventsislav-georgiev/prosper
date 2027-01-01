@@ -19,15 +19,15 @@
   {
    "name": "resume_never_waits",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "guard ControlSessions.string(args, \"message\") != nil else { return c.result }",
-   "new": "guard false else { return c.result }",
+   "old": "guard ControlSessions.string(args, \"message\") != nil else {",
+   "new": "guard false else {",
    "expect": "killed"
   },
   {
    "name": "resume_always_waits",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "guard ControlSessions.string(args, \"message\") != nil else { return c.result }",
-   "new": "guard true else { return c.result }",
+   "old": "guard ControlSessions.string(args, \"message\") != nil else {",
+   "new": "guard true else {",
    "expect": "killed"
   },
   {

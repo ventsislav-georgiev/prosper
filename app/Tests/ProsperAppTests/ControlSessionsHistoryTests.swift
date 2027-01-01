@@ -225,9 +225,9 @@ final class ControlSessionsHistoryTests: XCTestCase {
             XCTAssertEqual(ch.result, .string("api")); XCTAssertEqual([ch.session, ch.host], ["api", "host-a"], "#3280: the notice knows the Mac")
             refused(try ControlSessions.resume(args(["id": "host-a:api"])), "api is busy: try again")
             XCTAssertEqual(verbs.calls.count, 1, "running: not run again")
-            for extra in [["model": "opus"], ["effort": "high"]] {   // #2786: dch refuses both for host:name
+            for extra in [["model": "opus"], ["effort": "high"]] {   // #3669: its record names no Claude
                 refused(try ControlSessions.resume(args(["id": "host-a:docs"].merging(extra) { x, _ in x })),
-                        "model and effort go only to a session on this Mac: dch sends neither to another Mac with a resume")
+                        "Docs has no saved Claude Code conversation: model and effort are Claude Code launch flags")
             }
             XCTAssertEqual(verbs.calls.count, 1, "refused: nothing ran")
             verbs.answer = false

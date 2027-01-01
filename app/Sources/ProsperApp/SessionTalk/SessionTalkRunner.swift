@@ -85,7 +85,7 @@ final class SessionTalkRun: ObservableObject, Identifiable {
 /// the runner the island's own Message and Stop use. dch types, queues, skips and gives the reasons.
 /// #3286: for a session of another Mac the same words after `--host H`: one `--stop` for each Mac, and one `--say` for each
 /// session, as dch takes a single name there (rframe.c ctl_argv, "takes one session name").
-/// Nothing here logs, and nothing goes to ctl's change log: the words are an argument of dch's process, as today.
+/// Nothing here logs, and nothing goes to ctl's change log: the words go to dch on its stdin (#3669), an older dch gets them as an argument.
 @MainActor
 final class SessionTalkRunner {
     static let shared = SessionTalkRunner()
@@ -127,7 +127,7 @@ final class SessionTalkRunner {
     /// The card of an order over the sessions now; who can be stopped is the island's own rule. nil: nobody, or the island is off.
     func card(_ order: SessionTalkPhrase.Order, text: String) -> SessionTalkCard? {
         guard let store = controller().store, let sessions else { return nil }
-        return SessionTalkCard(order, sessions: sessions, far: far, text: text, canStop: { store.canStop($0) })
+        return SessionTalkCard(order, sessions: sessions, far: far, text: text, pipes: store.pipesSay, canStop: { store.canStop($0) })
     }
 
     /// `confirmed`: the person took the second step.

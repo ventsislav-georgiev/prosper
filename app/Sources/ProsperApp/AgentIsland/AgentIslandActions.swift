@@ -1875,6 +1875,12 @@ final class DchActionRunner: @unchecked Sendable {
                                       _ onOutput: @escaping @Sendable (Data) -> Void,
                                       _ onExit: @escaping @Sendable () -> Void) -> (status: Int32, out: Data)
 
+    /// #3669: as LaunchExit, plus the child's whole stdin (nil: none, as before): a message's text.
+    typealias LaunchInput = @Sendable (_ path: String, _ args: [String], _ env: [String: String], _ cwd: String?, _ stdin: Data?,
+                                       _ onPid: @escaping @Sendable (pid_t) -> Void,
+                                       _ onOutput: @escaping @Sendable (Data) -> Void,
+                                       _ onExit: @escaping @Sendable () -> Void) -> (status: Int32, out: Data)
+
     private final class Job: @unchecked Sendable {   // touched under `lock` only
         var exited = false   // #1380: the process is reaped: its pid is never signalled again
         var yields = false   // #744: a Stop or Restart, which a Kill may cut through
@@ -1905,14 +1911,14 @@ final class DchActionRunner: @unchecked Sendable {
     private let ceiling: TimeInterval
     private let queuedCeiling: TimeInterval
     private let clock: DchActionClock
-    private let launch: LaunchExit
-    /// #3304: the version of the dch at a path, for a --revive of a name with ":" (DchHere.call).
+    private let launch: LaunchInput
+    /// #3304: the version of the dch at a path, for a --revive of a name with ":" (DchHere.call). #3669: and for a --say (DchSay).
     private let version: @Sendable (String) -> [Int]?
     private let signal: @Sendable (pid_t) -> Void
 
     init(bound: TimeInterval = DchActionRunner.bound, ceiling: TimeInterval = DchActionRunner.ceiling,
          queuedCeiling: TimeInterval = DchActionRunner.queuedCeiling, clock: DchActionClock = .live,
-         launch: Launch? = nil, launchExit: LaunchExit? = nil,
+         launch: Launch? = nil, launchExit: LaunchExit? = nil, launchInput: LaunchInput? = nil,
          version: @escaping @Sendable (String) -> [Int]? = { NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion($0) : nil },
          signal: @escaping @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGTERM) }) {
         self.bound = bound
@@ -1921,14 +1927,17 @@ final class DchActionRunner: @unchecked Sendable {
         self.clock = clock
         self.version = version
         // A `launch` seam never reports an exit: its job is reaped when it returns, as before #1380.
-        if let launchExit {
-            self.launch = launchExit
+        if let launchInput {
+            self.launch = launchInput
+        } else if let launchExit {
+            self.launch = { @Sendable path, args, env, cwd, _, onPid, onOutput, onExit in launchExit(path, args, env, cwd, onPid, onOutput, onExit) }
         } else if let launch {
-            self.launch = { @Sendable path, args, env, cwd, onPid, onOutput, _ in launch(path, args, env, cwd, onPid, onOutput) }
+            self.launch = { @Sendable path, args, env, cwd, _, onPid, onOutput, _ in launch(path, args, env, cwd, onPid, onOutput) }
         } else {
-            self.launch = { @Sendable path, args, env, cwd, onPid, onOutput, onExit in
+            self.launch = { @Sendable path, args, env, cwd, stdin, onPid, onOutput, onExit in
                 let r = DchCommand.runCapturingBoth(args: args, env: env, path: path, merge: true, cwd: cwd,
-                                                    onPid: onPid, onOutput: onOutput, onExit: onExit)
+                                                    onPid: onPid, onOutput: onOutput, onExit: onExit,
+                                                    stdin: stdin, stdinLimit: DchSay.maxBytes)
                 return (r.status, r.out)
             }
         }
@@ -1997,7 +2006,7 @@ final class DchActionRunner: @unchecked Sendable {
             }
             // #3298, #3304: a name with ":" stays on this Mac
             let call = (go ? prepared.args : nil).map { DchHere.call($0, env(), dir: key.dir, version: { version(path) }) }
-            let r = call.map { call in launch(path, call.args, call.env, cwd, { pid in
+            func run(_ args: [String], _ env: [String: String], _ stdin: Data?) -> (status: Int32, out: Data) { launch(path, args, env, cwd, stdin, { pid in
                 // Cancelled before the pid was known: its one SIGTERM goes now.
                 let late = self.lock.withLock { () -> pid_t? in
                     job.pid = pid
@@ -2008,7 +2017,19 @@ final class DchActionRunner: @unchecked Sendable {
                 self.lock.withLock { job.lastOutput = self.clock.now() }
                 queue.add(chunk)
                 lines.add(chunk)
-            }, { self.lock.withLock { job.exited = true } }) } ?? (status: 0, out: Data())
+            }, { self.lock.withLock { job.exited = true } }) }
+            var r = (status: Int32(0), out: Data())
+            if let call, let piped = DchSay.piped(call.args, version: { version(path) }) {   // #3669: a message's text on dch's stdin
+                r = run(piped.args, piped.env(call.env), piped.stdin)
+                // Only exit 6 says that an older dch or Prosper there was sent nothing: then once in today's form, if that takes it.
+                if call.args.first == "--host", DchSay.unsupported(r.status, r.out),
+                   SessionTalkCard.wired(call.args.last ?? "") <= SessionTalkCard.farCap, again(job) {
+                    lines.flush()
+                    r = run(call.args, call.env, nil)
+                }
+            } else if let call {
+                r = run(call.args, call.env, nil)
+            }
             lines.flush()
             var result = AgentIsland.actionResult(status: r.status, output: pre + r.out)
             let (parks, resume) = lock.withLock { () -> (Bool, [@Sendable () -> Void]) in
@@ -2055,6 +2076,15 @@ final class DchActionRunner: @unchecked Sendable {
             self.clock.at(late) { [weak self, limit = self.queuedCeiling] in self?.cancel(job, .ceiling(limit)) }
         }
         return true
+    }
+
+    /// #3669: `job` may run a second process, its first one reaped: false once it was cancelled.
+    private func again(_ job: Job) -> Bool {
+        lock.withLock {
+            guard !job.cancelled else { return false }
+            (job.pid, job.exited, job.lastOutput) = (nil, false, clock.now())
+            return true
+        }
     }
 
     /// #2812: one complete output line: "queued" starts its session's wait, that session's next phase or result ends it.
