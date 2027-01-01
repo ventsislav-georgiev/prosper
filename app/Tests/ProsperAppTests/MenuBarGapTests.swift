@@ -105,8 +105,8 @@ final class MenuBarLiveBarGuardTests: XCTestCase {
     /// cheaper than a debug-build regex over every test line): "shared" for the first, "MenuBarManager" for the second.
     private static func namesAController(_ line: Substring) -> Bool {
         (line.contains("shared")
-            && line.contains(/(StatsController|CalendarBarController|MixerPanelController|MenuBarManager)\s*\.\s*shared\b/))
-            || (line.contains("MenuBar" + "Manager") && line.contains(/\bMenuBarManager\s*\(/))
+            && line.contains(/(StatsController|CalendarBarController|MixerPanelController|MenuBarManager)\s*\.\s*shared\b/.wordBoundaryKind(.simple)))
+            || (line.contains("MenuBar" + "Manager") && line.contains(/\bMenuBarManager\s*\(/.wordBoundaryKind(.simple)))
     }
 
     /// The pre-checked predicate equals the plain regex predicate on each matching form and on near misses.
@@ -119,8 +119,8 @@ final class MenuBarLiveBarGuardTests: XCTestCase {
                        "\(st).\(sh)Foo", "\(st).", sh, "", "let x = 1"]
         for s in samples {
             let line = Substring(s)
-            let plain = line.contains(/(StatsController|CalendarBarController|MixerPanelController|MenuBarManager)\s*\.\s*shared\b/)
-                || line.contains(/\bMenuBarManager\s*\(/)
+            let plain = line.contains(/(StatsController|CalendarBarController|MixerPanelController|MenuBarManager)\s*\.\s*shared\b/.wordBoundaryKind(.simple))
+                || line.contains(/\bMenuBarManager\s*\(/.wordBoundaryKind(.simple))
             XCTAssertEqual(Self.namesAController(line), plain, s)
         }
         XCTAssertTrue(samples.filter { Self.namesAController(Substring($0)) }.count == 6, "six matching forms")
@@ -208,11 +208,11 @@ final class MenuBarLiveBarGuardTests: XCTestCase {
         let real = "let cal = CalendarBar" + "Controller.shared", fake = "let cal = fakeCalendar()"
         var isReal = false, bindings = 0, used = Set<String>()
         for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false) {
-            XCTAssertFalse(line.contains(/\bcal\s*[?!]?\s*\.\s*reload\b/), "reload() after cal: \(line)")
+            XCTAssertFalse(line.contains(/\bcal\s*[?!]?\s*\.\s*reload\b/.wordBoundaryKind(.simple)), "reload() after cal: \(line)")
             if line.contains(real) { isReal = true; bindings += 1; continue }
             if line.contains(fake) { isReal = false; continue }
             guard isReal else { continue }
-            for m in line.matches(of: /\bcal\s*[?!]?\s*\.\s*(\w+)/) { used.insert(String(m.output.1)) }
+            for m in line.matches(of: /\bcal\s*[?!]?\s*\.\s*(\w+)/.wordBoundaryKind(.simple)) { used.insert(String(m.output.1)) }
         }
         XCTAssertEqual(bindings, 2, "the rows that bind the real calendar controller")
         XCTAssertEqual(used, ["popupWindow", "shortcutEffect", "toggleFromShortcut"], "a new member on the real controller")

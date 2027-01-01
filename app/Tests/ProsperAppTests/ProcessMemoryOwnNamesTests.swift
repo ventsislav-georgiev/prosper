@@ -299,7 +299,7 @@ final class ProcessMemoryOwnNamesTests: XCTestCase {
         // A file can have what is refused by hand.
         let entries: [(String, String)] = [("a", "[b]"), ("b", "[c]"), ("c", "[a]"), ("d", "a+1"), ("e", "d+1"), ("fine", "program+1"), ("one", "one")]
         var own = rig.names()
-        try own.open(OwnNamesPart(reading: entries.map { .object(["name": .text($0.0 + "_"), "text": .text($0.1.replacing(/\b[a-e]\b|one/) { $0.0 + "_" })]) }))
+        try own.open(OwnNamesPart(reading: entries.map { .object(["name": .text($0.0 + "_"), "text": .text($0.1.replacing(/\b[a-e]\b|one/.wordBoundaryKind(.simple)) { $0.0 + "_" })]) }))
         own.workOut(with: rig)
         for name in ["a_", "b_", "c_", "one_"] { XCTAssertEqual(own.state(of: name), .nowhere(.circle), name) }
         XCTAssertEqual(own.state(of: "d_"), .nowhere(.needs("a_")))

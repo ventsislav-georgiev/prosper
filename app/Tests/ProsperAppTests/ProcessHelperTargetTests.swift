@@ -88,9 +88,9 @@ final class ProcessHelperTargetTests: XCTestCase {
                 XCTAssertFalse(text.contains(word), "\(name): \(word)")
             }
         }
-        let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller|HelperActCall|HelperActAnswer|HelperJob\w*|HelperPathF\w+)\b/
+        let names = /\b(?:HelperGrants|HelperGrant|HelperAction|HelperPrompt|HelperEyes|HelperCaller|HelperActCall|HelperActAnswer|HelperJob\w*|HelperPathF\w+)\b/.wordBoundaryKind(.simple)
         let dir = Self.appDir.appendingPathComponent("Sources")
-        let run = /\bHelperAct(?:Run|Program|Outcome|Refusal|Done|Told)\b|\b(?:takeActing|leaveActing|actInfo)\b/
+        let run = /\bHelperAct(?:Run|Program|Outcome|Refusal|Done|Told)\b|\b(?:takeActing|leaveActing|actInfo)\b/.wordBoundaryKind(.simple)
         var seen = 0, ends: Set<String> = [], runs: Set<String> = [], closers: Set<String> = []
         for file in try FileManager.default.subpathsOfDirectory(atPath: dir.path) where file.hasSuffix(".swift") || file.hasSuffix(".lua") || file.hasSuffix(".js") {
             guard !file.hasPrefix("ProcessHelperCore/") else { continue }
@@ -106,7 +106,7 @@ final class ProcessHelperTargetTests: XCTestCase {
                 if text.contains(names) { ends.insert(file) }
                 continue
             }
-            XCTAssertFalse(text.contains(names) || text.contains(/\bProcessHelper(?:Acts|Eyes|Acting)\b|\.act\(groups:/), file)
+            XCTAssertFalse(text.contains(names) || text.contains(/\bProcessHelper(?:Acts|Eyes|Acting)\b|\.act\(groups:/.wordBoundaryKind(.simple)), file)
         }
         XCTAssertGreaterThan(seen, 500)
         let wireEnds: Set = ["ProcessHelperAppSide/ProcessHelperClient.swift", "ProcessHelperAppSide/HelperActing.swift"]
@@ -117,7 +117,7 @@ final class ProcessHelperTargetTests: XCTestCase {
         XCTAssertEqual(closers, ["ProsperApp/ProcessWindow/ProcessConnectionClose.swift", "ProsperApp/ProcessWindow/ProcessNetworkTab.swift"], "no command of the control channel, no extension, no notification and no agent")
         XCTAssertTrue(try XCTUnwrap(files["HelperGrants.swift"]).contains(names), "control")
         let wire = try XCTUnwrap(files["ProcessHelperProtocol.swift"])
-        XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/).map { String($0.1) }, ["helperInfo", "ask", "setReads", "act"])
+        XCTAssertEqual(wire.matches(of: /\bfunc (\w+)/.wordBoundaryKind(.simple)).map { String($0.1) }, ["helperInfo", "ask", "setReads", "act"])
         XCTAssertEqual(HelperAction.group, 2)
     }
 
@@ -125,7 +125,7 @@ final class ProcessHelperTargetTests: XCTestCase {
     func testTheLogTakesNoText() throws {
         let log = try XCTUnwrap(try sources().first { $0.name == "HelperLog.swift" }).text
         let code = log.split(separator: "\n").filter { !$0.drop { $0 == " " }.hasPrefix("//") }.joined(separator: "\n")
-        XCTAssertEqual(code.matches(of: /\b(?:String|Substring|Character|Data|Any|Error|URL|StaticString|CustomStringConvertible)\b/).count, 1)
+        XCTAssertEqual(code.matches(of: /\b(?:String|Substring|Character|Data|Any|Error|URL|StaticString|CustomStringConvertible)\b/.wordBoundaryKind(.simple)).count, 1)
         XCTAssertTrue(code.contains("var text: String {"))
     }
 }

@@ -45,7 +45,7 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
     /// Imports only from the allowlist; no SwiftUI, ProsperApp, MLX or ProsperHelperProtocol word; nothing open, and
     /// nothing public past `publicAPI` and the requirement witnesses (#2761: the host surface).
     func testTheTargetImportsOnlyTheAllowlistAndDeclaresOnlyTheHostAPIPublic() throws {
-        let banned = /\b(SwiftUI|ProsperApp|MLX\w*|ProsperHelperProtocol|LiveExtensionHostServices|URLServices|Preferences)\b/
+        let banned = /\b(SwiftUI|ProsperApp|MLX\w*|ProsperHelperProtocol|LiveExtensionHostServices|URLServices|Preferences)\b/.wordBoundaryKind(.simple)
         let files = try files()
         XCTAssertEqual(files.count, Self.macFiles.count, "the guard read ProsperExtensionsMac")
         var imports: [String] = [], hits: [String] = [], seen = 0, packaged = 0
@@ -57,9 +57,9 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
                 if !Self.allowedImports.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
             }
             for m in text.matches(of: banned) { hits.append("\(f.lastPathComponent): \(m.1)") }
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/).count
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/.wordBoundaryKind(.simple)).count
             let name = f.lastPathComponent
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/.wordBoundaryKind(.simple)) {
                 if m.1 == "open" { opens.append("\(name): \(m.2) \(m.3)"); continue }
                 // The requirement witnesses (func) are counted, not named: the protocol's own list is pinned by
                 // ProsperExtensionsTargetTests.

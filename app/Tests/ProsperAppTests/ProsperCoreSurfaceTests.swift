@@ -49,7 +49,7 @@ final class ProsperCoreSurfaceTests: XCTestCase {
         // Each declaration's regex, built once: the keyword and name, after optional static/nonisolated/final.
         let regexes = try Self.hidden.map { h -> Regex<AnyRegexOutput> in
             let words = h.decl.split(separator: " ")
-            return try Regex("(^|\\s)(?:static\\s+|nonisolated\\s+|final\\s+)*\(words.first ?? "")\\s+\(words.last ?? "")\\b")
+            return try Regex("(^|\\s)(?:static\\s+|nonisolated\\s+|final\\s+)*\(words.first ?? "")\\s+\(words.last ?? "")\\b").wordBoundaryKind(.simple)
         }
         var open: [String] = [], counts: [String: Int] = [:]
         for f in files {
@@ -59,7 +59,7 @@ final class ProsperCoreSurfaceTests: XCTestCase {
                 for (h, decl) in zip(Self.hidden, regexes) {
                     guard code.contains(decl) else { continue }
                     counts[h.decl, default: 0] += 1
-                    if code.contains(/\bpublic\b/) && !code.contains("@_spi(ProsperApp)") {
+                    if code.contains(/\bpublic\b/.wordBoundaryKind(.simple)) && !code.contains("@_spi(ProsperApp)") {
                         open.append("\(f.name):\(i + 1): \(h.decl)")
                     }
                 }

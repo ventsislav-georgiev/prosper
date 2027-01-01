@@ -82,7 +82,7 @@ final class LiveExtensionHostServicesTests: XCTestCase {
         let code = raw.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#///[^\n]*/#, with: "")
         XCTAssertTrue(code.contains("final class LiveExtensionHostServices"), "the guard read the file")
         XCTAssertTrue(code.contains("componentRuns: Self.componentRuns"), "the app passes its closure to the Mac layer")
-        let members = /\bfunc\s+(envGet|dchSessionsJSON|appsSearch|menusList|menusPress|filesSearch|filesAct|quicklinksAll|quicklinkSave)\s*\(/
+        let members = /\bfunc\s+(envGet|dchSessionsJSON|appsSearch|menusList|menusPress|filesSearch|filesAct|quicklinksAll|quicklinkSave)\s*\(/.wordBoundaryKind(.simple)
         XCTAssertEqual(code.matches(of: members).map { String($0.1) }, [])
     }
 }

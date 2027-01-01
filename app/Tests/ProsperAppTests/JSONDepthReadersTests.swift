@@ -440,7 +440,7 @@ final class JSONDepthReadersTests: XCTestCase {
                 let n = ["JSONSerialization.jsonObject", "JSONDecoder("].map { text.components(separatedBy: $0).count - 1 }.reduce(0, +)
                 if n > 0 { found[file.lastPathComponent, default: 0] += n }
                 if file.lastPathComponent.hasPrefix("Xray") {
-                    XCTAssertFalse(text.contains(/\bdec\.decode\(/), "\(file.lastPathComponent): the decoder is handed in")
+                    XCTAssertFalse(text.contains(/\bdec\.decode\(/.wordBoundaryKind(.simple)), "\(file.lastPathComponent): the decoder is handed in")
                 }
             }
             XCTAssertGreaterThanOrEqual(seen, least, folder)

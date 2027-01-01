@@ -245,9 +245,9 @@ final class EngineExtensionHostServicesTests: XCTestCase {
     /// "name(label:label:)" for each func and "name" for each var, at the block's top level.
     static func members(_ body: String) -> Set<String> {
         var out: Set<String> = []
-        for m in body.matches(of: /\bvar\s+(\w+)\s*:/) { out.insert(String(m.1)) }
+        for m in body.matches(of: /\bvar\s+(\w+)\s*:/.wordBoundaryKind(.simple)) { out.insert(String(m.1)) }
         var rest = body[...]
-        while let r = rest.firstMatch(of: /\bfunc\s+(\w+)\s*\(/) {
+        while let r = rest.firstMatch(of: /\bfunc\s+(\w+)\s*\(/.wordBoundaryKind(.simple)) {
             var depth = 1, i = r.range.upperBound, params = ""
             while i < rest.endIndex, depth > 0 {
                 let c = rest[i]

@@ -76,12 +76,12 @@ final class ProcessMemoryReachTests: XCTestCase {
     /// One call every ten minutes would keep the access for good (#3560). So no file that has the reader has a clock, and a file more that
     /// takes it from the desk comes in here by hand: only when it asks for nothing while its window is hidden or covered.
     @MainActor func testNothingAsksTheToolByAClockOrFromAHiddenWindow() async throws {
-        let all = try code("ProsperApp"), clocks = #/Timer\b|TimelineView|asyncAfter|\.sleep\(|DispatchSource|CADisplayLink|ProcessLabClock|\.repeats|NSBackgroundActivityScheduler/#
-        let readers = all.filter { $0.value.contains(#/\bMemoryReading\b|(?:desk|memory)\??\.reading\b/#) && $0.key != "ProcessLab/ProcessLabTool.swift" }
+        let all = try code("ProsperApp"), clocks = #/Timer\b|TimelineView|asyncAfter|\.sleep\(|DispatchSource|CADisplayLink|ProcessLabClock|\.repeats|NSBackgroundActivityScheduler/#.wordBoundaryKind(.simple)
+        let readers = all.filter { $0.value.contains(#/\bMemoryReading\b|(?:desk|memory)\??\.reading\b/#.wordBoundaryKind(.simple)) && $0.key != "ProcessLab/ProcessLabTool.swift" }
         XCTAssertEqual(readers.keys.sorted(), ["ProcessWindow/ProcessBytesModel.swift", "ProcessWindow/ProcessMemoryDesk.swift"])
         for (file, text) in readers { XCTAssertFalse(text.contains(clocks), file) }
         // #3565: who asks through the one line of questions (ProcessBytesLine) has the reader too. #3566: by its name, or taken from the windows of the bytes, however it is called there.
-        let askers = all.filter { $0.value.contains(#/\bProcessBytesLine\b|\bbytes\??\.line\b|\bline\.(?:ask|askNow)\(/#) }
+        let askers = all.filter { $0.value.contains(#/\bProcessBytesLine\b|\bbytes\??\.line\b|\bline\.(?:ask|askNow)\(/#.wordBoundaryKind(.simple)) }
         XCTAssertEqual(askers.keys.sorted(), ["ProcessBytesModel", "ProcessBytesWindow", "ProcessTextsFilter", "ProcessTextsModel", "ProcessTextsRows", "ProcessTextsWindow"].map { "ProcessWindow/\($0).swift" })
         for (file, text) in askers { XCTAssertFalse(text.contains(clocks), file) }
         XCTAssertTrue(try XCTUnwrap(all["ProcessLab/ProcessLabTool.swift"]).contains(clocks), "control: the door waits two seconds for the sessions, before there is a tool")
@@ -107,12 +107,12 @@ final class ProcessMemoryReachTests: XCTestCase {
 
     func testWhoReachesTheSwitch() throws {
         let all = try code(), window = "ProsperApp/ProcessWindow/"
-        XCTAssertEqual(Set(all.filter { $0.value.contains(#/ProcessMemoryDesk|ProcessMemoryPanel|openMemory\(|memoryContents|processInspectorMemory\b/#) }.keys),
+        XCTAssertEqual(Set(all.filter { $0.value.contains(#/ProcessMemoryDesk|ProcessMemoryPanel|openMemory\(|memoryContents|processInspectorMemory\b/#.wordBoundaryKind(.simple)) }.keys),
                        Set(["ProcessMemoryDesk", "ProcessMemoryPanel", "ProcessBytesModel", "ProcessBytesWindow", "ProcessBytesWays", "ProcessTextsRows", "ProcessTextsWindow", "ProcessColumnChoice", "ProcessColumnChooser", "ProcessCommands", "ProcessFrame", "ProcessDetailWindow",
                             "ProcessInspectorWindow"].map { window + $0 + ".swift" }).union(["ProsperApp/Preferences.swift", "ProsperApp/ProcessLab/ProcessLabTool.swift"]))
         XCTAssertEqual(all.filter { $0.value.contains(#/(?:desk|memory)\??\.turn\(on:/#) }.keys.sorted(), [window + "ProcessMemoryPanel.swift"], "only the check box")
         XCTAssertEqual(all.filter { $0.value.contains("processInspectorMemory = $0") }.keys.sorted(), [window + "ProcessMemoryDesk.swift"])
-        XCTAssertEqual(all.values.map { $0.matches(of: /Preferences\.processInspectorMemory\b/).count }.reduce(0, +), 2, "read once, kept once")
+        XCTAssertEqual(all.values.map { $0.matches(of: /Preferences\.processInspectorMemory\b/.wordBoundaryKind(.simple)).count }.reduce(0, +), 2, "read once, kept once")
     }
 
     @MainActor func testNoControlChannelAndNoShortcutHasIt() {

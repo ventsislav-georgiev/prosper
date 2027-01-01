@@ -54,7 +54,7 @@ final class EngineTargetTests: XCTestCase {
     /// The engine imports Foundation, Darwin, os and ProsperCore only, and names no AppKit type.
     func testTheEngineImportsNoUIAndNamesNoAppKitType() throws {
         let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "CryptoKit"]   // #2644: OrderedJSON hashes
-        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel)\b/
+        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel)\b/.wordBoundaryKind(.simple)
         let files = try engineFiles()
         XCTAssertEqual(files.count, Self.movedFiles.count, "the guard read the engine")
         var imports: [String] = [], hits: [String] = []
@@ -90,7 +90,7 @@ final class EngineTargetTests: XCTestCase {
         let files = (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
             .filter { $0.pathExtension == "swift" }
         XCTAssertTrue(files.count > 100, "the guard walked ProsperApp")
-        let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(ExtensionFSWatch|SecretPaths|FSReads|FSWatchRun|FilePaths)\b/
+        let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(ExtensionFSWatch|SecretPaths|FSReads|FSWatchRun|FilePaths)\b/.wordBoundaryKind(.simple)
         var left: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
@@ -114,7 +114,7 @@ final class EngineTargetTests: XCTestCase {
         let files = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
             .filter { $0.pathExtension == "swift" && !$0.path.contains("/ProsperEngineKernel/") }
         XCTAssertTrue(files.count > 100, "the guard walked Sources")
-        let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(ShellRunner|KillProcessSupport)\b/
+        let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(ShellRunner|KillProcessSupport)\b/.wordBoundaryKind(.simple)
         var left: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
@@ -165,7 +165,7 @@ final class EngineTargetTests: XCTestCase {
     /// #2704: every `public` or `open` declaration of `code` (comments and strings already out), in order, as
     /// "<kind> <name>" ("init" alone; "open " in front of an open one). The target rows compare it to their exact list.
     static func publicDeclarations(_ code: String) -> [String] {
-        code.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/)
+        code.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/.wordBoundaryKind(.simple))
             .map { m in
                 let decl = "\(m.2) \(m.3)".trimmingCharacters(in: .whitespaces)
                 return m.1 == "open" ? "open \(decl)" : decl
@@ -211,8 +211,8 @@ final class EngineTargetTests: XCTestCase {
         XCTAssertTrue(kernel.contains("    package enum Key {"))
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Sources/ProsperApp/EngineSettings.swift"),
                              encoding: .utf8)
-        XCTAssertTrue(app.firstMatch(of: /\b(struct|enum|class)\s+EngineSettings\b/) == nil, "no second declaration in ProsperApp")
-        XCTAssertTrue(app.firstMatch(of: /\benum\s+Key\b/) == nil, "the key names are the kernel's alone")
+        XCTAssertTrue(app.firstMatch(of: /\b(struct|enum|class)\s+EngineSettings\b/.wordBoundaryKind(.simple)) == nil, "no second declaration in ProsperApp")
+        XCTAssertTrue(app.firstMatch(of: /\benum\s+Key\b/.wordBoundaryKind(.simple)) == nil, "the key names are the kernel's alone")
         XCTAssertTrue(app.contains("\nextension EngineSettings {\n"))
         // The kernel's store reads what is written under the key name on the store it was given.
         let store = scratchDefaults("engine-kernel-store")

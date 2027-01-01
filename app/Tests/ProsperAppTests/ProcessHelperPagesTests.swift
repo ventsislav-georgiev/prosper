@@ -616,8 +616,8 @@ final class ProcessHelperAskingTests: XCTestCase {
             count += 1
             let text = try String(contentsOf: file, encoding: .utf8), name = file.lastPathComponent
             // A page of System Information is a view with this name.
-            let isNear = text.contains(#/ProcessHelper(Source|Book|Pages)\b/#) || file.path.contains("/StatsCore/") || name.hasPrefix("ProcessInspector") || name.hasPrefix("ProcessDetail")
-            if text.contains(#/[sS]ource\)?[?!]?\.page\b/#) || isNear && text.contains(#/\.page\(/#) { asking.insert(name) }
+            let isNear = text.contains(#/ProcessHelper(Source|Book|Pages)\b/#.wordBoundaryKind(.simple)) || file.path.contains("/StatsCore/") || name.hasPrefix("ProcessInspector") || name.hasPrefix("ProcessDetail")
+            if text.contains(#/[sS]ource\)?[?!]?\.page\b/#.wordBoundaryKind(.simple)) || isNear && text.contains(#/\.page\(/#) { asking.insert(name) }
         }
         XCTAssertGreaterThan(count, 500)
         XCTAssertEqual(asking, ["ProcessHelperPages.swift", "SocketListBook.swift"])

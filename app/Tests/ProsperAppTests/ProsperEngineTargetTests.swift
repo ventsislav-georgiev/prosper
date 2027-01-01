@@ -142,7 +142,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         let allowed: Set<String> = ["Foundation", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger",
                                     "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets",
                                     "ProsperControl"]   // #2736
-        let ui = /\b(NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSPasteboard|NSEvent|NSMenu|NSAlert|AgentIsland|ProsperDCHWiring)\b/
+        let ui = /\b(NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSPasteboard|NSEvent|NSMenu|NSAlert|AgentIsland|ProsperDCHWiring)\b/.wordBoundaryKind(.simple)
         let text = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Engine.swift"), encoding: .utf8))
         // #2736: Control/DCHControl.swift is held to the same imports, no UI name and nothing public (#2740: the ports stay package, OQ-257).
         let control = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControl.swift"), encoding: .utf8))
@@ -182,7 +182,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertTrue(seen >= 2, "the imports were read")
         XCTAssertEqual(imports, [], "the umbrella builds without AppKit, SwiftUI or ProsperApp")
         XCTAssertEqual(text.matches(of: ui).map { String($0.1) }, [], "no UI or app type in the umbrella")
-        XCTAssertTrue(text.matches(of: /\bpackage\s+(?:static\s+|private\(set\)\s+|nonisolated\s+)?(?:let|var|func|init|struct|enum|actor)\b/).count > 10,
+        XCTAssertTrue(text.matches(of: /\bpackage\s+(?:static\s+|private\(set\)\s+|nonisolated\s+)?(?:let|var|func|init|struct|enum|actor)\b/.wordBoundaryKind(.simple)).count > 10,
                       "the guard read the declarations")
         XCTAssertEqual(EngineTargetTests.publicDeclarations(text), Self.publicAPI, "public: the host API only")
         XCTAssertEqual(EngineTargetTests.publicDeclarations(text).filter { $0.hasPrefix("open ") }, [], "nothing open")

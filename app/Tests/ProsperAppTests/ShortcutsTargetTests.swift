@@ -127,7 +127,7 @@ final class ShortcutsTargetTests: XCTestCase {
         var hits: [String] = [], packaged = 0
         for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/).count
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/.wordBoundaryKind(.simple)).count
             hits += EngineTargetTests.publicDeclarations(text).map { "\(f.lastPathComponent): \($0)" }
         }
         XCTAssertTrue(packaged > 50, "the guard read the declarations")

@@ -64,7 +64,7 @@ final class PasteboardScratchTests: XCTestCase {
 
     /// The row's pattern, built once per row by the caller (nothing is kept between rows).
     static func makeRule() -> some RegexComponent {
-        /NSPasteboard\s*\.\s*`?general\b|generalPasteboard|kPasteboardClipboard|Apple CFPasteboard general|name:\s*(NSPasteboard\.Name\s*)?\.\s*`?general\b|NSPasteboard\s*[?!]?\s*=\s*\.\s*`?general\b|typealias\s+\w+\s*=\s*(AppKit\.)?NSPasteboard\b|\bpb(copy|paste)\b|(?i:\bset\s+the\s+clipboard\s+to\b|\bget\s+the\s+clipboard\b)/
+        /NSPasteboard\s*\.\s*`?general\b|generalPasteboard|kPasteboardClipboard|Apple CFPasteboard general|name:\s*(NSPasteboard\.Name\s*)?\.\s*`?general\b|NSPasteboard\s*[?!]?\s*=\s*\.\s*`?general\b|typealias\s+\w+\s*=\s*(AppKit\.)?NSPasteboard\b|\bpb(copy|paste)\b|(?i:\bset\s+the\s+clipboard\s+to\b|\bget\s+the\s+clipboard\b)/.wordBoundaryKind(.simple)
     }
 
     /// 1-based numbers of the lines of `text` that hold `rule`. #1273: a file that holds none of the literals every

@@ -144,8 +144,8 @@ final class SnippetsTargetTests: XCTestCase {
         var hits: [String] = [], packaged = 0
         for f in try files() {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+|mutating\s+|convenience\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+|mutating\s+|convenience\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/.wordBoundaryKind(.simple)).count
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/.wordBoundaryKind(.simple)) {
                 hits.append("\(f.lastPathComponent): \(m.1)")
             }
         }

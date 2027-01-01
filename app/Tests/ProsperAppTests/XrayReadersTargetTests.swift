@@ -78,7 +78,7 @@ final class XrayReadersTargetTests: XCTestCase {
         var decls: [String] = []
         for f in all {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(XraySearch|XrayRefs|XrayRequestChild|XrayRequestLine|XrayLocalReader|XrayRequestProcess|XrayReads|XrayRequestForms|XrayRequestSpawn|XrayTabs|XrayTasks|XrayTaskLine|XrayBody|XrayChapters|XrayMemory|XrayRecap|XrayTarget|TranscriptOutline)\b/
+            let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(XraySearch|XrayRefs|XrayRequestChild|XrayRequestLine|XrayLocalReader|XrayRequestProcess|XrayReads|XrayRequestForms|XrayRequestSpawn|XrayTabs|XrayTasks|XrayTaskLine|XrayBody|XrayChapters|XrayMemory|XrayRecap|XrayTarget|TranscriptOutline)\b/.wordBoundaryKind(.simple)
             for m in text.matches(of: moved) { decls.append("\(f.lastPathComponent): \(m.1)") }
         }
         XCTAssertEqual(decls, [], "declared once, in ProsperDCH")
@@ -110,7 +110,7 @@ final class XrayReadersTargetTests: XCTestCase {
     /// type and declare nothing `public` or `open`.
     func testTheReadersImportNoUIAndDeclareNothingPublic() throws {
         let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "ProsperEngineKernel"]
-        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|AgentsNSWindow|XrayPanels|XrayPanelModel|AgentSidebar)\b/
+        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|AgentsNSWindow|XrayPanels|XrayPanelModel|AgentSidebar)\b/.wordBoundaryKind(.simple)
         let files = try files()
         XCTAssertEqual(files.count, Self.readerFiles.count, "the guard read ProsperDCH/Xray")
         var imports: [String] = [], hits: [String] = [], publics: [String] = [], seen = 0, packaged = 0
@@ -121,8 +121,8 @@ final class XrayReadersTargetTests: XCTestCase {
                 if !allowed.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
             }
             for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum|actor|protocol|typealias)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum|actor|protocol|typealias)\b/.wordBoundaryKind(.simple)).count
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/.wordBoundaryKind(.simple)) {
                 publics.append("\(f.lastPathComponent): \(m.1)")
             }
         }

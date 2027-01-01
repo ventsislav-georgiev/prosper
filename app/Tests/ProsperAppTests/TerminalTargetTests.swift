@@ -71,7 +71,7 @@ final class TerminalTargetTests: XCTestCase {
         var decls: [String] = []
         for f in app {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /\b(?:protocol|struct|enum|class)\s+(\w+)/) where Self.movedTypes.contains(String(m.1)) {
+            for m in text.matches(of: /\b(?:protocol|struct|enum|class)\s+(\w+)/.wordBoundaryKind(.simple)) where Self.movedTypes.contains(String(m.1)) {
                 decls.append("\(f.lastPathComponent): \(m.1)")
             }
         }
@@ -112,7 +112,7 @@ final class TerminalTargetTests: XCTestCase {
         let allowed: Set<String> = ["Foundation", "Darwin", "Darwin.crt_externs", "os", "os.log", "ProsperCore", "ProsperEngineKernel", "ProsperDCH",
                                     "AppKit", "UniformTypeIdentifiers", "GhosttyTerminal", "GhosttyKit",
                                     "ImageIO"]   // #3173: a pasted image read and made a PNG
-        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSMenu|NSAlert|NSOpenPanel|NSViewRepresentable|ObservableObject|Color|View|general|ProsperApp|SwiftUI)\b/
+        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSMenu|NSAlert|NSOpenPanel|NSViewRepresentable|ObservableObject|Color|View|general|ProsperApp|SwiftUI)\b/.wordBoundaryKind(.simple)
         let files = try files()
         XCTAssertEqual(files.count, Self.terminalFiles.count, "the guard read ProsperTerminal")
         var imports: [String] = [], hits: [String] = [], seen = 0
@@ -168,8 +168,8 @@ final class TerminalTargetTests: XCTestCase {
         var hits: [String] = [], packaged = 0
         for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|convenience|required|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/) {
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum)\b/.wordBoundaryKind(.simple)).count
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|convenience|required|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/.wordBoundaryKind(.simple)) {
                 let decl = "\(m.2) \(m.3)".trimmingCharacters(in: .whitespaces)
                 hits.append("\(f.lastPathComponent): \(m.1 == "open" ? "open " : "")\(decl)")
             }
@@ -246,7 +246,7 @@ final class TerminalTargetTests: XCTestCase {
         var statics: [String] = [], owned: [String] = []
         for f in try files() {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /(?:\b(\w+)\s+)?\bstatic\s+var\s+(\w+)/) {
+            for m in text.matches(of: /(?:\b(\w+)\s+)?\bstatic\s+var\s+(\w+)/.wordBoundaryKind(.simple)) {
                 let entry = "\(f.lastPathComponent): \(m.2)"
                 if m.1 == "private" || m.1 == "fileprivate" { owned.append(entry) } else { statics.append(entry) }
             }

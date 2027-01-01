@@ -93,7 +93,7 @@ final class PerfSignpostTests: XCTestCase {
         // Names declared as optional interval states in this file.
         let optionals = source.matches(of: /(\w+)\s*:\s*OSSignpostIntervalState\?/).map { String($0.1) }
         let directs = try optionals.map { name in
-            (name, try Regex("[ ,.]\(name)\\)|let \(name)\\b|= \(name)\\b"))
+            (name, try Regex("[ ,.]\(name)\\)|let \(name)\\b|= \(name)\\b").wordBoundaryKind(.simple))
         }
         var out: [(String, Substring)] = []
         for line in source.split(separator: "\n") where line.contains("endInterval(") {
@@ -159,13 +159,13 @@ final class PerfSignpostTests: XCTestCase {
         guard source.range(of: "requestToken", options: .literal) != nil else { return [] }
         // Other types own an unrelated `requestToken` (RunnerPanel); an engine
         // extension in another file would not redeclare it, so it is still caught.
-        if fileName != "AutocompleteEngine.swift", source.contains(/var requestToken\b/) { return [] }
+        if fileName != "AutocompleteEngine.swift", source.contains(/var requestToken\b/.wordBoundaryKind(.simple)) { return [] }
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
         // #385 (QA #191): any assignment counts as a bump (`&+=`, `+=`, `= requestToken &+ 1`, ...);
         // `==` / `!=` reads and the declaration do not.
         return lines.indices.filter {
             lines[$0].contains(/requestToken\s*(&?[-+*\/%|^&])?=(?!=)/)
-                && !lines[$0].contains(/\b(var|let)\s+requestToken\b/)
+                && !lines[$0].contains(/\b(var|let)\s+requestToken\b/.wordBoundaryKind(.simple))
         }
     }
 

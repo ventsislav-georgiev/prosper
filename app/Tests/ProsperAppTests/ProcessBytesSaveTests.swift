@@ -502,7 +502,7 @@ final class ProcessBytesSaveTests: XCTestCase {
 
     func testItsFilesHaveNoLogNoSettingAndNoClock() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp")
-        let words = #/Logger|os_log|NSLog|print\(|\.log\b|Timer\b|TimelineView|asyncAfter|\.sleep\(/#
+        let words = #/Logger|os_log|NSLog|print\(|\.log\b|Timer\b|TimelineView|asyncAfter|\.sleep\(/#.wordBoundaryKind(.simple)
         for file in ["ProcessWindow/ProcessBytesSave.swift", "ProcessLab/SaveMemoryRun.swift"] {
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
             XCTAssertEqual(text.matches(of: words).map { String($0.0) }, [], file)

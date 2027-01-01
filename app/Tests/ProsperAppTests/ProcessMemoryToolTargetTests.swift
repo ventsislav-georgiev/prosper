@@ -86,7 +86,7 @@ final class ProcessMemoryToolTargetTests: XCTestCase {
         for target in Self.targets {
             // LabTaps has a Reach of its own, of the event taps.
             for (file, text) in try sources(target) where file != "LabTaps.swift" {
-                found += text.matches(of: /: (Lab)?Reach\b/).count
+                found += text.matches(of: /: (Lab)?Reach\b/.wordBoundaryKind(.simple)).count
                 XCTAssertTrue(text.firstMatch(of: /: (Lab)?Reach\??[ ]*=/) == nil, "\(file): a default value")
                 XCTAssertTrue(text.firstMatch(of: /LabReach\(rawValue:.*\?\?/) == nil, "\(file): a fallback")
             }

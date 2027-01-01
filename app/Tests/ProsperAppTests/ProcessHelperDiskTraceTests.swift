@@ -477,8 +477,8 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
             let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
             seen += 1
             if file.hasPrefix("ProsperApp/Control/") { control += 1 }
-            if text.contains(/\b(?:diskTrace|endDiskTrace|threadOwners)\b/) { calls.insert(file) }
-            if text.contains(/\b(?:[dD]iskTrace\w*|endDiskTrace|[tT]hreadOwners|OtherThreads)\b/) { all.insert(file) }
+            if text.contains(/\b(?:diskTrace|endDiskTrace|threadOwners)\b/.wordBoundaryKind(.simple)) { calls.insert(file) }
+            if text.contains(/\b(?:[dD]iskTrace\w*|endDiskTrace|[tT]hreadOwners|OtherThreads)\b/.wordBoundaryKind(.simple)) { all.insert(file) }
         }
         XCTAssertGreaterThan(seen, 500)
         XCTAssertGreaterThan(control, 5)

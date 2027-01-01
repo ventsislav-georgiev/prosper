@@ -218,7 +218,7 @@ final class ProcessMemoryEngineSizesTests: XCTestCase {
                         if match.1 != "extension" {
                             types.insert(qualified)
                             if code.contains("PointerMapPrivate") { byName.insert(qualified) }
-                        } else if code.contains(/:\s*(SizesOnly|MarkSizesOnly|CustomReflectable)\b/) {
+                        } else if code.contains(/:\s*(SizesOnly|MarkSizesOnly|CustomReflectable)\b/.wordBoundaryKind(.simple)) {
                             conforming.insert(qualified)
                         }
                         if code.contains("{") { scopes.append((String(match.2), depth)) }

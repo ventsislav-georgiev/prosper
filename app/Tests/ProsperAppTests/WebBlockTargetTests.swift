@@ -55,7 +55,7 @@ final class WebBlockTargetTests: XCTestCase {
         var publics: [String: [String]] = [:]
         for (name, text) in sources {
             XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(Self.allowedImports), [], name)
-            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|convenience|private\(set\))\s+)*(let|var|func|init|struct|enum|class|protocol|extension|typealias)\b\s*(\w*)/) {
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|convenience|private\(set\))\s+)*(let|var|func|init|struct|enum|class|protocol|extension|typealias)\b\s*(\w*)/.wordBoundaryKind(.simple)) {
                 publics[name, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
             }
         }

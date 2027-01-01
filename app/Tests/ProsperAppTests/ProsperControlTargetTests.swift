@@ -57,7 +57,7 @@ final class ProsperControlTargetTests: XCTestCase {
             .filter { $0.pathExtension == "swift" }
         XCTAssertTrue(all.count > 100, "the guard walked ProsperApp")
         var decls: [String] = []
-        let moved = try Regex("\\b(?:struct|enum|class|actor|protocol|typealias)\\s+(\(Self.movedTypes.joined(separator: "|")))\\b")
+        let moved = try Regex("\\b(?:struct|enum|class|actor|protocol|typealias)\\s+(\(Self.movedTypes.joined(separator: "|")))\\b").wordBoundaryKind(.simple)
         for f in all {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             for m in text.matches(of: moved) { decls.append("\(f.lastPathComponent): \(text[m.range])") }
@@ -76,7 +76,7 @@ final class ProsperControlTargetTests: XCTestCase {
     /// declares public exactly the host API (nothing `open`).
     func testTheFrameworkImportsNoUIAndDeclaresOnlyTheHostAPIPublic() throws {
         let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperEngineKernel"]
-        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|ControlChanges|ControlSessions|ControlNotices|AppInfo|Preferences)\b/
+        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|ControlChanges|ControlSessions|ControlNotices|AppInfo|Preferences)\b/.wordBoundaryKind(.simple)
         let files = try files()
         XCTAssertEqual(files.count, Self.controlFiles.count, "the guard read ProsperControl")
         var imports: [String] = [], hits: [String] = [], publics: [String: [String]] = [:], seen = 0, packaged = 0
@@ -87,8 +87,8 @@ final class ProsperControlTargetTests: XCTestCase {
                 if !allowed.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
             }
             for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+|mutating\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|protocol)\b/).count
-            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|mutating\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|protocol)\b/.wordBoundaryKind(.simple)).count
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/.wordBoundaryKind(.simple)) {
                 publics[f.lastPathComponent, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
             }
             XCTAssertFalse(text.contains("open "), "\(f.lastPathComponent): nothing open")

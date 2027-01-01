@@ -102,8 +102,8 @@ final class LedgerTargetTests: XCTestCase {
         var publics: [String: [String]] = [:], packaged = 0
         for f in try files() {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|class|indirect|mutating|nonisolated(?:\(unsafe\))?|convenience|override|private\(set\)|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/.wordBoundaryKind(.simple)).count
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|class|indirect|mutating|nonisolated(?:\(unsafe\))?|convenience|override|private\(set\)|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/.wordBoundaryKind(.simple)) {
                 publics[f.lastPathComponent, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
             }
             XCTAssertFalse(text.contains("open "), "\(f.lastPathComponent): nothing open")

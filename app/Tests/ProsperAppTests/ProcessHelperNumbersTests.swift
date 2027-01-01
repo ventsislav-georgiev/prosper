@@ -457,7 +457,7 @@ final class ProcessHelperNumbersTests: XCTestCase {
         for case let file as URL in files where file.pathExtension == "swift" {
             let text = try String(contentsOf: file, encoding: .utf8)
             count += 1
-            if text.contains(#/ProcessHelper(Source|Book|Numbers|Client|Pages)\b|helped:/#) { named.insert(file.lastPathComponent) }
+            if text.contains(#/ProcessHelper(Source|Book|Numbers|Client|Pages)\b|helped:/#.wordBoundaryKind(.simple)) { named.insert(file.lastPathComponent) }
         }
         XCTAssertGreaterThan(count, 500)
         XCTAssertEqual(named, ["ProcessHelperClient.swift", "ProcessHelperNumbers.swift", "ProcessTable.swift", "ProcessInspectorModel.swift",

@@ -60,7 +60,7 @@ final class DCHTargetTests: XCTestCase {
     /// ProsperDCH imports Foundation, Darwin, os, ProsperCore and ProsperEngineKernel only, and names no AppKit type.
     func testProsperDCHImportsNoUIAndNamesNoAppKitType() throws {
         let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "ProsperEngineKernel"]
-        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View)\b/
+        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View)\b/.wordBoundaryKind(.simple)
         let files = try files()
         XCTAssertEqual(files.count, Self.dchFiles.count, "the guard read ProsperDCH")
         var imports: [String] = [], hits: [String] = [], seen = 0
@@ -123,7 +123,7 @@ final class DCHTargetTests: XCTestCase {
         var hits: [String] = [], packaged = 0
         for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum)\b/).count
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum)\b/.wordBoundaryKind(.simple)).count
             hits += EngineTargetTests.publicDeclarations(text).map { "\(f.lastPathComponent): \($0)" }
         }
         XCTAssertTrue(packaged > 20, "the guard read the declarations")
@@ -263,7 +263,7 @@ final class DCHTargetTests: XCTestCase {
         var decls: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /\b(?:protocol|struct|enum|class)\s+(SessionBackend|SessionBackends|DchBackend|DchShimBackend|DchCommand|LoginPath|BackendInfo|BackendSpawn|BackendScreen|AgentIslandPoller|AgentPollGate|AgentDirScanner|AgentSidecarStamp|SessionFeed|AgentIslandListHop|SessionOverlays|SentAlias|MovedGroup|AgentRemoteFollowHandle|AgentRemoteFollowLines|AgentRemoteFollowChild)\b/) {
+            for m in text.matches(of: /\b(?:protocol|struct|enum|class)\s+(SessionBackend|SessionBackends|DchBackend|DchShimBackend|DchCommand|LoginPath|BackendInfo|BackendSpawn|BackendScreen|AgentIslandPoller|AgentPollGate|AgentDirScanner|AgentSidecarStamp|SessionFeed|AgentIslandListHop|SessionOverlays|SentAlias|MovedGroup|AgentRemoteFollowHandle|AgentRemoteFollowLines|AgentRemoteFollowChild)\b/.wordBoundaryKind(.simple)) {
                 decls.append("\(f.lastPathComponent): \(m.1)")
             }
         }

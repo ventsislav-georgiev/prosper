@@ -57,7 +57,7 @@ final class ExtensionRegistryPortsTests: XCTestCase {
         XCTAssertTrue(imports.contains("ProsperEngineKernel"), "the imports were read")
         XCTAssertFalse(imports.contains("AppKit"), "the core imports no AppKit")
         XCTAssertFalse(imports.contains("SwiftUI"), "the core imports no SwiftUI")
-        let names = text.matches(of: /\b(NS(?:Alert|Application|App|Workspace|Window|View|Menu|Image)|ManagedConfig(?:Refresh|Provider|Piece|Paths|RefusalReason|Lua)?|Kit[A-Z]\w*|Theme[A-Z]\w*|Xray\w*|Analytics\w*|ModeB\w*)\b/)
+        let names = text.matches(of: /\b(NS(?:Alert|Application|App|Workspace|Window|View|Menu|Image)|ManagedConfig(?:Refresh|Provider|Piece|Paths|RefusalReason|Lua)?|Kit[A-Z]\w*|Theme[A-Z]\w*|Xray\w*|Analytics\w*|ModeB\w*)\b/.wordBoundaryKind(.simple))
             .map { String($0.1) }
         XCTAssertEqual(names, [], "the app types stay in ExtensionRegistry+App/+Market/+Themes.swift")
     }

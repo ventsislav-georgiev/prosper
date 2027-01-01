@@ -81,7 +81,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         XCTAssertEqual(try files().map(\.lastPathComponent).sorted(), Self.extensionsFiles)
         let app = Self.swiftFiles("Sources/ProsperApp")
         XCTAssertTrue(app.count > 100, "the guard walked ProsperApp")
-        let moved = try Regex("\\b(?:struct|enum|class|actor|protocol|typealias)\\s+(\(Self.movedTypes.joined(separator: "|")))\\b")
+        let moved = try Regex("\\b(?:struct|enum|class|actor|protocol|typealias)\\s+(\(Self.movedTypes.joined(separator: "|")))\\b").wordBoundaryKind(.simple)
         var appDecls: [String] = [], homes: [String: [String]] = [:]
         for f in app {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
@@ -110,7 +110,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         // #2731: LuaRuntime (the Lua tier) and CryptoKit (ExtensionHost hashes a refused path for its notice set) joined.
         let allowed: Set<String> = ["Foundation", "os", "os.log", "ProsperEngineKernel", "ProsperExtensionKit", "TOMLDecoder",
                                     "LuaRuntime", "CryptoKit"]
-        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|Preferences|ProsperLauncher|ProsperDCH|ProsperTerminal|ProsperShortcuts|ProsperClipboard|LidSleepHelper|ExtensionLuaFeeds|ManagedConfigLua|MenuCommandIndex)\b/
+        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|Preferences|ProsperLauncher|ProsperDCH|ProsperTerminal|ProsperShortcuts|ProsperClipboard|LidSleepHelper|ExtensionLuaFeeds|ManagedConfigLua|MenuCommandIndex)\b/.wordBoundaryKind(.simple)
         let files = try files()
         XCTAssertEqual(files.count, Self.extensionsFiles.count, "the guard read ProsperExtensions")
         var imports: [String] = [], hits: [String] = [], seen = 0, packaged = 0
@@ -122,9 +122,9 @@ final class ProsperExtensionsTargetTests: XCTestCase {
                 if !allowed.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
             }
             for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|mutating\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/).count
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|mutating\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/.wordBoundaryKind(.simple)).count
             let name = f.lastPathComponent
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/.wordBoundaryKind(.simple)) {
                 if m.1 == "open" { opens.append("\(name): \(m.2) \(m.3)"); continue }
                 // The services' requirement witnesses (func/var) are counted: testEveryRequirementHasAForward and
                 // testEveryRequirementHasAProtocolDefault pin them by name.

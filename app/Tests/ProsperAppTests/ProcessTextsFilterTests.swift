@@ -430,7 +430,7 @@ final class ProcessTextsFilterTests: XCTestCase {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/ProcessWindow")
         for file in ["ProcessTextsRows", "ProcessTextsModel", "ProcessTextsFilter", "ProcessTextsFilterWindow"] {
             let text = try String(contentsOf: source.appendingPathComponent(file + ".swift"), encoding: .utf8)
-            XCTAssertFalse(text.contains(#/\bLog\b|Logger|os_log|\bprint\(|NSLog|UserDefaults|Preferences|AppStorage|FileManager|\.write\(/#), file)
+            XCTAssertFalse(text.contains(#/\bLog\b|Logger|os_log|\bprint\(|NSLog|UserDefaults|Preferences|AppStorage|FileManager|\.write\(/#.wordBoundaryKind(.simple)), file)
         }
     }
 

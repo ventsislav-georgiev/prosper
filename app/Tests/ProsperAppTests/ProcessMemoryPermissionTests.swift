@@ -949,7 +949,7 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         let source = try String(contentsOf: dir.appendingPathComponent("ProcessMemoryCore/AgentPermission.swift"), encoding: .utf8)
         XCTAssertEqual(source.matches(of: /PortPermit\(/).count, 1)
         XCTAssertEqual(source.matches(of: /func allowed\([^\n]*\n[^\n]*\n        permits = [^\n]*\n[^\n]*PortPermit\(target:/).count, 1, "behind the button, and counted")
-        XCTAssertEqual(source.matches(of: /\bpermits (?:=|\+=|&\+=)/).count, 1, "counted nowhere else")
+        XCTAssertEqual(source.matches(of: /\bpermits (?:=|\+=|&\+=)/.wordBoundaryKind(.simple)).count, 1, "counted nowhere else")
         let type = try XCTUnwrap(source.firstMatch(of: /public struct PortPermit: Hashable, Sendable \{(?s:.*?)\n\}/)).output
         XCTAssertEqual(type.matches(of: /init\(/).count, 1)
         XCTAssertTrue(type.contains("    fileprivate init("))
@@ -964,6 +964,6 @@ final class ProcessMemoryPermissionTests: XCTestCase {
         ])
         XCTAssertEqual(source.matches(of: /\n        enum Step: Equatable, Sendable \{\n            case question, bar\(/).count, 1)
         XCTAssertEqual(source.matches(of: /\n        var step = Step\.question\n/).count, 1, "not public, for reading either")
-        XCTAssertTrue(source.firstMatch(of: /extension PortPermit|unsafeBitCast|\bdefault:|case _/) == nil)
+        XCTAssertTrue(source.firstMatch(of: /extension PortPermit|unsafeBitCast|\bdefault:|case _/.wordBoundaryKind(.simple)) == nil)
     }
 }

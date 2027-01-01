@@ -349,7 +349,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
                       "#2701: the scan reads ProsperClipboard")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperSnippets/") && $0.lastPathComponent == "SnippetServices.swift" },
                       "#2702: the scan reads ProsperSnippets")
-        let rule = /\.\s*(register\s*\(\s*defaults\s*:|setPersistentDomain\b|removePersistentDomain\b|setVolatileDomain\b|removeVolatileDomain\b|addSuite\b|removeSuite\b)/
+        let rule = /\.\s*(register\s*\(\s*defaults\s*:|setPersistentDomain\b|removePersistentDomain\b|setVolatileDomain\b|removeVolatileDomain\b|addSuite\b|removeSuite\b)/.wordBoundaryKind(.simple)
         var hits: [String] = []
         for url in files where url.pathExtension == "swift" {
             for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
@@ -414,7 +414,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
         // no `store:` or with `store: .standard`. A wrap can also start a fail-safe false hit on an
         // innocent line; accepted, the same cost-of-an-exact-scan stance as #383. No NSUserDefaults
         // rule: that name does not compile in Swift.
-        let rule = /UserDefaults\s*(\.\s*standard\b|(\.\s*init\s*)?\(|=\s*\.standard\b)|CFPreferences(Set|Copy|Get)|@AppStorage\s*\((?![^)]*store:)|@AppStorage\s*\([^)]*store:\s*\.standard\b/
+        let rule = /UserDefaults\s*(\.\s*standard\b|(\.\s*init\s*)?\(|=\s*\.standard\b)|CFPreferences(Set|Copy|Get)|@AppStorage\s*\((?![^)]*store:)|@AppStorage\s*\([^)]*store:\s*\.standard\b/.wordBoundaryKind(.simple)
         var hits: [String] = []
         for url in files where url.pathExtension == "swift" && url.lastPathComponent != "Preferences.swift" {
             let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)

@@ -122,8 +122,8 @@ final class AgentPoolTargetTests: XCTestCase {
         var hits: [String] = [], packaged = 0
         for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|convenience|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/) {
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/.wordBoundaryKind(.simple)).count
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|convenience|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/.wordBoundaryKind(.simple)) {
                 hits.append("\(f.lastPathComponent): \("\(m.1) \(m.2) \(m.3)".trimmingCharacters(in: .whitespaces))")
             }
         }
