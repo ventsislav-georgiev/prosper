@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import XCTest
 @testable import ProsperWebBlock
 
@@ -13,6 +14,7 @@ final class WebAgentHostsTests: XCTestCase {
         console.pingone.eu one.dash.cloudflare.com vault.bitwarden.com vault.bitwarden.eu my.1password.com my.1password.eu my.1password.ca start.1password.com app.dashlane.com
         lastpass.com www.lastpass.com keepersecurity.com www.keepersecurity.com keepersecurity.eu app.nordpass.com pass.proton.me account.proton.me
         acme-admin.okta.com acme-admin.oktapreview.com acme-admin.okta-emea.com
+        acme.1password.com acme.1password.eu acme.1password.ca a.b.1password.com www.my.1password.com x-www.1password.com
         """
         for host in never.split(whereSeparator: \.isWhitespace) {
             XCTAssertEqual(kind("https://\(host)/"), .never, "\(host)")
@@ -28,11 +30,26 @@ final class WebAgentHostsTests: XCTestCase {
             XCTAssertNil(kind("https://\(host).example.test/"), "\(host)")
         }
         for host in ["okta.com", "auth0.com", "onelogin.com", "awsapps.com", "notokta.com", "a.notokta.com", "xmyaccount.google.com", "www.google.com", "www.keepersecurity.eu",
-                     "www.my.1password.com", "github.com", "claude.ai", "gitlab.com", "platform.claude.com", "localhost"] {
+                     "1password.com", "www.1password.com", "support.1password.com", "developer.1password.com", "blog.1password.eu", "releases.1password.ca", "a1password.com", "github.com", "claude.ai", "gitlab.com", "platform.claude.com", "localhost"] {
             XCTAssertNil(kind("https://\(host)/"), host)
         }
         XCTAssertEqual(kind("https://admin.okta.com/"), .signIn, "the ending has a dash")
         XCTAssertNil(WebAgentHosts.kind(of: nil))
+    }
+
+    /// The script that goes into frames has the rule a second time.
+    func testTheScriptSaysTheSameOfEachHost() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.evaluateScript("class URL { constructor(u) { this.hostname = u.split('/')[2]; } } class Document { get URL() { return this.at; } }\n"
+            + WebAgentHosts.script + "\nvar asks = at => isNever(Object.assign(new Document(), { at }));")
+        let asks = try XCTUnwrap(js.objectForKeyedSubscript("asks"))
+        let below = WebAgentHosts.neverBelow.flatMap { end in [end, "acme.\(end)", "a.b.\(end)", "www.my.\(end)", "a\(end)"] + WebAgentHosts.openBelow.map { "\($0).\(end)" } }
+        let hosts = WebAgentHosts.never.sorted() + WebAgentHosts.neverEndings.flatMap { ["acme\($0)", String($0.dropFirst())] } + below + WebAgentHosts.signIn.sorted() + ["github.com"]
+        for host in hosts {
+            XCTAssertEqual(asks.call(withArguments: ["https://\(host)/x"])?.toBool(), kind("https://\(host)/x") == .never, host)
+        }
+        XCTAssertNil(js.exception)
+        XCTAssertEqual(asks.call(withArguments: ["about:blank"])?.toBool(), false)
     }
 
     func testTheSpellingOfAHost() {

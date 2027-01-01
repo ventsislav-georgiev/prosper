@@ -26,6 +26,9 @@ enum WebAgentHosts {
     ]
     /// With the dash: "acme-admin.okta.com", never "admin.okta.com".
     static let neverEndings = ["-admin.okta.com", "-admin.oktapreview.com", "-admin.okta-emea.com"]
+    /// Each team and family has its vault and its administration at a name of its own, so every name below but the site's own pages.
+    static let neverBelow = ["1password.com", "1password.eu", "1password.ca"]
+    static let openBelow: Set<String> = ["www", "support", "developer", "blog", "releases"]
 
     static let signIn: Set<String> = [
         "accounts.google.com", "accounts.youtube.com", "login.microsoftonline.com", "login.microsoft.com", "login.live.com",
@@ -45,6 +48,7 @@ enum WebAgentHosts {
     static func kind(of url: URL?, isMarked: Bool = false) -> Kind? {
         guard let url, let host = host(of: url) else { return nil }
         if never.contains(host) || neverEndings.contains(where: host.hasSuffix) { return .never }
+        if neverBelow.contains(where: { host.hasSuffix("." + $0) && !openBelow.contains(String(host.dropLast($0.count + 1))) }) { return .never }
         if signIn.contains(host) || signInBelow.contains(where: { host.hasSuffix("." + $0) }) { return .signIn }
         if signInPaths.contains(where: { $0.host == host }) {
             let path = path(of: url)
@@ -105,11 +109,13 @@ enum WebAgentHosts {
     /// `isNever(document)`; the address is taken from the prototype, as an element's name can stand in for a property.
     static let script = """
     const NEVER = new Set([\(never.sorted().map { "'\($0)'" }.joined(separator: ","))]), NEVER_ENDINGS = [\(neverEndings.map { "'\($0)'" }.joined(separator: ","))];
+    const NEVER_BELOW = [\(neverBelow.map { "'\($0)'" }.joined(separator: ","))], OPEN_BELOW = new Set([\(openBelow.sorted().map { "'\($0)'" }.joined(separator: ","))]);
     const isNever = d => {
       const url = Object.getOwnPropertyDescriptor(Document.prototype, 'URL').get.call(d);
       if (!/^https?:/.test(url)) return false;
       const name = new URL(url).hostname.replace(/\\.+$/, '');
-      return NEVER.has(name) || NEVER_ENDINGS.some(e => name.endsWith(e));
+      return NEVER.has(name) || NEVER_ENDINGS.some(e => name.endsWith(e))
+        || NEVER_BELOW.some(b => name.endsWith('.' + b) && !OPEN_BELOW.has(name.slice(0, -b.length - 1)));
     };
     """
 }
