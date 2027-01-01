@@ -645,7 +645,7 @@ final class ProcessLabSessionTests: XCTestCase {
     /// #3401: the tool does its calls in their order. So a forget is asked before the first search after it, or not at all.
     func testAForgetNeverMeetsTheHitsOfALaterSearch() async {
         func kinds(_ rig: LabSessionRig) -> [String] {
-            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .drop: "drop"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .findPaths, .answerPaths, .paths: "paths"; case .findTexts, .stopTexts, .texts: "texts"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
+            rig.tool.asked.map { switch $0 { case .first: "first"; case .next: "next"; case .undo: "undo"; case .forget: "forget"; case .drop: "drop"; case .rows: "rows"; case .values: "values"; case .modulesStamp, .modules: "modules"; case .regions: "regions"; case .pause: "pause"; case .goOn: "go on"; case .makeMap: "map"; case .findPaths, .answerPaths, .paths, .checkPaths: "paths"; case .findTexts, .stopTexts, .texts: "texts"; case .askToChange, .takeBack, .change, .hold, .letGo: "change" } }
         }
         // The time runs out, and a new search starts before the answer.
         let rig = Rig()

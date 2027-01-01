@@ -2,7 +2,7 @@ import Foundation
 
 extension PointerMapRoom {
     /// #3478: as `open`, for a file of paths.
-    func openPaths(_ file: URL) throws(PointerMapFault) -> PointerResults {
+    package func openPaths(_ file: URL) throws(PointerMapFault) -> PointerResults {
         defer { unlink(file.path) }
         return try PointerResults(opening: file)
     }

@@ -98,8 +98,12 @@ final class LabToolRig: @unchecked Sendable {
 
     func say(_ message: LabMessage) {
         let frame = LabWire.frame(message)
-        // #3615: its file goes with the first byte.
-        guard case .call(_, .takeStart(_, _, let handed)) = message else { return say(raw: frame) }
+        // #3615, #3616: its file goes with the first byte.
+        let handed: LabHanded
+        switch message {
+        case .call(_, .takeStart(_, _, let file)), .call(_, .takePaths(let file)): handed = file
+        default: return say(raw: frame)
+        }
         var sent = 0
         let end = Date(timeIntervalSinceNow: 60)
         while sent <= 0, Date() < end {
@@ -335,7 +339,7 @@ extension LabCall {
         switch self {
         case .scanStart(let rule, let step, _, let range, let ending, _, _): "scanStart \(rule.told) step \(step) \(range) \(String(describing: ending))"
         case .scanNext(let rule, let base, let repeats, _): "scanNext \(rule.told) base \(base) repeats \(repeats)"
-        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths, .takeStart: "\(self)"
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .mapStart, .pathsStart, .pathsAnswer, .paths, .textsStart, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths: "\(self)"
         }
     }
 }

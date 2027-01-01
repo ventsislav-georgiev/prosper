@@ -160,3 +160,46 @@ package struct MemoryPathsPage: Equatable, Sendable, PointerMapPrivate {
         }
     }
 }
+
+// MARK: #3616: a list that is checked against an address of now
+
+package struct MemoryPathsCheckProgress: Equatable, Sendable {
+    /// Paths looked at, of all, and those among them that lead there.
+    package let done: UInt64, all: UInt64, kept: UInt64
+    package init(done: UInt64, all: UInt64, kept: UInt64) { (self.done, self.all, self.kept) = (done, all, kept) }
+
+    package var fits: Bool { kept <= done && done <= all && all <= UInt64(MemoryPathsWish.mostPaths) }
+}
+
+/// The list that is there now has only the paths that lead to the address.
+package struct MemoryPathsChecked: Equatable, Sendable {
+    package let before: UInt64, kept: UInt64
+    /// Libraries of the list before that are not loaded now, or twice, and that are there in another version.
+    package let missing: UInt32, changed: UInt32
+    package init(before: UInt64, kept: UInt64, missing: UInt32 = 0, changed: UInt32 = 0) { (self.before, self.kept, self.missing, self.changed) = (before, kept, missing, changed) }
+
+    package var fits: Bool { kept <= before && before <= UInt64(MemoryPathsWish.mostPaths) }
+}
+
+/// Why there is no new list. The one before is there as it was.
+package enum MemoryPathsCheckStop: UInt8, Sendable, CaseIterable {
+    case cancelled = 1
+    /// Then `limit` is what must stay free.
+    case freeSpace
+    case file
+    /// The end of the tool comes by itself.
+    case programEnded
+    /// Nobody can say where the files of the program lie now.
+    case unreadable
+
+    /// For a person.
+    package func words(limit: UInt64, locale: Locale = .current) -> String {
+        switch self {
+        case .cancelled: "Cancelled. The paths are as they were."
+        case .freeSpace: "Stopped: \(ScanWords.bytes(limit, .file, locale)) of the disk must stay free. Make some room and try again. The paths are as they were."
+        case .file: "The check stopped: the paths could not be read from the disk or written to it."
+        case .programEnded: "The program ended before all paths were checked."
+        case .unreadable: "Prosper could not find out where the files of this program lie now. Try again."
+        }
+    }
+}

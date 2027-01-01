@@ -1,0 +1,70 @@
+{
+  "entry": 3616,
+  "filter": "ProcessMemoryToolCheckTests",
+  "mutants": [
+    {
+      "name": "the-new-list-stands-after-a-cancel",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "guard !isClosed, !check.isCancelled else",
+      "new": "guard !isClosed else",
+      "filter": "ProcessMemoryToolCheckTests/testACancelAtAnyMomentKeepsTheOldList",
+      "expect": "killed"
+    },
+    {
+      "name": "a-cancel-does-not-reach-the-check",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "        search?.cancel()\n        check?.cancel()",
+      "new": "        search?.cancel()",
+      "filter": "ProcessMemoryToolCheckTests/testACancelAtAnyMomentKeepsTheOldList",
+      "expect": "killed"
+    },
+    {
+      "name": "a-check-is-no-long-job",
+      "file": "app/Sources/ProcessMemoryToolCore/LabPaths.swift",
+      "old": "search != nil ? .pathsRun : check != nil ? .checkRuns : nil",
+      "new": "search != nil ? .pathsRun : nil",
+      "filter": "ProcessMemoryToolCheckTests/testItIsOneOfTheLongJobs",
+      "expect": "killed"
+    },
+    {
+      "name": "a-list-of-another-program-is-taken",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapJob.swift",
+      "old": "own.allSatisfy { $0.path == program.path }",
+      "new": "own.allSatisfy { !$0.path.isEmpty }",
+      "filter": "ProcessMemoryToolCheckTests/testWhatIsNoListOfThisProgramIsRefusedAndTheOldOneStands",
+      "expect": "killed"
+    },
+    {
+      "name": "two-unknown-builds-are-the-same",
+      "file": "app/Sources/ProcessMemoryCore/PointerMapJob.swift",
+      "old": "self.program != nil && self.program == program.uuid",
+      "new": "self.program == program.uuid",
+      "filter": "ProcessMemoryToolCheckTests/testAListOfLibrariesAloneIsTakenForTheSameBuildOnly",
+      "expect": "killed"
+    },
+    {
+      "name": "the-rows-of-a-list-are-not-looked-at",
+      "file": "app/Sources/ProcessMemoryToolCore/LabCheck.swift",
+      "old": "        guard (try? results.check(isCancelled: isCancelled)) != nil else { return .failure(No(why: .cannotTake)) }\n",
+      "new": "",
+      "filter": "ProcessMemoryToolCheckTests/testWhatIsNoListOfThisProgramIsRefusedAndTheOldOneStands",
+      "expect": "killed"
+    },
+    {
+      "name": "an-address-where-nothing-is-is-checked",
+      "file": "app/Sources/ProcessMemoryToolCore/LabWork.swift",
+      "old": "guard try source.isThere(address) else",
+      "new": "guard try source.isThere(address) || true else",
+      "filter": "ProcessMemoryToolCheckTests/testAnAddressWhereNothingIsIsRefusedAndTheListStands",
+      "expect": "killed"
+    },
+    {
+      "name": "it-can-be-asked-when-only-reading",
+      "file": "app/Sources/ProcessMemoryToolCore/LabCalls.swift",
+      "old": ".handMap, .handPaths, .takeStart, .takePaths, .checkPaths: false",
+      "new": ".handMap, .handPaths, .takeStart, .takePaths: false\n        case .checkPaths: true",
+      "filter": "ProcessMemoryToolCheckTests/testTheWordsAndTheFileOfTheCalls",
+      "expect": "killed"
+    }
+  ]
+}

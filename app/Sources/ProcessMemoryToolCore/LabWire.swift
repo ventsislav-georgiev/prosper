@@ -44,7 +44,8 @@ package enum LabWire {
     /// 16, #3600: several sets of results, each call and news of a search says which.
     /// 17, #3614: the open file of a map or of a list of paths, which goes along with the first byte of its frame.
     /// 18, #3615: a saved start that goes to the tool with its open file, the starts a search for paths compares with, and what its end says of them.
-    package static let version: UInt8 = 18
+    /// 19, #3616: a list of paths that goes back to a tool with its open file, and the check of the list that is there.
+    package static let version: UInt8 = 19
     /// #3615: saved starts at a time, and the highest number of one.
     package static let mostStarts = PointerComparison.mostMaps
     /// Of one search: no more are kept at a time (ScanShelf).
@@ -151,6 +152,8 @@ package enum LabWire {
         case .handMap(let address): [25] + bytes(address)
         case .handPaths: [26]
         case .takeStart(let number, let address, let handed): [27] + bytes(number) + bytes(address) + bytes(handed.size)
+        case .takePaths(let handed): [28] + bytes(handed.size)
+        case .checkPaths(let address): [29] + bytes(address)
         }
     }
 
@@ -282,6 +285,7 @@ package enum LabWire {
         case .texts(let page): out = [18] + texts(page)
         case .handed(let handed): out = [19] + bytes(handed.size)
         case .startTaken(let isOtherBuild): out = [20, isOtherBuild ? 1 : 0]
+        case .pathsTaken(let count, let depth): out = [21] + bytes(count) + [depth]
         }
         return out
     }
@@ -319,6 +323,9 @@ package enum LabWire {
         case .textsProgress(let p): [15] + bytes(p.number) + bytes(p.done) + bytes(p.all) + bytes(p.texts)
         case .textsFound(let found): [16] + bytes(found.number) + bytes(found.count) + [found.end.rawValue] + bytes(found.notRead)
         case .textsStopped(let number, let why): [17] + bytes(number) + [why.rawValue]
+        case .checkProgress(let p): [18] + bytes(p.done) + bytes(p.all) + bytes(p.kept)
+        case .pathsChecked(let c): [19] + bytes(c.before) + bytes(c.kept) + bytes(c.missing) + bytes(c.changed)
+        case .checkStopped(let why, let limit): [20, why.rawValue] + bytes(limit)
         }
     }
 
@@ -626,6 +633,8 @@ private struct LabParts: SizesOnly {
         case 25: return .handMap(try number(UInt64.self))
         case 26: return .handPaths
         case 27: return .takeStart(try number(UInt32.self), address: try number(UInt64.self), try handed())
+        case 28: return .takePaths(try handed())
+        case 29: return .checkPaths(try number(UInt64.self))
         default: throw .payload
         }
     }
@@ -746,6 +755,10 @@ private struct LabParts: SizesOnly {
         case 18: return .texts(try texts())
         case 19: return .handed(try handed())
         case 20: return .startTaken(isOtherBuild: try flag())
+        case 21:
+            let count = try number(UInt64.self), depth = try byte()
+            guard count <= UInt64(MemoryPathsWish.mostPaths), PointerSearchSettings.depths.contains(Int(depth)) else { throw .payload }
+            return .pathsTaken(count: count, depth: depth)
         default: throw .payload
         }
     }
@@ -818,6 +831,15 @@ private struct LabParts: SizesOnly {
             guard found.fits else { throw .payload }
             return .textsFound(found)
         case 17: return .textsStopped(number: try number(UInt32.self), try named(MemoryTextsStop.self))
+        case 18:
+            let now = MemoryPathsCheckProgress(done: try number(UInt64.self), all: try number(UInt64.self), kept: try number(UInt64.self))
+            guard now.fits else { throw .payload }
+            return .checkProgress(now)
+        case 19:
+            let checked = MemoryPathsChecked(before: try number(UInt64.self), kept: try number(UInt64.self), missing: try number(UInt32.self), changed: try number(UInt32.self))
+            guard checked.fits else { throw .payload }
+            return .pathsChecked(checked)
+        case 20: return .checkStopped(try named(MemoryPathsCheckStop.self), limit: try number(UInt64.self))
         default: throw .payload
         }
     }
@@ -868,7 +890,7 @@ package final class LabOutbox: SizesOnly {
     /// false: the pipe is broken.
     package func send(_ message: LabMessage, to pipe: Int32) -> Bool {
         switch message {
-        case .reply(_, .handed(let handed)), .call(_, .takeStart(_, _, let handed)): files.append((bytes.count, handed.file))
+        case .reply(_, .handed(let handed)), .call(_, .takeStart(_, _, let handed)), .call(_, .takePaths(let handed)): files.append((bytes.count, handed.file))
         default: break
         }
         bytes += LabWire.frame(message)

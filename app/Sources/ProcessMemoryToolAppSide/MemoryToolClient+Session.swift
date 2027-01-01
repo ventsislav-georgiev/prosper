@@ -16,6 +16,11 @@ extension MemoryToolClient: MemoryTool {
         guard (1...LabWire.mostStarts).contains(number), let number = UInt32(exactly: number) else { return answer(.failure(.noStart)) }
         call(.takeStart(number, address: address, handed)) { answer(MemoryAnswer.of($0)) }
     }
+
+    /// #3616: a list of paths from an earlier start, in place of the one that is there. No MemoryAsk, for the same reason.
+    package func takePaths(_ handed: LabHanded, _ answer: @escaping @Sendable (Result<MemoryAnswer, MemoryNo>) -> Void) {
+        call(.takePaths(handed)) { answer(MemoryAnswer.of($0)) }
+    }
 }
 
 extension LabCall {
@@ -69,6 +74,7 @@ extension LabCall {
             let numbers = starts.compactMap { (1...LabWire.mostStarts).contains($0) ? UInt32($0) : nil }
             guard numbers.count == starts.count, Set(numbers).count == numbers.count else { throw .noStart }   // none twice: so 16 at most
             return .pathsStart(wish, starts: numbers)
+        case .checkPaths(let address): return .checkPaths(address)
         case .answerPaths(let number, let goOn): return .pathsAnswer(number, goOn: goOn)
         case .paths(let from, let count, let bytes):
             guard let from = UInt64(exactly: from), let count = UInt16(exactly: count), let bytes = UInt8(exactly: bytes) else { throw .tooLong }
@@ -124,6 +130,7 @@ extension MemoryAnswer {
         case .success(.texts(let page)): .success(.texts(page))
         case .success(.handed): .failure(.cannotHand)   // #3614: no MemoryAsk asks for a file, so none comes here
         case .success(.startTaken(let isOtherBuild)): .success(.startTaken(isOtherBuild: isOtherBuild))
+        case .success(.pathsTaken(let count, let depth)): .success(.pathsTaken(count: Int(clamping: count), depth: Int(depth)))
         case .success(.refused(let no)): .failure(MemoryNo(no))
         case .failure(.tooMuch): .failure(.tooLong)
         case .failure(.badRule): .failure(.scan(.badRule))
@@ -174,6 +181,8 @@ extension MemoryNo {
         case .startsTooLarge: .startsTooLarge
         case .noFreeSpace: .noFreeSpace
         case .noStart: .noStart
+        case .checkRuns: .checkRuns
+        case .notInMemory: .notInMemory
         }
     }
 }
@@ -206,6 +215,9 @@ extension MemoryNews {
         case .news(.pathsAsk(let ask)): .pathsAsk(ask)
         case .news(.pathsFound(let found)): .pathsFound(found)
         case .news(.pathsStopped(let why, let limit)): .pathsStopped(words: why.words(limit: limit), start: why.isOfStart ? Int(exactly: limit) : nil)
+        case .news(.checkProgress(let now)): .checkProgress(now)
+        case .news(.pathsChecked(let checked)): .pathsChecked(checked)
+        case .news(.checkStopped(let why, let limit)): .checkStopped(why, limit: limit)
         case .news(.textsProgress(let now)): .textsProgress(now)
         case .news(.textsFound(let found)): .textsFound(found)
         case .news(.textsStopped(let number, let why)): .textsStopped(number: number, why)

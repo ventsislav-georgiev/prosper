@@ -41,7 +41,7 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
     deinit { sets.clear() }
 
     /// What runs instead of a scan, which then does not begin.
-    private var other: LabNo? { map.isRunning ? .mapRuns : paths.isRunning ? .pathsRun : texts.isRunning ? .textsRun : nil }
+    private var other: LabNo? { map.isRunning ? .mapRuns : paths.running ?? (texts.isRunning ? .textsRun : nil) }
 
     /// How far the scan, the map or the search for paths or texts is; nil: none runs.
     var telling: LabNews? { map.news ?? paths.news ?? texts.news ?? sets.telling }
@@ -154,7 +154,7 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             if let other { return .refused(other) }
             guard let made = map.made else { return .refused(.noMap) }
             guard let chosen = starts.chosen(numbers) else { return .refused(.noStart) }
-            return paths.start(wish, on: made, comparing: chosen, onNews: onScanEnd) ? .started : .refused(.pathsRun)
+            return paths.start(wish, on: made, comparing: chosen, onNews: onScanEnd) ? .started : .refused(paths.running ?? .pathsRun)
         case .pathsAnswer(let number, let goOn):
             return paths.answer(number, goOn: goOn) ? .heard : .refused(.noLimit)
         case .paths(let from, let count, let size):
@@ -175,16 +175,27 @@ final class LabWork: @unchecked Sendable {   // `list` in `answer` only
             guard made.region(of: address) != nil else { return .refused(.notInMap) }
             return Self.handed { () throws(PointerHandFault) in try made.handed() }
         case .handPaths:
-            if paths.isRunning { return .refused(.pathsRun) }
+            if let no = paths.running { return .refused(no) }
             guard let found = paths.found else { return .refused(.noPaths) }
             return Self.handed { () throws(PointerHandFault) in try found.results.handed() }
         case .takeStart(let number, let address, let handed):
             guard handed.isRight else { return .refused(.cannotTake) }
-            if paths.isRunning { return .refused(.pathsRun) }   // its end would let go of this one too
+            if let no = paths.running { return .refused(no) }   // its end would let go of this one too
             return try listed { () throws(ProgramModuleFault) in
                 guard let program = try source.program() else { return .refused(.unreadable) }
                 return starts.take(handed, as: number, address: address, for: program)
             }
+        case .takePaths(let handed):
+            guard handed.isRight else { return .refused(.cannotTake) }
+            if let no = paths.running { return .refused(no) }
+            return try listed { () throws(ProgramModuleFault) in try paths.take(handed, in: source) }
+        case .checkPaths(let address):
+            if sets.isSearching { return .refused(.alreadyScanning) }
+            if let other { return .refused(other) }
+            guard paths.found != nil else { return .refused(.noPaths) }
+            // A broken pointer is 0, so paths through one would all "lead" there, and a wrong address would throw away every path.
+            guard try source.isThere(address) else { return .refused(.notInMemory) }
+            return paths.check(for: address, in: source, onNews: onScanEnd) ? .started : .refused(paths.running ?? .noPaths)
         case .askToChange, .takeBack, .change, .hold, .letGo, .pause, .goOn: return .refused(.onlyReading)   // LabServer's and LabHand's; none comes here
         }
     }

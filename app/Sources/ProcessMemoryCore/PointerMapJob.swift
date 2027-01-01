@@ -152,3 +152,46 @@ extension PointerMapJob.Source {
         } catch { throw error == .targetGone ? .targetGone : .unreadable }
     }
 }
+
+/// #3616: where a list of paths is followed again: the program as it runs now.
+package struct PointerPathsGround: Sendable, PointerMapPrivate {
+    package let program: PointerMapProgram
+    /// The program and those the list names, as they lie now. One that is not loaded is not in here.
+    package let libraries: [PointerMapLibrary]
+    package let place: PointerCheckGround
+}
+
+extension PointerMapJob.Source {
+    /// nil as in `program`. Of a program with hundreds of loaded files only those of the list are read.
+    package func ground(for results: PointerResults, isCancelled: @escaping () -> Bool) throws(ProgramModuleFault) -> PointerPathsGround? {
+        guard let files = try files()?.files, let own = files.first(where: \.isMain) else { return nil }
+        let paths = Set(results.libraries.map(\.path))
+        let modules: ProgramModules
+        do throws(ImageFault) {
+            // Each of a path that is there twice: then nobody can tell which one is meant, and it counts as missing.
+            modules = ProgramModules(try ProgramModules.read(files.filter { $0.isMain || paths.contains($0.path) }, ImageMemory(memory)) { !isCancelled() }, number: 0)
+        } catch { throw error == .targetGone ? .targetGone : .unreadable }
+        let libraries = PointerMapLibrary.all(in: modules)
+        return PointerPathsGround(program: PointerMapProgram(path: own.path, uuid: modules.main?.buildID), libraries: libraries,
+                                  place: .program(memory, libraries: libraries, hasSignatures: PointerMapSettings(for: modules).hasSignatures))
+    }
+
+    /// Whether something can be read at this address now.
+    package func isThere(_ address: UInt64) throws(ReadFault) -> Bool {
+        var byte: UInt8 = 0, fault: ReadFault?, got = 0
+        withUnsafeMutableBytes(of: &byte) { room in
+            do throws(ReadFault) { got = try memory.read(address, into: room) } catch { fault = error }
+        }
+        if fault == .targetGone { throw .targetGone }
+        return fault == nil && got == 1
+    }
+}
+
+extension PointerResults {
+    /// #3616: whether this is a list of that program: by the path of the program's own file, as a saved start (LabStarts). A list tells of its
+    /// own file only when a path starts in it. Without one the file must be the same build, as nothing else says whose list it is.
+    package func isOf(_ program: PointerMapProgram) -> Bool {
+        let own = libraries.filter(\.isProgram)
+        return own.isEmpty ? self.program != nil && self.program == program.uuid : own.allSatisfy { $0.path == program.path }
+    }
+}

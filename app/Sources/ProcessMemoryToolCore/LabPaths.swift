@@ -1,9 +1,9 @@
 import Foundation
 import ProcessMemoryCore
 
-/// #3478: the one search for paths on the map (LabMap), and the paths it found. As the map they stay open in here without a name on the
-/// disk: Prosper gets a page at a time. The search works on a queue of its own and never asks the program for anything; all here is for
-/// any thread, but `page`, which reads the program, for the queue of the calls.
+/// #3478: the one search for paths on the map (LabMap), or (#3616) the one check of the paths that are there, and those paths. As the map they stay open in here without a name on the
+/// disk: Prosper gets a page at a time. The search works on a queue of its own and never asks the program for anything, a check (LabCheck)
+/// on the same one; all here is for any thread, but `page` and `take`, which read the program, for the queue of the calls.
 final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     /// Beside the maps, with the same rules.
     static func room(_ settings: ScanSettings) -> PointerMapRoom {
@@ -15,22 +15,30 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
     private let starts: LabStarts
     /// Before a comparison is made, on `queue`. For tests.
     var onComparing: @Sendable () -> Void = {}
+    /// #3616: before a check begins, and when its new list is whole but not yet the one that is there. On `queue`. For tests.
+    var onChecking: @Sendable () -> Void = {}, onChecked: @Sendable () -> Void = {}
     private let queue = DispatchQueue(label: "eu.illegible.prosper.memory-tool.paths", qos: .userInitiated)
     private let over = DispatchGroup()
     private let lock = NSLock()
-    private var search: LabPathsSearch?
+    /// Never both.
+    private var search: LabPathsSearch?, check: LabCheck?
     private var held: PointerPathsHeld?
     private var isClosed = false
 
     init(_ settings: ScanSettings, limits: PointerResultsWriter.Limits = .init(), starts: LabStarts) { (self.settings, self.limits, self.starts) = (settings, limits, starts) }
 
-    var isRunning: Bool { lock.withLock { search != nil } }
-    /// Of the last search that was done, until the next one begins.
+    var isRunning: Bool { running != nil }
+    /// What runs, as the word for a call that must wait for it.
+    var running: LabNo? { lock.withLock { search != nil ? .pathsRun : check != nil ? .checkRuns : nil } }
+    /// Of the last search or check that was done, or as it was taken, until the next search begins.
     var found: PointerPathsHeld? { lock.withLock { held } }
     /// At a limit, for an answer.
     var isWaiting: Bool { lock.withLock { search }?.job?.isWaiting ?? false }
     /// nil also while it waits for an answer, and while a comparison is made: then there is nothing new until that comes.
-    var news: LabNews? { lock.withLock { search }?.job?.progress.map(LabNews.pathsProgress) }
+    var news: LabNews? {
+        let (search, check) = lock.withLock { (self.search, self.check) }
+        return search?.job?.progress.map(LabNews.pathsProgress) ?? check?.progress.map(LabNews.checkProgress)
+    }
 
     /// false: one runs, or the program is closed. `onNews`, on the queue of the work: each question, then how it ended. `chosen`: with none it is
     /// the plain search. When the end is said no start is held here any more.
@@ -38,7 +46,7 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         let search = LabPathsSearch(chosen)
         if chosen.isEmpty { search.goesOn(with: PointerPathsJob(map, wish, room: Self.room(settings), limits: limits, freeSpace: settings.freeSpace)) }
         let isFirst = lock.withLock {
-            guard self.search == nil, !isClosed else { return false }
+            guard self.search == nil, check == nil, !isClosed else { return false }
             (self.search, held) = (search, nil)
             return true
         }
@@ -102,18 +110,80 @@ final class LabPaths: @unchecked Sendable {   // all that changes under `lock`
         }
     }
 
-    func cancel() { lock.withLock { search }?.cancel() }
+    // MARK: #3616
+
+    /// One after the other, never while something runs. `handed` was looked at (LabHanded.isRight). The list that is there goes when the new one is
+    /// whole, and stays when that is refused.
+    func take(_ handed: LabHanded, in source: PointerMapJob.Source) throws(ProgramModuleFault) -> LabReply {
+        let new: PointerPathsHeld
+        switch try LabCheck.take(handed, in: source, settings, isCancelled: { [self] in lock.withLock { isClosed } }) {
+        case .success(let held): new = held
+        case .failure(let no): return .refused(no.why)
+        }
+        let isTaken = lock.withLock {
+            guard search == nil, check == nil, !isClosed else { return false }
+            held = new
+            return true
+        }
+        return isTaken ? .pathsTaken(count: UInt64(new.count), depth: UInt8(clamping: new.results.settings.depth)) : .refused(.cannotTake)
+    }
+
+    /// false: something runs, there is no list, or the program is closed. `onNews`, on the queue of the work: how it ended.
+    func check(for address: UInt64, in source: PointerMapJob.Source, onNews: @escaping @Sendable (LabNews) -> Void) -> Bool {
+        let begun: LabCheck? = lock.withLock {
+            guard search == nil, check == nil, !isClosed, let held else { return nil }
+            let new = LabCheck(held, for: address)
+            check = new
+            return new
+        }
+        guard let begun else { return false }
+        over.enter()
+        queue.async { [self] in
+            let news = work(begun, source)
+            over.leave()
+            onNews(news)
+        }
+        return true
+    }
+
+    private func work(_ check: LabCheck, _ source: PointerMapJob.Source) -> LabNews {
+        onChecking()
+        let end = check.run(in: source, settings, limits)
+        onChecked()
+        // It holds the old list no more, whoever still holds this.
+        check.isOver()
+        return lock.withLock {
+            self.check = nil
+            switch end {
+            case .stopped(let why, let limit): return .checkStopped(why, limit: limit)
+            case .done(let new, let checked):
+                // One that came after the last look of the work, but before this: the list is as it was.
+                guard !isClosed, !check.isCancelled else { return .checkStopped(.cancelled, limit: 0) }
+                held = new
+                return .pathsChecked(checked)
+            }
+        }
+    }
+
+    // MARK: the end
+
+    func cancel() {
+        let (search, check) = lock.withLock { (self.search, self.check) }
+        search?.cancel()
+        check?.cancel()
+    }
 
     /// false: no search waits for the answer to this question.
     func answer(_ number: UInt32, goOn: Bool) -> Bool { lock.withLock { search }?.job?.answer(number, goOn: goOn) ?? false }
 
     /// The program is closed: no paths are held or searched for from here on.
     func clear() {
-        let search = lock.withLock {
+        let (search, check) = lock.withLock {
             (isClosed, held) = (true, nil)
-            return self.search
+            return (self.search, self.check)
         }
         search?.discard()
+        check?.cancel()
     }
 
     /// `read`: of the program. No paths are an empty page, as no hits are.

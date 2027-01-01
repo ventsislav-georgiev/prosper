@@ -51,6 +51,9 @@ package enum MemoryAsk: Equatable, Sendable {
     /// `pathsAsk` comes, and the search waits for `answerPaths` with its number.
     /// #3615: `starts`: only the ways that hold in these saved starts too, by the numbers they were handed over with. None is held after it.
     case findPaths(MemoryPathsWish, starts: [Int] = []), answerPaths(number: UInt32, goOn: Bool)
+    /// #3616: keeps only the paths that lead to this address now, never beside another long job. The end comes as MemoryNews.pathsChecked or
+    /// checkStopped; until the first of them, and after the second, the list is as it was.
+    case checkPaths(UInt64)
     /// `MemoryPathsPage.most` at most, each followed now, with so many bytes from where it leads.
     case paths(from: Int, count: Int, bytes: Int)
     /// #3514: the texts in the memory. The end comes as MemoryNews.textsFound or textsStopped. Another one while it runs takes its place.
@@ -137,6 +140,8 @@ package enum MemoryAnswer: Equatable, Sendable {
     case texts(MemoryTextsPage)
     /// #3615: the saved start is there for the next search for ways. The program was another version then: fewer ways may be left.
     case startTaken(isOtherBuild: Bool)
+    /// #3616: this list of paths is the one that is there now. `depth`: the most steps one may have.
+    case pathsTaken(count: Int, depth: Int)
 }
 
 /// A hit.
@@ -190,6 +195,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
     case notInMap, noPaths, cannotHand
     /// #3615: why a saved start is not taken, and a search that names one that is not there.
     case otherProgram, cannotTake, startsTooLarge, noFreeSpace, noStart
+    /// #3616: the list of paths is being checked; nothing can be read at the address it would be checked for.
+    case checkRuns, notInMemory
     /// `MemoryNews.over` says why.
     case over
 
@@ -232,6 +239,8 @@ package enum MemoryNo: Error, Equatable, Sendable {
         case .startsTooLarge: "The saved starts are too large together. Forget them and save fewer."
         case .noFreeSpace: "There is not enough free space on the disk to use this saved start."
         case .noStart: "One of the saved starts is not there any more. Try again."
+        case .checkRuns: "Prosper is checking the paths. Wait until it is done, or cancel it."
+        case .notInMemory: "This program has nothing at this address now."
         case .tooManyModules: "This program names more loaded files than Prosper can list."
         }
     }
@@ -254,6 +263,8 @@ package enum MemoryNews: Equatable, Sendable {
     case mapProgress(MemoryMapProgress), mapMade(MemoryMapMade), mapStopped(words: String?)
     /// #3478
     case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound), pathsStopped(words: String, start: Int? = nil)
+    /// #3616: `limit` as in MemoryPathsCheckStop.words.
+    case checkProgress(MemoryPathsCheckProgress), pathsChecked(MemoryPathsChecked), checkStopped(MemoryPathsCheckStop, limit: UInt64)
     /// #3514
     case textsProgress(MemoryTextsProgress), textsFound(MemoryTextsFound), textsStopped(number: UInt32, MemoryTextsStop)
     /// Once, and the last one.

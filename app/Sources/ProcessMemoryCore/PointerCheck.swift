@@ -46,6 +46,8 @@ public struct PointerCheckWish: Equatable, Sendable, PointerMapPrivate {
     public var keepsBroken = false
     /// At most one for a library. The new file has the moved starts, so the next check goes without: see `again`.
     public var moves: [PointerCheckMove] = []
+    /// #3616: false: none are tried and proposed, which can take far longer than the check itself when many paths missed.
+    package var findsMoves = true
 
     public init(_ goal: PointerCheckGoal) { self.goal = goal }
 

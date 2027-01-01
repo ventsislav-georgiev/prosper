@@ -36,6 +36,14 @@ public final class PointerCheck: @unchecked Sendable, PointerMapPrivate {
         self.init(results, against: ground, wish: wish, to: file, limits: limits, piece: 1 << 14, block: 1 << 20, calls: .neverOver)
     }
 
+    /// #3616. `freeSpace`: free bytes on the disk of `file`.
+    package convenience init(_ results: PointerResults, against ground: PointerCheckGround, wish: PointerCheckWish, to file: URL,
+                             limits: PointerResultsWriter.Limits, freeSpace: @escaping @Sendable () -> UInt64) {
+        var calls = PointerMapCalls.neverOver
+        calls.free = { _ in freeSpace() }
+        self.init(results, against: ground, wish: wish, to: file, limits: limits, piece: 1 << 14, block: 1 << 20, calls: calls)
+    }
+
     init(_ results: PointerResults, against ground: PointerCheckGround, wish: PointerCheckWish, to file: URL,
          limits: PointerResultsWriter.Limits, piece: Int, block: Int, calls: PointerMapCalls) {
         (self.results, self.ground, self.wish, self.file) = (results, ground, wish, file)
@@ -105,7 +113,7 @@ public final class PointerCheck: @unchecked Sendable, PointerMapPrivate {
         }
         var proposed: [PointerCheckMove] = []
         // Something can be read nearly everywhere, so that says nothing about a move.
-        if wish.goal != .readable {
+        if wish.findsMoves, wish.goal != .readable {
             lock.withLock { now.isTryingMoves = true }
             proposed = try moves(for: missed, follower)
         }

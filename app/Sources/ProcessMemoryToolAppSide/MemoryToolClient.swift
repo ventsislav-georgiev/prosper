@@ -151,7 +151,10 @@ package final class MemoryToolClient: @unchecked Sendable {
         guard call.fits else { return reply(.failure(.tooMuch)) }
         guard call.makesSense else { return reply(.failure(.badRule)) }
         // #3615 (sec-1, H3): this end looks at the file too. The tool would say the same.
-        if case .takeStart(_, _, let handed) = call, !handed.isRight { return reply(.success(.refused(.cannotTake))) }
+        switch call {
+        case .takeStart(_, _, let handed), .takePaths(let handed): if !handed.isRight { return reply(.success(.refused(.cannotTake))) }
+        default: break   // no other brings a file (LabOutbox.send)
+        }
         guard calls.count < LabWire.mostOpen else {
             // #3600: nobody would ask for it again, and the set would stay for good. `take` sends it with the next answer.
             guard case .dropSet = call else { return reply(.failure(.tooManyCalls)) }
@@ -244,7 +247,7 @@ package final class MemoryToolClient: @unchecked Sendable {
         case (.modules(let from), .modules(let page)): page.fits(from: Int(from))
         case (.paths(let from, let count, let bytes), .paths(let page)): page.fits(from: Int(clamping: from), count: Int(count), bytes: Int(bytes))
         case (.texts(let number, let from, let count), .texts(let page)): page.fits(number: number, from: Int(clamping: from), count: Int(count))
-        case (.takeStart, .startTaken): true
+        case (.takeStart, .startTaken), (.takePaths, .pathsTaken), (.checkPaths, .started): true
         case (.handMap, .handed(let got)), (.handPaths, .handed(let got)): got.isRight   // #3614: else its file is closed with the end
         default: false   // the compiler cannot go through all pairs any more; one that is missing above ends the tool
         }

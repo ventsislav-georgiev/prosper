@@ -129,6 +129,19 @@ were checked, and 10 GB stay free on the disk. None is taken while a search for 
 another version. Once the end of a search is said, no start is held any more, named or not, however it ended; they also go when the program is closed.
 A search that is refused leaves them. Nothing in the app hands a start over yet, and no script, no agent and no `ctl` can.
 
+### A list of paths goes back, and is checked (#3616)
+
+Version 19 of the wire. `takePaths(size)` brings the list of an earlier start to the next tool, the same way round and looked at the same way at both
+ends. The tool makes a clone of its own without a name and reads every row of it once. A list of another program is refused (`otherProgram`): the path
+of the main program in the file counts, and when no path of the list starts in the main program, only the same build. The list is then followed in the
+program as it runs now; a library that is not there, or there twice, is missing and gives no address. The list that was there goes only when the new
+one is whole. None is taken while a search for paths or a check runs.
+
+`checkPaths(address)` (`LabCheck`) keeps the paths that lead to that address now, as a new list. It is one of the long jobs and is told as often as the
+map (`checkProgress`), then `pathsChecked` says how many there were and are, and how many libraries are missing or of another version. It never asks at
+a limit. A cancel, too little free space, the end of the program or a fault of the file end it with `checkStopped`, and the list that was there stays.
+An address where nothing can be read is refused (`notInMemory`). Nothing in the app asks for either yet, and no script, no agent and no `ctl` can.
+
 ## The paths in it (#3478)
 
 `LabCall.pathsStart` searches that map for the ways to an address (`LabPaths`, `PointerPathsJob`), never beside a search or a map, and never

@@ -274,8 +274,8 @@ final class ProcessMemoryToolStartsTests: XCTestCase {
         let ends = try XCTUnwrap(StagePipe.pair()), out = LabOutbox()
         defer { close(ends.prosper); close(ends.helper) }
         let handed = try LabHanded.madeUp(tempDir(), [UInt8](repeating: 7, count: 201)), call = LabMessage.call(7, .takeStart(2, address: 0x0102030405060708, handed))
-        XCTAssertEqual(LabWire.frame(call), [0, 0, 0, 27, 18, 5, 0, 0, 0, 7, 27, 0, 0, 0, 2, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 201])
-        XCTAssertEqual(LabWire.frame(.reply(1, .startTaken(isOtherBuild: true))), [0, 0, 0, 8, 18, 6, 0, 0, 0, 1, 20, 1])
+        XCTAssertEqual(LabWire.frame(call), [0, 0, 0, 27, 19, 5, 0, 0, 0, 7, 27, 0, 0, 0, 2, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 201])
+        XCTAssertEqual(LabWire.frame(.reply(1, .startTaken(isOtherBuild: true))), [0, 0, 0, 8, 19, 6, 0, 0, 0, 1, 20, 1])
         let wish = MemoryPathsWish(target: 1), bare = LabWire.frame(.call(1, .pathsStart(wish))), two = LabWire.frame(.call(1, .pathsStart(wish, starts: [3, 4])))
         XCTAssertEqual(bare.last, 0)
         XCTAssertEqual(Array(two.dropFirst(4)), Array(bare.dropFirst(4).dropLast()) + [2, 0, 0, 0, 3, 0, 0, 0, 4])

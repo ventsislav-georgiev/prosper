@@ -208,6 +208,12 @@ package enum LabCall: Equatable, Sendable {
     /// search for paths. Its number is from 1 to LabWire.mostStarts; the one that has it already goes. The file goes with the first byte of the
     /// frame. Nothing in the app calls it yet, and no MemoryAsk does.
     case takeStart(UInt32, address: UInt64, LabHanded)
+    /// #3616: the open file of a list of paths of an earlier start of this program. It takes the place of the list that is there, each path followed
+    /// in the program as it runs now. As with `takeStart`, nothing in the app calls it yet, and no MemoryAsk does.
+    case takePaths(LabHanded)
+    /// Keeps the paths of the list that lead to this address now, as a new list. The end comes as LabNews.pathsChecked or checkStopped; `cancel` ends
+    /// it, and then, as after any other stop, the list is as it was. It never asks at a limit.
+    case checkPaths(UInt64)
 
     /// #3559: what a tool that was started as only reading answers; any other call is refused. A list of what is allowed, without a default: a
     /// new call does not compile until somebody decides.
@@ -215,7 +221,7 @@ package enum LabCall: Equatable, Sendable {
         switch self {
         case .regions, .readMany, .textsStart, .textsStop, .texts: true
         case .scanStart, .scanNext, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn,
-             .mapStart, .pathsStart, .pathsAnswer, .paths, .handMap, .handPaths, .takeStart: false
+             .mapStart, .pathsStart, .pathsAnswer, .paths, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths: false
         }
     }
 
@@ -223,7 +229,7 @@ package enum LabCall: Equatable, Sendable {
     package var fits: Bool {
         switch self {
         case .scanUndo(let set), .forget(let set), .dropSet(let set): set != 0
-        case .regions, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop, .handMap, .handPaths: true
+        case .regions, .askToChange, .takeBack, .modulesStamp, .pause, .goOn, .mapStart, .pathsAnswer, .textsStop, .handMap, .handPaths, .takePaths, .checkPaths: true
         case .textsStart(let wish): wish.typed.utf8.count <= LabWire.longestFilter
         case .texts(_, _, let count): (1...MemoryTextsPage.most).contains(Int(count))
         case .pathsStart(let wish, let starts):
@@ -251,7 +257,7 @@ package enum LabCall: Equatable, Sendable {
         case .mapStart(let wish): wish.makesSense
         case .pathsStart(let wish, _): wish.makesSense
         case .textsStart(let wish): wish.makesSense
-        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts, .handMap, .handPaths, .takeStart: true
+        case .regions, .readMany, .scanUndo, .forget, .dropSet, .results, .askToChange, .takeBack, .change, .hold, .letGo, .modulesStamp, .modules, .pause, .goOn, .pathsAnswer, .paths, .textsStop, .texts, .handMap, .handPaths, .takeStart, .takePaths, .checkPaths: true
         }
     }
 }
@@ -329,6 +335,8 @@ package enum LabNo: UInt8, Sendable, CaseIterable {
     /// #3615: the saved start is of another program; its file is not as it should be; all of them together would be too large; too little room on
     /// the disk; the search names a start that is not here.
     case otherProgram, cannotTake, startsTooLarge, noFreeSpace, noStart
+    /// #3616: the list of paths is being checked; nothing can be read at the address it would be checked for. Of `takePaths` also some above.
+    case checkRuns, notInMemory
 }
 
 package enum LabReply: Equatable, Sendable {
@@ -362,6 +370,8 @@ package enum LabReply: Equatable, Sendable {
     case handed(LabHanded)
     /// #3615: the program was another version then, so fewer paths may be left.
     case startTaken(isOtherBuild: Bool)
+    /// #3616: how many paths, and the most steps one may have.
+    case pathsTaken(count: UInt64, depth: UInt8)
     case refused(LabNo)
 }
 
@@ -394,6 +404,8 @@ package enum LabNews: Equatable, Sendable {
     case pathsProgress(MemoryPathsProgress), pathsAsk(MemoryPathsAsk), pathsFound(MemoryPathsFound)
     /// #3615: `limit` is the number of the start, when it is about one (MemoryPathsStop.isOfStart).
     case pathsStopped(MemoryPathsStop, limit: UInt64)
+    /// #3616: the first as often as mapProgress. `limit`: of what it ran into; 0 without one.
+    case checkProgress(MemoryPathsCheckProgress), pathsChecked(MemoryPathsChecked), checkStopped(MemoryPathsCheckStop, limit: UInt64)
     /// #3514: as often as mapProgress.
     case textsProgress(MemoryTextsProgress), textsFound(MemoryTextsFound), textsStopped(number: UInt32, MemoryTextsStop)
 
