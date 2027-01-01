@@ -1,0 +1,24 @@
+{
+  "entry": 3642,
+  "filter": "ControlSessionsBesideTests",
+  "mutants": [
+    {"name": "m1_an_agents_card_goes", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "guard Self.endedAsShell(r), layout.panes.count > 1 else", "new": "guard layout.panes.count > 1 else",
+     "expect": "killed", "filter": "ControlSessionsBesideTests/testEveryOtherPaneKeepsItsCard"},
+    {"name": "m2_an_old_record_is_an_end", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "$0.ended > 0 && $0.ended >= at - Self.recordSlack", "new": "$0.ended > 0",
+     "expect": "killed", "filter": "ControlSessionsBesideTests/testAnEndBeforeTheCallIsAnErrorAndAnOldRecordIsNoEnd"},
+    {"name": "m3_it_does_not_wait_for_the_person", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "guard !typesInPaneField, layoutRenaming != layout.id, newSession == nil || layout.focused != pane else { continue }\n", "new": "",
+     "expect": "killed", "filter": "ControlSessionsBesideTests/testTheCloseWaitsForThePerson"},
+    {"name": "m4_a_sized_layout_of_the_call_stays", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if ended, now.panes == v.made.panes {", "new": "if !ended, now.panes == v.made.panes {",
+     "expect": "killed", "filter": "ControlSessionsBesideTests/testTheLayoutTheCallMadeGoesWithTheShell"},
+    {"name": "m5_a_pane_of_the_start_stays", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "let made = new ?? agentPanes.last(where: { $0.made.pane == layout.pane(showing: target(.live(key))) })?.made {", "new": "let made = new {",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAShellThatItsOwnStartPutBesideAPageGoesWhenItHasEnded"},
+    {"name": "m6_the_focus_takes_the_keys_from_a_field", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if layout.focused == pane, webKeys?.fieldHasKeys != true { close() }", "new": "if layout.focused == pane { close() }",
+     "expect": "killed", "filter": "ControlSessionsBesideTests/testTheKeysStayWhenAShellsPaneCloses"}
+  ]
+}

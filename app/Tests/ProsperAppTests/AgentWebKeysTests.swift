@@ -651,6 +651,29 @@ import XCTest
         }
     }
 
+    /// #3642: the start itself opened the pane beside the page, so layout.beside finds it shown: it closes with its shell all
+    /// the same. Without layout.beside it stays. The page keeps the keyboard.
+    func testAShellThatItsOwnStartPutBesideAPageGoesWhenItHasEnded() async throws {
+        for asked in [true, false] {
+            let r = try await rig(), spawns = startable(r)
+            enter(r)
+            try land("web", r, spawns)
+            XCTAssertEqual(r.m.layout.order.count, 3, "asked \(asked): \(r.m.layout)")
+            if asked {
+                let made = try ControlSessions.beside(["session": .string("web"), "beside": .string("api")])
+                XCTAssertTrue(made.change == nil, "shown already")
+            }
+            r.m.store?.sessions.removeAll { $0.key == base.paneKey("web") }
+            var gone = base.record("web", ago: 0)
+            gone.ended = r.m.now()
+            r.m.store?.history = [gone]
+            XCTAssertEqual(r.m.layout.order.count, asked ? 2 : 3, "asked \(asked)")
+            try await drawn(r)
+            XCTAssertEqual(r.m.layout.focused, r.web, "asked \(asked)")
+            XCTAssertTrue(r.pageHasKeys, "asked \(asked): \(String(describing: r.win.firstResponder))")
+        }
+    }
+
     /// With the keyboard in the sidebar an agent start shows the form and takes the pane, and so does the own start of the
     /// person, whatever has the keyboard.
     func testEveryOtherNewSessionTakesTheKeyboard() async throws {

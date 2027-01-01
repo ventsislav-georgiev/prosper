@@ -3129,6 +3129,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
             }
             removingPanes = []
         }
+        closeEndedShells(sessions, history)   // #3642: before the resolve too
         step("sidebar.refresh.settle")
         settle()
         step("sidebar.refresh.follow")
@@ -3832,7 +3833,46 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     /// even for a session the layout holds. From the single-pane view (`parked`) the view and the new pane are saved as a
     /// new layout, as Open to the Side does: it keeps the view's id, so the shown pane keeps its runtime and terminal.
     func openBeside(_ key: AgentSessionKey, beside other: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
-        openPane(target(.live(key)), beside: layout.pane(showing: target(.live(other))))
+        let r = openPane(target(.live(key)), beside: layout.pane(showing: target(.live(other))))
+        // #3642: also the pane that the start of the session (landUnseen) opened for the agent before this call.
+        if case let .success(new) = r,
+           let made = new ?? agentPanes.last(where: { $0.made.pane == layout.pane(showing: target(.live(key))) })?.made {
+            shellPanes.removeAll { $0.made.pane == made.pane }
+            shellPanes.append((made, key, now()))
+        }
+        return r
+    }
+
+    /// #3642: the panes an agent opened with layout.beside, each until its session has ended. In memory only.
+    private var shellPanes: [(made: BesidePane, key: AgentSessionKey, at: TimeInterval)] = []
+
+    /// #3642: a pane of `shellPanes` whose session was a shell closes once History has its end, as closeBeside closes one. It
+    /// keeps its card for good when an agent ran in it, when it failed within 2 s of its start, or as the last pane. It waits
+    /// for a later refresh while the New session form is open in it, the person types in a field that a close could end, or
+    /// its layout is not shown or is being renamed.
+    private func closeEndedShells(_ sessions: [AgentSession], _ history: [DchHistoryRecord]) {
+        for (made, key, at) in shellPanes {
+            let pane = made.pane, t = target(.live(key))
+            func done() { shellPanes.removeAll { $0.made.pane == pane } }
+            let home = [layout] + (layouts?.layouts ?? [])
+            guard home.contains(where: { $0.panes.contains { $0.id == pane && $0.target == t } }) else { done(); continue }
+            // `at`: a record of an earlier session of the name is not its end. A store just bound lists nobody yet.
+            guard !sessions.contains(where: { $0.key == key }), layout.pane(showing: t) == pane,
+                  let r = history.filter({ $0.key == key && $0.ended > 0 && $0.ended >= at - Self.recordSlack })
+                      .max(by: { $0.ended < $1.ended }) else { continue }
+            guard Self.endedAsShell(r), layout.panes.count > 1 else { done(); continue }
+            guard !typesInPaneField, layoutRenaming != layout.id, newSession == nil || layout.focused != pane else { continue }
+            done()
+            func close() { _ = undoPane(made, ended: true) || undoPane(BesidePane(pane: pane, view: nil), ended: true) }
+            // The keys in the ended shell go on with the focus; any others stay where they are.
+            if layout.focused == pane, webKeys?.fieldHasKeys != true { close() } else { keepingTypedKeys(close) }
+        }
+    }
+
+    /// #3642: no agent in it, and not a failure by itself within 2 s: the person should see that one never ran.
+    nonisolated static func endedAsShell(_ r: DchHistoryRecord) -> Bool {
+        r.agent == nil && r.codex == nil && !AgentIsland.isInteractiveClaude(r.argv) && !AgentIsland.isInteractiveCodex(r.argv)
+            && (AgentIsland.endedOnPurpose.contains(r.end) || r.ended - r.started > 2)
     }
 
     /// #2848: `key`'s browser pane beside the pane that shows the session itself, by openBeside's own rules and refusals.
@@ -3972,13 +4012,15 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     }
 
     /// closeBeside's close, once the pane is known to be the one the call opened.
-    private func undoPane(_ b: BesidePane) -> Bool {
+    /// #3642: `ended`, its shell did: the layout the call made also goes when the person only sized or zoomed its panes.
+    private func undoPane(_ b: BesidePane, ended: Bool = false) -> Bool {
         guard case var .success(l) = layout.close(b.pane) else { return false }
         // #2807: a zoom the person made on another pane since stays. Still focused is what keeps zoomed == focused (7.4).
         if l.panes.count > 1, layout.zoomed == l.focused { l.zoomed = l.focused }
         if let v = b.view {
             var now = layout
             now.focused = v.made.focused
+            if ended, now.panes == v.made.panes { (now.tree, now.zoomed) = (v.made.tree, v.made.zoomed) }
             guard now == v.made, layoutRenaming != now.id, let s = layouts,
                   let home = s.layouts.first(where: { $0.id == v.parked.id }),
                   case let .success(out) = s.deleting(now.id).flatMap({ $0.activate(home.id) }) else { return false }
@@ -4898,13 +4940,13 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     }
 
     /// #2857: the panes landUnseen opened, the newest last. Kept for the life of the window: the person may come back to a layout.
-    private var agentPanes: [(pane: UUID, target: PaneTarget)] = []
+    private var agentPanes: [(made: BesidePane, target: PaneTarget)] = []
 
     /// #2857: the pane the next agent start opens beside: the newest of agentPanes in this layout that still shows its session, so
     /// the pane the person types in is split once and not by every start. None (closed, another session put in it, another
     /// layout): the focused pane.
     private var agentHost: UUID {
-        agentPanes.last { a in layout.panes.contains { $0.id == a.pane && $0.target?.identity == a.target.identity } }?.pane ?? layout.focused
+        agentPanes.last { a in layout.panes.contains { $0.id == a.made.pane && $0.target?.identity == a.target.identity } }?.made.pane ?? layout.focused
     }
 
     /// Listed: a new pane beside `agentHost`. The focused pane keeps the focus and the keyboard, also when the person types elsewhere
@@ -4921,7 +4963,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
         for s in over {
             if row(id(s.key)) != nil {
                 let new = target(id(s.key))
-                if !secondPaneEndsTyping, case let .success(made?) = openPane(new, beside: agentHost) { agentPanes.append((made.pane, new)) }
+                if !secondPaneEndsTyping, case let .success(made?) = openPane(new, beside: agentHost) { agentPanes.append((made, new)) }
             } else if !s.seen {   // #2857: seen and gone: it ran and ended
                 sayOnDirLine(Self.notListedText(s.key.name, command: false), until: .listed(s.key.name))
                 // As landSpawn: the History may name how it ended. An open form's own sentence keeps its place.

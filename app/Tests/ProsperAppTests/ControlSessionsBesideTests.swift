@@ -580,6 +580,255 @@ final class ControlSessionsBesideTests: XCTestCase {
         }
     }
 
+    // MARK: - #3642: the shell has ended
+
+    /// The list no longer has `name`, then History has its end: the store's two publishes, in their order.
+    @MainActor
+    private func end(_ m: AgentWindowModel, _ name: String, _ end: String = "killed", lived: TimeInterval = 600,
+                     _ edit: (inout DchHistoryRecord) -> Void = { _ in }) {
+        m.store?.sessions.removeAll { $0.key == base.paneKey(name) }
+        var r = base.record(name, ago: 0)
+        r.end = end
+        r.started = r.ended - lived
+        edit(&r)
+        m.store?.history.insert(r, at: 0)
+    }
+
+    /// However it ended, its pane goes once History says so, and all else is as before the call. The focus of the ended
+    /// shell itself goes on to the pane beside it, as with Close Pane.
+    @MainActor
+    func testAShellsPaneClosesWhenTheShellHasEnded() throws {
+        try base.withPaneMenu(true) {
+            for how in ["exit 0", "exit 1", "killed", "stopped", "signal 15 from 42 /bin/zsh"] {
+                for focused in [false, true] {
+                    let (m, _) = model(["api", "web"]), why = "\(how), focused \(focused)"
+                    defer { m.close() }
+                    m.focusPane(try base.paneID(m, "web"))
+                    m.focusPane(try base.paneID(m, "api"))
+                    m.keyFocus = .sidebar
+                    var was = State(m)
+                    try withSeams(m) { XCTAssertEqual(try beside("db", focused ? "api" : "web").result, answer(true), why) }
+                    if focused { m.focusPane(try base.paneID(m, "db")); m.keyFocus = .sidebar }
+                    m.store?.sessions.removeAll { $0.key == base.paneKey("db") }
+                    XCTAssertEqual(names(m.layout), focused ? ["api", "db", "web"] : ["api", "web", "db"], "\(why): not before its end is known")
+                    end(m, "db", how)
+                    was.writes = m.layoutWrites
+                    XCTAssertEqual(State(m), was, why)
+                }
+            }
+        }
+    }
+
+    /// From the single-pane view: the layout of the call goes with the pane, also when its panes were sized or zoomed. One
+    /// the person named stays, with the pane that is left.
+    @MainActor
+    func testTheLayoutTheCallMadeGoesWithTheShell() throws {
+        let size = AgentWindowD1Tests.wideArea.size
+        let person: [(String, Bool, @MainActor (AgentWindowModel) -> Void)] = [
+            ("nothing", true, { _ in }),
+            ("size", true, { m in m.nudge([], up: true, in: size) }),
+            ("zoom", true, { m in XCTAssertTrue(m.perform(.zoom)) }),
+            ("name", false, { m in XCTAssertTrue(m.renameLayout(m.layout.id, to: "Mine") == nil) }),
+        ]
+        try base.withPaneMenu(true) {
+            for (what, goes, act) in person {
+                let (m, _) = try singleView()
+                defer { m.close() }
+                var was = State(m)
+                try withSeams(m) { XCTAssertEqual(try beside("ops", "db").result, answer(true), what) }
+                let made = State(m)
+                act(m)
+                XCTAssertEqual(State(m) != made, what != "nothing", "\(what): the person's change took")
+                end(m, "ops")
+                XCTAssertEqual(names(m.layout), ["db"], what)
+                XCTAssertEqual(m.parked == nil, !goes, what)
+                if goes {
+                    was.writes = m.layoutWrites
+                    XCTAssertEqual(State(m), was, what)
+                } else {
+                    XCTAssertEqual(m.layouts?.activeLayout?.name, "Mine")
+                    XCTAssertEqual(m.layout.focused, was.layout.focused)
+                }
+            }
+        }
+    }
+
+    /// The card stays: in a pane the person opened, for an agent, after a failure at once, and for the last pane.
+    @MainActor
+    func testEveryOtherPaneKeepsItsCard() throws {
+        let agents: [(String, (inout DchHistoryRecord) -> Void)] = [
+            ("claude in it", { $0.agent = DchHistoryRecord.Agent(kind: "claude") }),
+            ("codex in it", { $0.codex = DchHistoryRecord.Codex(threadID: "t") }),
+            ("started as claude", { $0.argv = ["claude"] }),
+            ("started as codex", { $0.argv = ["codex"] }),
+        ]
+        try base.withPaneMenu(true) {
+            for (what, edit) in agents {
+                let (m, _) = model(["api", "web"])
+                defer { m.close() }
+                try withSeams(m) { XCTAssertEqual(try beside("db", "api").result, answer(true), what) }
+                end(m, "db", "killed", edit)
+                XCTAssertEqual(names(m.layout), ["api", "db", "web"], what)
+            }
+            for (how, lived, stays) in [("exit 127", 1.0, true), ("signal 9", 2, true), ("exit 127", 3, false), ("exit 0", 1, false), ("killed", 1, false)] {
+                let (m, _) = model(["api", "web"])
+                defer { m.close() }
+                try withSeams(m) { XCTAssertEqual(try beside("db", "api").result, answer(true)) }
+                end(m, "db", how, lived: lived)
+                XCTAssertEqual(names(m.layout), stays ? ["api", "db", "web"] : ["api", "web"], "\(how) after \(lived) s")
+            }
+            let (own, _) = model(["api"])
+            defer { own.close() }
+            own.select(.live(base.paneKey("db")), placement: .side)
+            XCTAssertEqual(names(own.layout), ["api", "db"])
+            try withSeams(own) { XCTAssertEqual(try beside("db", "api").result, answer(true), "shown already") }
+            end(own, "db")
+            XCTAssertEqual(names(own.layout), ["api", "db"], "the person's")
+
+            let (last, _) = model(["api"])
+            defer { last.close() }
+            try withSeams(last) { XCTAssertEqual(try beside("db", "api").result, answer(true)) }
+            last.closePane(try base.paneID(last, "api"))
+            end(last, "db")
+            XCTAssertEqual(names(last.layout), ["db"], "the last pane")
+            XCTAssertTrue(last.perform(.split(.columns)))
+            last.refresh()
+            XCTAssertEqual(last.layout.panes.count, 2, "nor later")
+        }
+    }
+
+    /// The pane shows another session by now: it stays, also once that one has ended.
+    @MainActor
+    func testARetargetedPaneStays() throws {
+        try base.withPaneMenu(true) {
+            let (m, _) = model(["api", "web"], more: ["db", "ops"])
+            defer { m.close() }
+            try withSeams(m) { XCTAssertEqual(try beside("db", "api").result, answer(true)) }
+            m.choose(.live(base.paneKey("ops")), into: try base.paneID(m, "db"))
+            end(m, "db")
+            XCTAssertEqual(names(m.layout), ["api", "ops", "web"])
+            end(m, "ops")
+            XCTAssertEqual(names(m.layout), ["api", "ops", "web"])
+        }
+    }
+
+    @MainActor
+    func testOfTwoShellsOnlyTheEndedOnesPaneCloses() throws {
+        try base.withPaneMenu(true) {
+            let (m, _) = model(["api"], more: ["db", "ops"])
+            defer { m.close() }
+            try withSeams(m) {
+                XCTAssertEqual(try beside("db", "api").result, answer(true))
+                XCTAssertEqual(try beside("ops", "db").result, answer(true))
+            }
+            end(m, "db")
+            XCTAssertEqual(names(m.layout), ["api", "ops"])
+            end(m, "ops")
+            XCTAssertEqual(names(m.layout), ["api"])
+        }
+    }
+
+    /// Ended before the call: an error, as for any name that is not listed. A list that is empty for a moment beside the
+    /// record of an earlier session of the name is no end.
+    @MainActor
+    func testAnEndBeforeTheCallIsAnErrorAndAnOldRecordIsNoEnd() throws {
+        try base.withPaneMenu(true) {
+            let (m, _) = model(["api"])
+            defer { m.close() }
+            end(m, "db")
+            let was = State(m)
+            try withSeams(m, store: m.store) { XCTAssertThrowsError(try beside("db", "api")) }
+            XCTAssertEqual(State(m), was)
+
+            let (n, _) = model(["api"])
+            defer { n.close() }
+            n.store?.history = [base.record("db")]
+            try withSeams(n) { XCTAssertEqual(try beside("db", "api").result, answer(true)) }
+            let all = try XCTUnwrap(n.store?.sessions)
+            n.store?.sessions = []
+            XCTAssertEqual(names(n.layout), ["api", "db"])
+            n.store?.sessions = all
+            end(n, "db")
+            XCTAssertEqual(names(n.layout), ["api"])
+        }
+    }
+
+    /// The form open in the pane, its layout being renamed or not on screen: the pane stays, and goes with the next refresh
+    /// after that.
+    @MainActor
+    func testTheCloseWaitsForThePerson() throws {
+        let person: [(String, @MainActor (AgentWindowModel, UUID) -> Void, @MainActor (AgentWindowModel, UUID) -> Void)] = [
+            ("form", { m, p in m.focusPane(p); m.openNewSession(); XCTAssertTrue(m.newSession != nil) }, { m, _ in m.cancelNewSession() }),
+            ("renaming", { m, _ in m.beginLayoutRename(m.layout.id); XCTAssertTrue(m.layoutRenaming != nil) },
+             { m, _ in m.endLayoutRename(m.layout.id, nil) }),
+            ("another layout", { m, _ in XCTAssertTrue(m.newLayout() == nil) }, { m, home in XCTAssertTrue(m.switchLayout(home) == nil) }),
+        ]
+        try base.withPaneMenu(true) {
+            for (what, begin, over) in person {
+                let (m, _) = model(["api", "web"])
+                defer { m.close() }
+                let home = m.layout.id
+                try withSeams(m) { XCTAssertEqual(try beside("db", "api").result, answer(true), what) }
+                begin(m, try base.paneID(m, "db"))
+                end(m, "db")
+                let held = m.layouts?.layouts.first { $0.id == home }
+                XCTAssertEqual(held.map(names), ["api", "db", "web"], what)
+                over(m, home)
+                m.refresh()
+                XCTAssertEqual(names(m.layout), ["api", "web"], what)
+            }
+        }
+    }
+
+    /// The keys in api's terminal stay there. A field of the panes holds the close back; a field of the sidebar keeps the
+    /// keys through it, also when the ended shell had the focus.
+    @MainActor
+    func testTheKeysStayWhenAShellsPaneCloses() throws {
+        enum Keys: CaseIterable { case terminal, paneField, sidebarField }
+        try base.withPaneMenu(true) {
+            for keys in Keys.allCases {
+                let (m, log) = try windowModel(["api"])
+                m.setVisible(true)
+                defer { m.close() }
+                let (win, host) = base.focusWindow(m)
+                defer { win.close() }
+                base.endRests(log)
+                base.paneFocusSettle(host) { m.terminal.phase == .live && m.terminal.view?.window === win }
+                try withSeams(m) { XCTAssertEqual(try beside("db", "api").result, answer(true), "\(keys)") }
+                base.endRests(log)
+                let holds: NSResponder
+                switch keys {
+                case .terminal:
+                    let api = try XCTUnwrap(m.terminal.view)
+                    XCTAssertTrue(m.focusSelection())
+                    base.paneFocusSettle(host) { win.firstResponder === api }
+                    holds = api
+                case .paneField, .sidebarField:
+                    if keys == .sidebarField { m.focusPane(try base.paneID(m, "db")) }
+                    base.paneFocusDrain(host)
+                    m.dropPendingFocus()
+                    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+                    if keys == .sidebarField { field.placeholderString = AgentHistoryFilterField.placeholder }
+                    host.addSubview(field)
+                    XCTAssertTrue(win.makeFirstResponder(field))
+                    holds = try XCTUnwrap(win.firstResponder)
+                    XCTAssertEqual(m.typesInPaneField, keys == .paneField, "premise")
+                }
+                XCTAssertTrue(win.firstResponder === holds, "\(keys): premise")
+                end(m, "db")
+                base.paneFocusDrain(host)
+                XCTAssertTrue(win.firstResponder === holds, "\(keys): \(String(describing: win.firstResponder))")
+                XCTAssertEqual(names(m.layout), keys == .paneField ? ["api", "db"] : ["api"], "\(keys)")
+                if keys == .paneField {
+                    XCTAssertTrue(win.makeFirstResponder(nil))
+                    m.refresh()
+                    XCTAssertEqual(names(m.layout), ["api"], "typed no more")
+                }
+                XCTAssertFalse(win.isVisible || win.isKeyWindow, "never shown")
+            }
+        }
+    }
+
     // MARK: - The wire
 
     /// Over reply(): refused while the switch is off with nothing changed; on, one log line for the pane made and none for

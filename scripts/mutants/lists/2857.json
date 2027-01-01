@@ -18,7 +18,7 @@
      "old": "openPane(new, beside: agentHost)", "new": "openPane(new, beside: layout.focused)",
      "expect": "killed", "filter": "AgentWebKeysTests/testSeveralAgentStartsSplitThePersonsPaneOnce", "note": "the pane the person types in shrinks with every start"},
     {"name": "m6_a_pane_the_person_took_over_is_still_the_agents", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "$0.id == a.pane && $0.target?.identity == a.target.identity", "new": "$0.id == a.pane",
+     "old": "$0.id == a.made.pane && $0.target?.identity == a.target.identity", "new": "$0.id == a.made.pane",
      "expect": "killed", "filter": "AgentWebKeysTests/testWhereTheNextAgentStartGoesAfterThePersonsHand", "note": "the pane the person put another session in is split"}
   ]
 }
