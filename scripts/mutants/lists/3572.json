@@ -1,0 +1,24 @@
+{
+  "entry": 3572,
+  "filter": "LuaJSONWorkTests",
+  "mutants": [
+    {"name": "m1_each_step_searches_its_key_on_the_chain", "file": "app/Sources/CLua/clua_shim.c",
+     "old": "        return place + 1;\n", "new": "        lua_pushvalue(L, -2);\n        lua_rawget(L, idx);\n        lua_settop(L, -2);\n        return place + 1;\n",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testOneLongChainEncodesInLinearWork"},
+    {"name": "m2_a_text_is_read_for_nothing", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "guard clua_host_work(L, bytes * Int(CLUA_WORK_JSON_READ)) == 0 else { return pushNil() }", "new": "_ = bytes",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testATextTakesFromTheBudget"},
+    {"name": "m3_building_hears_no_stop_and_has_no_budget", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "        try charge(Int(CLUA_WORK_JSON_BUILD))\n", "new": "",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testAStopIsHeardBetweenTwoValues"},
+    {"name": "m4_a_value_that_cannot_fit_is_built", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "guard room <= max(0, memoryLimit) - bytes else {", "new": "guard room >= 0 else {",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testAValueThatCannotFitIsRefusedBeforeTheWork"},
+    {"name": "m5_texts_of_one_hash_are_free", "file": "app/Sources/CLua/lstring.c",
+     "old": "  chargetexts(steps);\n  /* else must create a new string */\n", "new": "",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testShortTextsOfOneHashAreCharged"},
+    {"name": "m6_what_is_left_out_shifts_the_shapes", "file": "app/Sources/LuaRuntime/LuaRuntime.swift",
+     "old": "            order.skip(array)\n", "new": "",
+     "expect": "killed", "filter": "LuaJSONWorkTests/testWhatIsLeftOutTakesNoShapeFromTheRest"}
+  ]
+}

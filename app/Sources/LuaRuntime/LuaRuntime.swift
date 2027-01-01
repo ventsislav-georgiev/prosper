@@ -431,13 +431,7 @@ public final class LuaRuntime {
             if CFGetTypeID(n as CFTypeRef) == CFBooleanGetTypeID() {
                 lua_pushboolean(thread, n.boolValue ? 1 : 0)
             } else {
-                // objCType 'd' (100) / 'f' (102) are reals; the rest are integral.
-                let t = n.objCType.pointee
-                if t == 100 || t == 102 {
-                    lua_pushnumber(thread, n.doubleValue)
-                } else {
-                    lua_pushinteger(thread, lua_Integer(n.int64Value))
-                }
+                pushNumber(n)
             }
         case let dict as [String: Any]:
             lua_createtable(thread, 0, Int32(clamping: dict.count))
@@ -458,11 +452,94 @@ public final class LuaRuntime {
         }
     }
 
+    /// #3572: which of the arrays Foundation gave were objects, in the order they end: a walk from the last value to the
+    /// first takes them from the back.
+    private struct JSONOrder {
+        private var objects: [UInt8] = []
+        /// Writes the objects of `text` as arrays. False if it is malformed.
+        mutating func take(_ text: inout Data, _ room: inout Int) -> Bool {
+            var wellFormed = false
+            text.withUnsafeMutableBytes { raw in
+                guard let start = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                objects = [UInt8](unsafeUninitializedCapacity: raw.count / 2 + 1) { places, count in
+                    wellFormed = clua_json_flatten(start, raw.count, places.baseAddress, &count, &room) != 0
+                    if !wellFormed { count = 0 }
+                }
+            }
+            return wellFormed
+        }
+        mutating func next() -> Bool { objects.popLast() == 1 }
+        /// Leaves out an array that is not built, and all in it.
+        mutating func skip(_ array: CFArray) {
+            _ = next()
+            for case let inner as NSArray in array as NSArray { skip(inner) }
+        }
+    }
+
+    /// Pushes one value of `pushJSON(text:)`. From the last entry to the first: of two with one key the first counts, as in
+    /// Foundation, and it is written last. An entry with null is none, and an element with null is left out.
+    private func build(_ value: AnyObject, depth: Int32, _ order: inout JSONOrder) throws {
+        try charge(Int(CLUA_WORK_JSON_BUILD))
+        let type = CFGetTypeID(value)
+        guard type == CFArrayGetTypeID() else {
+            guard type == CFNumberGetTypeID(), depth < 256, lua_checkstack(thread, 1) != 0 else { return pushJSON(value, depth: depth) }
+            return pushNumber(unsafeDowncast(value, to: NSNumber.self))
+        }
+        let array = unsafeDowncast(value, to: NSArray.self) as CFArray
+        guard depth < 256, lua_checkstack(thread, 3) != 0 else {
+            order.skip(array)
+            return pushNil()
+        }
+        var at = CFArrayGetCount(array)
+        if order.next() {
+            lua_createtable(thread, 0, Int32(clamping: at / 2))
+            while at >= 2 {
+                at -= 2
+                try build(Self.item(array, at + 1), depth: depth + 1, &order)
+                lua_setfield(thread, -2, Self.item(array, at) as? String ?? "")
+            }
+            return
+        }
+        lua_createtable(thread, Int32(clamping: at), 0)
+        let null = UnsafeRawPointer(Unmanaged.passUnretained(NSNull()).toOpaque())   // there is one only
+        var place = lua_Integer(at)
+        for i in 0..<at where CFArrayGetValueAtIndex(array, i) == null { place -= 1 }
+        while at > 0 {
+            at -= 1
+            if CFArrayGetValueAtIndex(array, at) == null { continue }
+            try build(Self.item(array, at), depth: depth + 1, &order)
+            lua_rawseti(thread, -2, place)
+            place -= 1
+        }
+    }
+
+    /// Element `i` as it lies in the array: as `Any` each costs several times as much.
+    private static func item(_ array: CFArray, _ i: CFIndex) -> AnyObject {
+        guard let pointer = CFArrayGetValueAtIndex(array, i) else { return NSNull() }
+        return Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
+    }
+
+    private func pushNumber(_ n: NSNumber) {
+        // objCType 'd' (100) / 'f' (102) are reals; the rest are integral.
+        let t = n.objCType.pointee
+        if t == 100 || t == 102 {
+            lua_pushnumber(thread, n.doubleValue)
+        } else {
+            lua_pushinteger(thread, lua_Integer(n.int64Value))
+        }
+    }
+
     /// Push the value of a JSON text (see `pushJSON`), nil for a malformed one. #3544: Foundation goes one call deeper for
     /// each array or object inside another, up to 512, which a 512 KB stack does not hold: a text too deep for the stack
     /// left is not read, and the running host call fails with an error when it returns.
+    ///
+    /// #3572: the text is charged to the running call by its bytes before it is looked at, and each value when it is built,
+    /// where a stop is heard too. A value that surely takes more than the memory limit is refused before Foundation sees
+    /// the text. Then too the host call fails when it returns, and a script never sees the nil.
     package func pushJSON(text: String) {
         var text = text
+        let bytes = text.utf8.count
+        guard clua_host_work(L, bytes * Int(CLUA_WORK_JSON_READ)) == 0 else { return pushNil() }
         let depth = text.withUTF8 { bytes in
             bytes.withMemoryRebound(to: CChar.self) { clua_json_depth($0.baseAddress, $0.count) }
         }
@@ -471,9 +548,21 @@ public final class LuaRuntime {
             clua_host_refuse(L, CLUA_REFUSED_STACK)
             return pushNil()
         }
-        guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])
+        var data = Data(text.utf8), order = JSONOrder(), room = 0
+        guard order.take(&data, &room) else { return pushNil() }
+        guard room <= max(0, memoryLimit) - bytes else {   // the text is the script's, and stays while this runs
+            clua_host_refuse(L, CLUA_REFUSED_MEMORY)
+            return pushNil()
+        }
+        guard let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         else { return pushNil() }
-        pushJSON(value)
+        let top = lua_gettop(thread)
+        clua_host_chains(L, 1)
+        defer { clua_host_chains(L, 0) }
+        do { try build(value as AnyObject, depth: 0, &order) } catch {
+            lua_settop(thread, top)   // the tables it was at
+            pushNil()
+        }
     }
 
     /// Serialise the Lua value at stack `index` to a JSON string, so heavy
@@ -561,6 +650,9 @@ public final class LuaRuntime {
         }
     }
 
+    /// #3572: both walks go by places (`clua_table_count`, `clua_table_next`), never by keys: `lua_next` searches its key at
+    /// each step, and keys on one chain would cost the square of their number. Nothing here writes to the table or runs a
+    /// metamethod.
     private func tableToJSON(at index: Int32, depth: Int32, _ walk: inout JSONWalk) throws -> Any {
         guard lua_checkstack(thread, 4) != 0 else { return NSNull() }
         // Absolute index so the pushes below don't shift a relative one.
@@ -569,41 +661,34 @@ public final class LuaRuntime {
 
         try charge(clua_table_slots(thread, abs))   // emptied places are walked over too
         // Count entries to tell a pure 1..n sequence (array) from a map.
-        var count = 0
-        lua_pushnil(thread)
-        while lua_next(thread, abs) != 0 {
-            count += 1
-            walk.values += 1
-            guard walk.values <= Int(CLUA_JSON_VALUES) else {
-                clua_host_refuse(L, CLUA_REFUSED_VALUES)
-                throw JSONWalk.Over()
-            }
-            clua_pop(thread, 1)   // pop value, keep key for the next step
+        let count = clua_table_count(thread, abs)
+        walk.values += count
+        guard walk.values <= Int(CLUA_JSON_VALUES) else {
+            clua_host_refuse(L, CLUA_REFUSED_VALUES)
+            throw JSONWalk.Over()
         }
 
+        var place = 0
         if count > 0 && count == seqLen {
-            var arr: [Any] = []
-            arr.reserveCapacity(seqLen)
-            for i in 1...seqLen {
-                lua_rawgeti(thread, abs, lua_Integer(i))
-                arr.append(try toJSONValue(at: -1, depth: depth + 1, &walk))
-                clua_pop(thread, 1)
+            // By place and not by number: a number that is not there (#t may be past a gap) would be searched on a chain.
+            var arr = [Any](repeating: NSNull(), count: seqLen)
+            while true {
+                place = clua_table_next(thread, abs, place)
+                if place == 0 { return arr }
+                let i = lua_isinteger(thread, -2) != 0 ? lua_tointegerx(thread, -2, nil) : 0
+                if i >= 1, i <= seqLen { arr[Int(i) - 1] = try toJSONValue(at: -1, depth: depth + 1, &walk) }
+                clua_pop(thread, 2)
             }
-            return arr
         }
 
         var dict: [String: Any] = [:]
-        lua_pushnil(thread)
-        while lua_next(thread, abs) != 0 {
-            // key at -2, value at -1. Duplicate the key before stringifying:
-            // lua_tolstring coerces a number key in place, which would corrupt
-            // the key lua_next relies on to advance.
-            lua_pushvalue(thread, -2)
-            let key = try luaString(at: -1, &walk) ?? ""
-            clua_pop(thread, 1)   // pop the duplicated key
+        while true {
+            place = clua_table_next(thread, abs, place)
+            if place == 0 { return dict }
+            // lua_tolstring turns a number into its text where it lies: in this copy of the key, not in the table.
+            let key = try luaString(at: -2, &walk) ?? ""
             dict[key] = try toJSONValue(at: -1, depth: depth + 1, &walk)
-            clua_pop(thread, 1)   // pop value, keep original key for lua_next
+            clua_pop(thread, 2)
         }
-        return dict
     }
 }

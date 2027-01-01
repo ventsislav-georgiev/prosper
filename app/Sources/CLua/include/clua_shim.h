@@ -170,10 +170,33 @@ int          clua_host_work(lua_State *L, size_t units);
 #define CLUA_REFUSED_VALUES 1 /* more than CLUA_JSON_VALUES */
 #define CLUA_REFUSED_MEMORY 2 /* its result would not fit under the memory cap: "not enough memory" */
 void         clua_host_refuse(lua_State *L, int why);
-/* Places of a table, empty ones included: what one walk over it with lua_next costs. 0 for anything else. */
+/* Places of a table, empty ones included: what one walk over it costs. 0 for anything else. */
 size_t       clua_table_slots(lua_State *L, int idx);
+/* #3572: a walk over the table at idx by places, not by keys: lua_next searches its key again at each step, so keys on
+** one chain cost the square of their number. Pushes key and value of the first filled place from 'place' on (0 begins;
+** the caller made room for two) and gives the place to go on from, or pushes nothing and gives 0 at the end. Runs no
+** metamethod and never raises. A collection meanwhile may empty places (weak tables), but moves none; a write may. */
+size_t       clua_table_next(lua_State *L, int idx, size_t place);
+/* The filled places of a table: how many entries such a walk gives. 0 for anything else. */
+size_t       clua_table_count(lua_State *L, int idx);
 /* The fewest bytes a text can take as JSON, without its quotes. */
 size_t       clua_json_bytes(const char *s, size_t len);
+/* #3572: the other way, LuaRuntime.pushJSON(text:). The text is charged before it is read, a value when it is built; like the
+** two above, below the real cost (reading: 1-28 ns a byte; building: about 100 ns a value). */
+#define CLUA_WORK_JSON_READ       4       /* one byte of text */
+#define CLUA_WORK_JSON_BUILD      50      /* one value built */
+#define CLUA_JSON_DEPTH           512     /* levels read, as in pushJSON(text:); a deeper text counts as malformed */
+/* Writes each object of a JSON text as an array of its keys and values, {"a":1} as ["a",1], in place, so that Foundation
+** makes no dictionary of it: keys with one hash cost that the square of their number, and no stop is heard meanwhile.
+** objects (len / 2 places) gets 1 for an object and 0 for an array, in the order they close, and count how many; room
+** the bytes the value takes in Lua at least (tables, elements, entries and the longest text). 0: surely malformed
+** or too deep. After 1 the text is JSON exactly if it was before. */
+int          clua_json_flatten(char *s, size_t len, unsigned char *objects, size_t *count, size_t *room);
+/* While on, this thread's clua_work_nostate charges L also inside a host function: a walk along a long chain then counts.
+** Turn it off before the host function returns or calls a script. */
+void         clua_host_chains(lua_State *L, int on);
+/* The hash a short text has in L; only test rows ask. */
+unsigned int clua_text_hash(lua_State *L, const char *s, size_t len);
 /* Two strings of la and lb bytes compared by one instruction (lvm.c). */
 #define CLUA_WORK_STRINGS(L, la, lb) do { size_t clua_l_ = (la) < (lb) ? (la) : (lb); \
     if (clua_l_ >= CLUA_WORK_STRING_MIN) clua_work((L), clua_l_ / CLUA_WORK_STRING_BYTES, 1); } while (0)

@@ -8,6 +8,7 @@
 #include "clua_stack.h"
 #include "lstate.h"  /* #1126: L->allowhook */
 #include "ldebug.h"  /* #1145: luaG_runerror */
+#include "lstring.h" /* #3572: luaS_hash */
 #include "ltable.h"  /* #3552: luaH_realasize */
 
 /* R1154-1: every top-level call passes no message handler (msgh 0). A handler would run on every error with the memory
@@ -237,11 +238,17 @@ void clua_work(lua_State *L, size_t count, size_t weight) {
 ** made where no lua_State is at hand. Set by clua_mem_enforce and host_call's restore; cleared when that cap goes off
 ** again (clua_mem_enforce(L, 0)) and by clua_close. */
 static _Thread_local clua_mem *thread_counter;
+/* #3572: the state whose host function wants its walks charged too (clua_host_chains), else NULL. */
+static _Thread_local clua_mem *host_counter;
+
+void clua_host_chains(lua_State *L, int on) {
+    host_counter = on ? counter_of(L) : NULL;
+}
 
 void clua_work_nostate(size_t count, size_t weight) {
-    clua_mem *m = thread_counter;
+    clua_mem *m = host_counter != NULL ? host_counter : thread_counter;
     size_t units;
-    if (m == NULL || m->worklimit == 0 || !m->enforce)
+    if (m == NULL || m->worklimit == 0 || (!m->enforce && m != host_counter))
         return; /* no armed call, or a host function is running */
     units = weight != 0 && count > SIZE_MAX / weight ? SIZE_MAX : count * weight;
     m->work = units > SIZE_MAX - m->work ? SIZE_MAX : m->work + units;
@@ -273,6 +280,48 @@ size_t clua_table_slots(lua_State *L, int idx) {
     return (size_t)luaH_realasize(t) + (size_t)sizenode(t);
 }
 
+size_t clua_table_next(lua_State *L, int idx, size_t place) {
+    Table *t;
+    size_t asize, all;
+    if (lua_type(L, idx) != LUA_TTABLE)
+        return 0;
+    t = (Table *)(uintptr_t)lua_topointer(L, idx);
+    asize = luaH_realasize(t);
+    all = asize + (size_t)sizenode(t);
+    for (; place < all; place++) {
+        StkId top = L->top.p;
+        if (place < asize) {
+            if (isempty(&t->array[place]))
+                continue;
+            setivalue(s2v(top), (lua_Integer)place + 1);
+            setobj2s(L, top + 1, &t->array[place]);
+        } else {
+            Node *n = gnode(t, place - asize);
+            if (isempty(gval(n)))
+                continue;
+            getnodekey(L, s2v(top), n);
+            setobj2s(L, top + 1, gval(n));
+        }
+        L->top.p = top + 2;
+        return place + 1;
+    }
+    return 0;
+}
+
+size_t clua_table_count(lua_State *L, int idx) {
+    const Table *t;
+    size_t i, n = 0, asize;
+    if (lua_type(L, idx) != LUA_TTABLE)
+        return 0;
+    t = (const Table *)lua_topointer(L, idx);
+    asize = luaH_realasize(t);
+    for (i = 0; i < asize; i++)
+        n += !isempty(&t->array[i]);
+    for (i = 0; i < (size_t)sizenode(t); i++)
+        n += !isempty(gval(gnode(t, i)));
+    return n;
+}
+
 size_t clua_json_bytes(const char *s, size_t len) {
     size_t sum = len, i; /* at most 6 * len, and len is a live string: cannot wrap */
     for (i = 0; i < len; i++) {
@@ -282,6 +331,75 @@ size_t clua_json_bytes(const char *s, size_t len) {
         sum += (size_t)(two + 5 * six);
     }
     return sum;
+}
+
+int clua_json_flatten(char *s, size_t len, unsigned char *objects, size_t *count, size_t *room) {
+    enum { OPEN, COMMA, KEY, COLON, VALUE } last = VALUE; /* what came before, blanks left out */
+    unsigned char kinds[CLUA_JSON_DEPTH + 1]; /* 1: this level is an object; level 0 is the text itself */
+    size_t depth = 0, i, n = 0, sum = 0, longest = 0;
+    int object = 0; /* kinds[depth] */
+    kinds[0] = 0;
+    for (i = 0; i < len; i++) {
+        int first = object && last <= COMMA; /* only a key may stand here */
+        switch (s[i]) {
+        case ' ': case '\t': case '\n': case '\r':
+            break;
+        case '"': {
+            size_t from = ++i, less = 0;
+            for (; i < len && s[i] != '"'; i++) {
+                if (s[i] == '\\') {
+                    i++;
+                    less += i < len && s[i] == 'u' ? 5 : 1;
+                }
+            }
+            if (i >= len)
+                return 0;
+            if (i - from > less && i - from - less > longest)
+                longest = i - from - less;
+            last = first ? KEY : VALUE;
+            break;
+        }
+        case '{': case '[':
+            if (first || depth == CLUA_JSON_DEPTH)
+                return 0;
+            object = kinds[++depth] = s[i] == '{';
+            s[i] = '[';
+            sum += sizeof(Table);
+            last = OPEN;
+            break;
+        case '}': case ']':
+            if (depth == 0 || object != (s[i] == '}') || (object && (last == KEY || last == COLON))) /* a comma may: {"a":1,} is read */
+                return 0;
+            s[i] = ']';
+            objects[n++] = (unsigned char)object; /* each has two bytes of the text at least: n stays within len / 2 */
+            object = kinds[--depth];
+            last = VALUE;
+            break;
+        case ',':
+            if (object && last != VALUE)
+                return 0;
+            sum += object ? sizeof(Node) : sizeof(TValue);
+            last = COMMA;
+            break;
+        case ':':
+            if (!object || last != KEY)
+                return 0;
+            s[i] = ',';
+            last = COLON;
+            break;
+        default: /* a part of a number, true, false or null, or nothing of JSON: Foundation sees which */
+            if (first)
+                return 0;
+            last = VALUE;
+        }
+    }
+    *count = n;
+    *room = sum + longest; /* of the texts only one: Lua keeps equal ones once, long ones too now and then (luaS_new) */
+    return depth == 0;
+}
+
+unsigned int clua_text_hash(lua_State *L, const char *s, size_t len) {
+    return luaS_hash(s, len, G(L)->seed);
 }
 
 /* #1126: setmetatable without finalizers, which would run outside the per-call budget. */

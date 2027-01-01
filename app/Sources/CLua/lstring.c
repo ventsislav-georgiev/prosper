@@ -20,6 +20,7 @@
 #include "lobject.h"
 #include "lstate.h"
 #include "lstring.h"
+#include "clua_shim.h"  /* #3572: clua_work_nostate */
 
 
 /*
@@ -162,11 +163,24 @@ TString *luaS_createlngstrobj (lua_State *L, size_t l) {
 }
 
 
+/*
+** #3572: a walk along the texts of one place is charged as one along the keys
+** of a table (ltable.c): all of it, a unit a step, if it has CLUA_WORK_CHAIN
+** steps. It never raises: the collector and the host come here too.
+*/
+#define chargetexts(steps)  \
+  { if (l_unlikely((steps) >= CLUA_WORK_CHAIN)) clua_work_nostate(steps, 1); }
+
+
 void luaS_remove (lua_State *L, TString *ts) {
   stringtable *tb = &G(L)->strt;
   TString **p = &tb->hash[lmod(ts->hash, tb->size)];
-  while (*p != ts)  /* find previous element */
+  size_t steps = 0;  /* #3572 */
+  while (*p != ts) {  /* find previous element */
     p = &(*p)->u.hnext;
+    steps++;
+  }
+  chargetexts(steps);
   *p = (*p)->u.hnext;  /* remove element from its list */
   tb->nuse--;
 }
@@ -192,15 +206,19 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
   stringtable *tb = &g->strt;
   unsigned int h = luaS_hash(str, l, g->seed);
   TString **list = &tb->hash[lmod(h, tb->size)];
+  size_t steps = 0;  /* #3572 */
   lua_assert(str != NULL);  /* otherwise 'memcmp'/'memcpy' are undefined */
   for (ts = *list; ts != NULL; ts = ts->u.hnext) {
     if (l == ts->shrlen && (memcmp(str, getshrstr(ts), l * sizeof(char)) == 0)) {
       /* found! */
       if (isdead(g, ts))  /* dead (but not collected yet)? */
         changewhite(ts);  /* resurrect it */
+      chargetexts(steps);
       return ts;
     }
+    steps++;
   }
+  chargetexts(steps);
   /* else must create a new string */
   if (tb->nuse >= tb->size) {  /* need to grow string table? */
     growstrtab(L, tb);
