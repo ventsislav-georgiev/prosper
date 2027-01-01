@@ -109,7 +109,7 @@ final class TerminalTargetTests: XCTestCase {
     /// SwiftUI type and no app-wide AppKit object (the application, the workspace, screens, menus, alerts, panels, the
     /// general pasteboard): the view reaches those only through the host's hooks.
     func testProsperTerminalImportsNoUIAndNamesNoAppKitType() throws {
-        let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "ProsperEngineKernel", "ProsperDCH",
+        let allowed: Set<String> = ["Foundation", "Darwin", "Darwin.crt_externs", "os", "os.log", "ProsperCore", "ProsperEngineKernel", "ProsperDCH",
                                     "AppKit", "UniformTypeIdentifiers", "GhosttyTerminal", "GhosttyKit",
                                     "ImageIO"]   // #3173: a pasted image read and made a PNG
         let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSMenu|NSAlert|NSOpenPanel|NSViewRepresentable|ObservableObject|Color|View|general|ProsperApp|SwiftUI)\b/

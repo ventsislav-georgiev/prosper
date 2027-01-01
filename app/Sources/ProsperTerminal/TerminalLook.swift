@@ -1,3 +1,4 @@
+import Darwin.crt_externs   // #3548: _NSGetEnviron
 import Foundation
 import GhosttyTerminal
 
@@ -71,10 +72,25 @@ public struct TerminalLook: Sendable {
                                                  after: getenv("LANGUAGE").map { String(cString: $0) }) {
             setenv("LANGUAGE", language, 1)
         }
+        _ = ownEnvironment
         dropConfigFile(c)
         refresh(c, look)
         return c
     }
+
+    /// #3548: libghostty keeps the address and the length of this process's environment list from its first start, and
+    /// reads it again for every new controller. A later `setenv` of a new name moves that list and frees the old one. So
+    /// the library keeps the list as it is now, never freed, and the process goes on with a copy. Once, after the first start.
+    @MainActor private static let ownEnvironment: Void = {
+        guard let place = _NSGetEnviron(), let held = place.pointee else { return }
+        var count = 0
+        while held[count] != nil { count += 1 }
+        // malloc, as setenv makes it: it may move or free this one.
+        guard let room = malloc((count + 1) * MemoryLayout<UnsafeMutablePointer<CChar>?>.stride) else { return }
+        let own = room.bindMemory(to: UnsafeMutablePointer<CChar>?.self, capacity: count + 1)
+        for i in 0...count { own[i] = held[i].flatMap { strdup($0) } }
+        place.pointee = own
+    }()
 
     /// The config every terminal runs on: `look`'s lines, font and cursor first, so every rule below comes later and wins.
     package static func configuration(_ look: TerminalLook) -> TerminalConfiguration {
