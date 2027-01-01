@@ -1,0 +1,70 @@
+{
+  "entry": 3627,
+  "filter": "ProcessMemoryPointerSearchRestTests",
+  "mutants": [
+    {
+      "name": "what-lies-behind-the-last-path-is-lost",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+      "old": "if goesOn, !settings.stopsAtStart {",
+      "new": "if goesOn, !settings.stopsAtStart, depth < 0 {",
+      "filter": "ProcessMemoryPointerSearchRestTests/testACancelAtAPathLosesNothingBehindIt",
+      "expect": "killed"
+    },
+    {
+      "name": "a-branch-that-was-given-away-is-kept-too",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearchCrew.swift",
+      "old": "            counts.mostQueued = max(counts.mostQueued, queue.count)\n            gate.broadcast()\n            return true",
+      "new": "            counts.mostQueued = max(counts.mostQueued, queue.count)\n            gate.broadcast()\n            return false",
+      "filter": "ProcessMemoryPointerSearchRestTests/testBranchesThatWaitAreInTheRestOnce",
+      "expect": "killed"
+    },
+    {
+      "name": "a-step-forgets-its-last-hit",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+      "old": "(hits, lastHit) = (rest.hits, rest.lastHit)",
+      "new": "(hits, lastHit) = (rest.hits, nil)",
+      "filter": "ProcessMemoryPointerSearchRestTests/testStepsThatWereLeftGiveTheOtherPaths",
+      "expect": "killed"
+    },
+    {
+      "name": "one-pair-more-is-left-on-a-side",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
+      "old": "lower?.prefix(rest.lower)",
+      "new": "lower?.prefix(rest.lower + 1)",
+      "filter": "ProcessMemoryPointerSearchRestTests/testStepsThatWereLeftGiveTheOtherPaths",
+      "expect": "killed"
+    },
+    {
+      "name": "the-queue-is-not-in-the-rest",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearchCrew.swift",
+      "old": "parts: open + queue.map { $0.rest($0.steps) })",
+      "new": "parts: open)",
+      "filter": "ProcessMemoryPointerSearchRestTests/testBranchesThatWaitAreInTheRestOnce",
+      "expect": "killed"
+    },
+    {
+      "name": "a-rest-goes-on-in-any-map",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearchRest.swift",
+      "old": "guard map == now.map, compared == now.compared else",
+      "new": "guard compared == now.compared else",
+      "filter": "ProcessMemoryPointerSearchRestTests/testAnotherMapAddressOrOtherSettingsAreRefused",
+      "expect": "killed"
+    },
+    {
+      "name": "a-count-in-the-file-has-no-limit",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearchRest.swift",
+      "old": "guard number <= limit, let count",
+      "new": "guard let count",
+      "filter": "ProcessMemoryPointerSearchRestTests/testEachCountHasItsLimit",
+      "expect": "killed"
+    },
+    {
+      "name": "the-sum-of-the-file-is-not-looked-at",
+      "file": "app/Sources/ProcessMemoryCore/PointerSearchRest.swift",
+      "old": "guard settingsLength <= body.count, PointerMapHead.sum(body) == sum else",
+      "new": "guard settingsLength <= body.count else",
+      "filter": "ProcessMemoryPointerSearchRestTests/testADamagedFileIsRefusedOrGivesRightPathsOnly",
+      "expect": "killed"
+    }
+  ]
+}

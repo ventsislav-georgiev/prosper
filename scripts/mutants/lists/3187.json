@@ -45,8 +45,8 @@
   {
    "name": "a-cancel-is-seen-only-at-the-start",
    "file": "app/Sources/ProcessMemoryCore/PointerSearch.swift",
-   "old": "nextLook = now.questions + Self.patience\n                if isCancelled() { return ended(.cancelled) }",
-   "new": "nextLook = now.questions + Self.patience",
+   "old": "nextLook = now.questions + patience\n                if isCancelled() { return ended(.cancelled) }",
+   "new": "nextLook = now.questions + patience",
    "filter": "ProcessMemoryPointerSearchTests/testCancelStopAndLimitAtEachPointGiveTheFirstPathsAndTheirReason",
    "expect": "killed"
   }

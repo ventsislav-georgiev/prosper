@@ -11,6 +11,8 @@ import Foundation
 /// free worker takes it, or somebody works, and each branch ends. Whoever sleeps does so on `gate`, and all that can end
 /// a sleep is changed under it and called out.
 ///
+/// #3627: what a cancelled crew has not gone through is `rest`, and another crew goes on from there.
+///
 /// A crew searches once. `cancel`, `workers` and `progress` are for any thread, also from inside the closures of `run`.
 public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
     /// For tests; the rest of the app takes them as they are.
@@ -22,14 +24,21 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
         var pieces = 16
         /// The least time from one progress to the next.
         var pace = Duration.milliseconds(250)
+        /// See `PointerSearch.patience`.
+        var patience = PointerSearch.patience
         /// On a worker's thread, each time it is about to look for a branch.
         var arrives: @Sendable () -> Void = {}
     }
 
-    private struct Job {
+    struct Job: PointerMapPrivate {
         let search: PointerSearch
         /// Of the whole search, 0 to 1.
         let part: Double
+        /// #3627: what somebody has left open of it, and how much of it was done by then, 0 to 1.
+        var steps: [PointerSearchRest.Step] = []
+        var share = 0.0
+
+        func rest(_ steps: [PointerSearchRest.Step]) -> PointerSearchRest.Part { .init(branch: search.branch, part: part, steps: steps) }
     }
 
     private enum Turn { case piece([PointerPath]), time, end }
@@ -46,8 +55,11 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
     // All below under the gate.
     private var target: Int
     private var isStarted = false, isCancelled = false, isRefused = false
-    private var queue: [Job] = []
-    private var unfinished = 1
+    private var queue: [Job]
+    private var unfinished: Int
+    /// What the workers had open when they were cancelled, and at the end that and the queue.
+    private var open: [PointerSearchRest.Part] = []
+    private var left: PointerSearchRest?
     private var pieces: [[PointerPath]] = []
     /// Paths that were let into `pieces`; never more than the most paths.
     private var accepted = 0
@@ -64,9 +76,31 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
         self.init(search, workers: workers, limits: Limits())
     }
 
-    init(_ search: PointerSearch, workers: Int, limits: Limits) {
-        (self.search, self.limits, target) = (search, limits, Self.clamped(workers))
+    convenience init(_ search: PointerSearch, workers: Int, limits: Limits) {
+        var now = PointerSearchCrewProgress()
         now.thrownAway = search.nothingYet.thrownAway
+        self.init(search, workers, limits, [Job(search: search, part: 1)], now)
+    }
+
+    /// #3627: goes on where another crew was cancelled. `search` has to be the same one: the same map, address and settings,
+    /// and the same maps to compare with in the same order. It finds what the other has not given and nothing else.
+    ///
+    /// Every number of `progress` begins where it was, the paths too: `mostPaths` holds for all pieces together. So the
+    /// caller adds nothing, and the share does not jump back. Looks at the whole rest, so not on the main thread.
+    public convenience init(_ search: PointerSearch, from rest: PointerSearchRest,
+                            workers: Int = PointerSearchCrew.usualWorkers) throws(PointerSearchRestFault) {
+        try self.init(search, from: rest, workers: workers, limits: Limits())
+    }
+
+    convenience init(_ search: PointerSearch, from rest: PointerSearchRest, workers: Int, limits: Limits) throws(PointerSearchRestFault) {
+        self.init(search, workers, limits, try rest.begun(on: search), rest.progress)
+    }
+
+    private init(_ search: PointerSearch, _ workers: Int, _ limits: Limits, _ jobs: [Job], _ now: PointerSearchCrewProgress) {
+        (self.search, self.limits, target) = (search, limits, Self.clamped(workers))
+        (queue, unfinished, self.now, accepted) = (jobs, jobs.count, now, now.paths)
+        // All but what is still to be done.
+        share = jobs.reduce(1) { $0 - $1.part * (1 - $1.share) }
         deepest = max(search.settings.depth - 3, search.branch.depth + 1)
     }
 
@@ -86,6 +120,11 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
     }
 
     public var progress: PointerSearchCrewProgress { gate.withLock { now } }
+
+    /// #3627: all that was not gone through, once `run` has ended as `cancelled`. Nil before, and after every other end: after
+    /// `done` there is nothing, and after `limit` and `stopped` paths were found that nobody got, so a search that went on
+    /// behind them would never give them.
+    public var rest: PointerSearchRest? { gate.withLock { left } }
 
     /// Each worker sees it within `PointerSearch.patience` questions. Before `run`: that ends at once.
     public func cancel() {
@@ -127,7 +166,6 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
         gate.withLock {
             guard !isStarted else { return false }
             isStarted = true
-            queue = [Job(search: search, part: 1)]
             hire()
             return true
         }
@@ -160,6 +198,10 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
             let end: PointerSearchOutcome.End = isRefused ? .stopped : now.paths >= search.settings.mostPaths ? .limit
                 : unfinished > 0 ? .cancelled : .done
             if end == .done { now.share = 1 }
+            if end == .cancelled {
+                left = PointerSearchRest(search, progress: now, parts: open + queue.map { $0.rest($0.steps) })
+            }
+            (open, queue) = ([], [])
             return PointerSearchCrewOutcome(end: end, progress: now, notGiven: notGiven)
         }
     }
@@ -191,7 +233,8 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
     /// False: there is nothing left to do.
     private func goThroughNext(on map: PointerMap, _ comparison: PointerComparison?) -> Bool {
         guard let job = next() else { return false }
-        var paths: [PointerPath] = [], counted = job.search.nothingYet
+        var paths: [PointerPath] = [], counted = job.search.nothingYet, open: [PointerSearchRest.Step] = []
+        counted.share = job.share
         func handOver() -> Bool {
             defer { paths = [] }
             return take(paths)
@@ -200,9 +243,12 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
             add(progress, since: counted, part: job.part)
             counted = progress
         }
-        let outcome = job.search.on(map, comparison).run(isCancelled: { !handOver() || !keepsTurn() }, progress: count, handsOut: { depth, branch in
+        let outcome = job.search.on(map, comparison).run(from: job.steps, patience: limits.patience, isCancelled: {
+            !handOver() || !keepsTurn()
+        }, progress: count, handsOut: { depth, branch in
             isWorthIt(depth) && put(branch, of: job)
-        }, found: {
+        }, left: { open = $0 }, found: {
+            // A "no" can be a cancel too, so the place of this path is open then.
             paths.append($0)
             return paths.count < limits.piece || handOver()
         })
@@ -211,7 +257,7 @@ public final class PointerSearchCrew: @unchecked Sendable, PointerMapPrivate {
         count(outcome.progress)
         gate.withLock {
             now.working -= 1
-            if outcome.end == .done { unfinished -= 1 }
+            if outcome.end == .done { unfinished -= 1 } else { self.open.append(job.rest(open)) }
             if unfinished == 0 || paused > 0 || !queue.isEmpty { gate.broadcast() }
         }
         return true

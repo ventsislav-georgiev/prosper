@@ -107,23 +107,29 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
 
     /// `handsOut` is asked before a place is gone on from, with the steps from there to the end, and says whether somebody
     /// else does it. That one runs the search `branch` gives, which is `part` of this one, 0 to 1 (0: too small to count).
-    func run(isCancelled: () -> Bool, progress report: (PointerSearchProgress) -> Void,
+    ///
+    /// #3627: `left` is called once at the end when that is `cancelled` or `stopped`, with the steps that are still open. A run
+    /// `from` them gives the paths this one did not; its numbers begin at 0, its branches and its share where this one was.
+    /// None: nothing was begun. Only steps that `PointerSearchRest.begun` has looked at, or that come from this very search.
+    func run(from steps: [PointerSearchRest.Step] = [], patience: Int = PointerSearch.patience,
+             isCancelled: () -> Bool, progress report: (PointerSearchProgress) -> Void,
              handsOut: (_ depth: Int, _ branch: () -> (search: PointerSearch, part: Double)) -> Bool,
-             found: (PointerPath) -> Bool) -> PointerSearchOutcome {
-        var now = nothingYet, open: [PointerSearchStep] = [], nextLook = 0
+             left: ([PointerSearchRest.Step]) -> Void = { _ in }, found: (PointerPath) -> Bool) -> PointerSearchOutcome {
+        var (open, now) = opened(steps), nextLook = 0
         func ended(_ end: PointerSearchOutcome.End) -> PointerSearchOutcome {
             now.count(open)
             if end == .done { (now.branchesDone, now.share) = (now.branches, 1) }
+            if end == .cancelled || end == .stopped { left(open.map(\.rest)) }
             return PointerSearchOutcome(end: end, progress: now)
         }
         if isCancelled() { return ended(.cancelled) }
-        if branch.depth < settings.depth {
+        if open.isEmpty, branch.depth < settings.depth {
             open.append(step(to: branch.address, offset: 0, depth: branch.depth, &now))
             now.branches = open.last?.count ?? 0
         }
         while let top = open.indices.last {
             if now.questions >= nextLook {
-                nextLook = now.questions + Self.patience
+                nextLook = now.questions + patience
                 if isCancelled() { return ended(.cancelled) }
                 now.count(open)
                 report(now)
@@ -157,7 +163,13 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
                         now.thrownAway[map] += 1
                     } else {
                         now.paths += 1
-                        guard found(path) else { return ended(.stopped) }
+                        guard found(path) else {
+                            // Nobody has looked behind this place yet, and the step before has done with it: so it is open.
+                            if goesOn, !settings.stopsAtStart {
+                                open.append(step(to: holder.place, offset: offset, depth: depth + 1, &now))
+                            }
+                            return ended(.stopped)
+                        }
                         if now.paths >= settings.mostPaths { return ended(.limit) }
                     }
                 }
@@ -177,7 +189,7 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
     }
 
     /// The same search from a place that `open` has led to. What lies behind it is known here, so nothing is looked up again.
-    private init(_ whole: PointerSearch, from branch: PointerSearchBranch, behind: [UInt64]) {
+    init(_ whole: PointerSearch, from branch: PointerSearchBranch, behind: [UInt64]) {
         (map, settings, starts) = (whole.map, whole.settings, whole.starts)
         comparison = whole.comparison
         (self.branch, self.behind) = (branch, behind)
@@ -203,14 +215,34 @@ public struct PointerSearch: Sendable, PointerMapPrivate {
     }
 
     private func step(to address: UInt64, offset: Int64, depth: Int, _ now: inout PointerSearchProgress) -> PointerSearchStep {
-        let known = settings.lastOffsets.count - 1 - depth
-        let isKnown = settings.lastOffsets.indices.contains(known)
-        let middle = Int128(address) - Int128(isKnown ? settings.lastOffsets[known] : 0)
-        let below = isKnown ? settings.lastOffsetDifference : settings.largestOffset
-        let above = isKnown || settings.negativeOffsets ? below : 0
+        let reach = settings.reach(at: depth)
         now.addresses += 1
-        now.questions += above > 0 ? 2 : 1
-        return PointerSearchStep(address: address, offset: offset, map: map, middle: middle, below: below, above: above)
+        now.questions += reach.above > 0 ? 2 : 1
+        return PointerSearchStep(address: address, offset: offset, map: map, middle: Int128(address) - Int128(reach.middle),
+                                 below: reach.below, above: reach.above)
+    }
+
+    /// #3627: these steps as they were, and the progress of a run from them. Looking them up again is not counted: it was
+    /// when they were opened.
+    func opened(_ steps: [PointerSearchRest.Step]) -> (open: [PointerSearchStep], now: PointerSearchProgress) {
+        var now = nothingYet, notCounted = now
+        let open = steps.enumerated().map { top, rest in
+            var step = self.step(to: rest.address, offset: rest.offset, depth: branch.depth + top, &notCounted)
+            step.goOn(from: rest)
+            return step
+        }
+        now.branches = open.first?.count ?? 0
+        now.count(open)
+        return (open, now)
+    }
+}
+
+extension PointerSearchSettings {
+    /// The offsets a step takes that is `depth` steps from the address that was asked for: this far below `middle` and above.
+    func reach(at depth: Int) -> (middle: Int64, below: UInt64, above: UInt64) {
+        let known = lastOffsets.count - 1 - depth
+        guard lastOffsets.indices.contains(known) else { return (0, largestOffset, negativeOffsets ? largestOffset : 0) }
+        return (lastOffsets[known], lastOffsetDifference, lastOffsetDifference)
     }
 }
 
@@ -281,6 +313,18 @@ struct PointerSearchStep {
     func offset(of pair: PointerPair) -> Int64 { Int64(bitPattern: address &- pair.value) }
 
     mutating func hit(_ offset: Int64) { (hits, lastHit) = (hits + 1, offset) }
+
+    /// #3627: all that has to be kept of it. The order is fixed by the map, so two counts say which pairs are left.
+    var rest: PointerSearchRest.Step {
+        .init(address: address, offset: offset, lower: lower?.count ?? 0, upper: upper?.count ?? 0, hits: hits, lastHit: lastHit)
+    }
+
+    /// Of a step that was just opened. More pairs than there are is all of them: who has not made `rest` himself compares.
+    mutating func goOn(from rest: PointerSearchRest.Step) {
+        (lower, upper) = (lower?.prefix(rest.lower), upper?.suffix(rest.upper))
+        (hits, lastHit) = (rest.hits, rest.lastHit)
+        taken = count - (lower?.count ?? 0) - (upper?.count ?? 0)
+    }
 }
 
 private extension PointerSearchProgress {
