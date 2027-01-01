@@ -66,9 +66,11 @@ package enum HelperCall: Sendable, Equatable {
     case connections
     case diskTrace
     case endDiskTrace
+    /// #3676: whose each thread is, of all programs: the lines of `diskTrace` name a thread by its number alone.
+    case threadOwners
 
     package enum Name: UInt32, Sendable, CaseIterable {
-        case processNumbers = 1, processDetails, processArguments, openFiles, sockets, threads, memoryMap, whoHasFile, connections, diskTrace, endDiskTrace
+        case processNumbers = 1, processDetails, processArguments, openFiles, sockets, threads, memoryMap, whoHasFile, connections, diskTrace, endDiskTrace, threadOwners
 
         package var limits: HelperLimits {
             switch self {
@@ -83,6 +85,7 @@ package enum HelperCall: Sendable, Equatable {
             // The head and the text, each with its length.
             case .diskTrace: HelperLimits(entries: 2, bytes: DiskTraceAnswer.most + DiskTraceAnswer.head + 8, gap: 500_000_000)
             case .endDiskTrace: HelperLimits(entries: 0, bytes: 0, gap: 0)
+            case .threadOwners: HelperLimits(entries: 8_192, bytes: 2 << 20, gap: 500_000_000)
             }
         }
     }
@@ -95,12 +98,13 @@ package enum HelperCall: Sendable, Equatable {
     package init?(groups: UInt32, number: UInt32, values: [UInt64]) {
         guard groups == Self.reads, let name = Name(rawValue: number) else { return nil }
         switch name {
-        case .processNumbers, .connections, .diskTrace, .endDiskTrace:
+        case .processNumbers, .connections, .diskTrace, .endDiskTrace, .threadOwners:
             guard values.isEmpty else { return nil }
             self = switch name {
             case .connections: .connections
             case .diskTrace: .diskTrace
             case .endDiskTrace: .endDiskTrace
+            case .threadOwners: .threadOwners
             default: .processNumbers
             }
         case .whoHasFile:
@@ -126,7 +130,7 @@ package enum HelperCall: Sendable, Equatable {
     /// What the app sends for this call. A negative pid has no form: it goes as 0, which the helper refuses.
     package var values: [UInt64] {
         switch self {
-        case .processNumbers, .connections, .diskTrace, .endDiskTrace: []
+        case .processNumbers, .connections, .diskTrace, .endDiskTrace, .threadOwners: []
         case .whoHasFile(let device, let inode): [UInt64(UInt32(bitPattern: device)), inode]
         case .processDetails(let ref), .processArguments(let ref), .openFiles(let ref), .sockets(let ref), .threads(let ref):
             Self.values(ref)
@@ -151,13 +155,14 @@ package enum HelperCall: Sendable, Equatable {
         case .connections: .connections
         case .diskTrace: .diskTrace
         case .endDiskTrace: .endDiskTrace
+        case .threadOwners: .threadOwners
         }
     }
 
     /// The program it asks about; nil for a call about all of them.
     package var ref: ProcessRef? {
         switch self {
-        case .processNumbers, .whoHasFile, .connections, .diskTrace, .endDiskTrace: nil
+        case .processNumbers, .whoHasFile, .connections, .diskTrace, .endDiskTrace, .threadOwners: nil
         case .processDetails(let ref), .processArguments(let ref), .openFiles(let ref), .sockets(let ref), .threads(let ref),
              .memoryMap(let ref, _): ref
         }

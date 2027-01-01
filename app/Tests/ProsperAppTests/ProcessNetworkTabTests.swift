@@ -137,7 +137,7 @@ final class ProcessNetworkTabTests: XCTestCase {
 
     func testTheListAndItsWords() async throws {
         let s = try await stage()
-        XCTAssertEqual(ProcessTab.all.map(\.name), ["Processes", "Services", "Network"])
+        XCTAssertEqual(ProcessTab.all.map(\.name), ["Processes", "Services", "Network", "Disk"])
         XCTAssertEqual(s.texts(.name), ["browser", "browser", "syncer", "syncer", "syncer"])
         XCTAssertEqual(s.table?.numberOfRows, 5)
         s.list.set(sort: .init(column: NetworkColumn.localPort.rawValue, ascending: true))

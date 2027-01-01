@@ -16,6 +16,7 @@ import ProtectedPrograms
 ///     threads           thread number (8), proc_threadinfo
 ///     memoryMap         proc_regionwithpathinfo
 ///     whoHasFile        ref (16)
+///     threadOwners      ref (16), start (seconds 8, microseconds 8), then the number of each thread (8)
 ///     connections       the records of one TCP connection, whole, as net.inet.tcp.pcblist_n has them
 ///
 /// #3299: usage, from byte 16 on. 4 bytes: 0 not read (then all behind it are 0), 1 read, 2 read and with energy. Then 8 each:
@@ -37,6 +38,7 @@ enum ProcessHelperReads {
         case .memoryMap(let ref, let filesOnly): of(ref, ours, call.name) { memoryMap($0, filesOnly, &$1) }
         case .whoHasFile(let device, let inode): all(call.name) { whoHasFile(device, inode, ours, &$0) }
         case .connections: all(call.name, connections)
+        case .threadOwners: all(call.name) { threadOwners(ours, &$0) }
         case .diskTrace, .endDiskTrace: HelperReading(result: .unknownCall)        // the server's: they are no reading of one moment
         }
     }
@@ -127,6 +129,17 @@ enum ProcessHelperReads {
                 }
             }.1
             return has == true ? bytes(ref).withUnsafeBytes { frame.add($0) } : true
+        }
+    }
+
+    /// #3676: of a thread only its number. The start is how the app names a program.
+    static func threadOwners(_ ours: Int32, _ frame: inout Writer, _ threads: (_ pid: Int32) -> [UInt64]? = threadNumbers) -> Int32 {
+        each(ours) { ref in
+            let entry = ref.read(ours: ours, ProcessRef.live) { () -> [UInt8]? in
+                guard let info = ask(ref.pid, PROC_PIDTBSDINFO, 0, proc_bsdinfo()), let numbers = threads(ref.pid) else { return nil }
+                return bytes(ref) + bytes(info.pbi_start_tvsec) + bytes(info.pbi_start_tvusec) + numbers.flatMap { bytes($0) }
+            }.1
+            return entry.map { $0.withUnsafeBytes { frame.add($0) } } ?? true
         }
     }
 
@@ -282,8 +295,10 @@ enum ProcessHelperReads {
     }
 
     /// PROC_PIDLISTTHREADIDS, 28, of xnu's bsd/sys/proc_info_private.h, as the app's ProcessThreads asks it.
+    static func threadNumbers(_ pid: Int32) -> [UInt64]? { list(UInt64(0)) { proc_pidinfo(pid, 28, 0, $0, $1) } }
+
     private static func threads(_ pid: Int32, _ frame: inout Writer) -> Int32 {
-        guard let numbers = list(UInt64(0), { proc_pidinfo(pid, 28, 0, $0, $1) }) else { return failure() }
+        guard let numbers = threadNumbers(pid) else { return failure() }
         for number in numbers {
             guard let info = ask(pid, PROC_PIDTHREADID64INFO, number, proc_threadinfo()) else { continue }   // it ended
             guard add(bytes(number), info, &frame) else { break }

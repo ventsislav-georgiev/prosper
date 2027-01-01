@@ -6,6 +6,13 @@ import XCTest
 @testable import StatsCore
 
 /// #3661: a made-up source: no trace, no helper, no list of real threads. The waits end by hand, and so does the time.
+extension DiskDesk {
+    /// Both steps, with nobody to ask.
+    func beat(_ inbox: DiskInbox, began: Double?, at now: Double, isLast: Bool, _ threads: DiskThreads.Read) -> DiskRows? {
+        read(inbox, began: began, threads).map { rows($0, at: now, isLast: isLast, told: nil, list: []) }
+    }
+}
+
 final class DiskFeed: DiskTraceSource, @unchecked Sendable {
     private let lock = NSLock()
     private var _tell: (@Sendable (DiskTraceEvent) -> Void)?, _starts = 0, _stops = 0, _reads = 0, _onMain = 0, _waits = 0, _going = 0, _time = 100.0, _held = false
@@ -23,6 +30,11 @@ final class DiskFeed: DiskTraceSource, @unchecked Sendable {
 
     func start(_ tell: @escaping @Sendable (DiskTraceEvent) -> Void) { lock.withLock { _starts += 1; _tell = tell } }
     func stop() { lock.withLock { _stops += 1 } }
+    /// #3676: how often it was asked for the threads of all programs, and what it says then.
+    private var _asked = 0, _others: OtherThreads?
+    var asked: Int { lock.withLock { _asked } }
+    var told: OtherThreads? { get { lock.withLock { _others } } set { lock.withLock { _others = newValue } } }
+    func others() async -> OtherThreads? { lock.withLock { _asked += 1; return _others } }
     /// Also after `stop`, as a source that is late.
     var tell: @Sendable (DiskTraceEvent) -> Void { lock.withLock { _tell } ?? { _ in } }
     func send(_ lines: [String]) { tell(.bytes(Data((lines.joined(separator: "\n") + "\n").utf8))) }
@@ -144,12 +156,14 @@ final class ProcessDiskTabTests: XCTestCase {
 
     // MARK: whether it is there
 
-    func testWithoutASourceThereIsNoSuchTab() async throws {
-        XCTAssertTrue(ProcessDiskLive.feedOfApp == nil, "when the app has a source, this row and the one below say so")
-        XCTAssertEqual(ProcessTab.all.map(\.name), ["Processes", "Services", "Network"])
-        XCTAssertEqual(ProcessTab.tabs(hasDisk: true).map(\.name), ["Processes", "Services", "Network", "Disk"])
+    func testTheAppHasTheTabAndWithoutASourceThereIsNone() async throws {
+        XCTAssertTrue(ProcessDiskLive.feedOfApp != nil)
+        XCTAssertEqual(ProcessTab.all.map(\.name), ["Processes", "Services", "Network", "Disk"])
+        XCTAssertEqual(ProcessTab.tabs(hasDisk: false).map(\.name), ["Processes", "Services", "Network"])
         let frame = ProcessFrame()
         frame.change { $0.tab = "Disk" }
+        XCTAssertTrue(frame.isOnDisk, "the kept tab opens")
+        frame.tabs = ProcessTab.tabs(hasDisk: false)
         XCTAssertEqual(frame.tab.name, "Processes", "a name that was kept opens nothing")
         XCTAssertFalse(frame.isOnDisk)
         XCTAssertTrue(frame.disk.feed == nil)
@@ -234,7 +248,8 @@ final class ProcessDiskTabTests: XCTestCase {
         let s = try await stage()
         XCTAssertEqual(s.live.instead, "Reading what the disks do\u{2026}")
         await s.next()
-        XCTAssertEqual(s.live.instead, "Nothing was read from a disk or written to one yet.")
+        XCTAssertEqual(s.live.instead, "macOS has told of nothing read or written yet.")
+        XCTAssertEqual(s.live.field(length: 0).tip, "macOS has told of nothing read or written yet. \(ProcessDiskLive.about)")
         XCTAssertTrue(s.live.button == nil)
         for (n, (end, sentence, title)) in [(DiskTraceEnd.busy, "Another program uses the disk trace of macOS. Only one can at a time.", "Try Again"),
                                             (.ended, "The disk trace of macOS has ended.", "Try Again"),
@@ -369,7 +384,11 @@ final class ProcessDiskTabTests: XCTestCase {
         XCTAssertEqual(s.list.visible.map(\.spoken).last, "worker, disk3s5, macOS did not say which file")
         XCTAssertEqual(s.table?.accessibilityLabel(), "Disk")
         XCTAssertEqual(s.live.field(length: 0).text, "4 files and disks, 3 programs")
+        XCTAssertTrue(s.live.field(length: 0).tip.hasSuffix(" " + ProcessDiskLive.about))
+        XCTAssertTrue(ProcessDiskLive.about.contains("no sum here is complete") && ProcessDiskLive.about.contains("macOS pauses its own background recording"))
         XCTAssertTrue(DiskColumn.all.allSatisfy { !$0.hint.isEmpty })
+        let sums: [DiskColumn] = [.readRate, .writeRate, .rate, .read, .written, .averageRead, .averageWrite, .operations]
+        for column in sums { XCTAssertEqual(DiskColumn.all.first { $0.id == column.rawValue }?.hint.hasSuffix(", as far as macOS told."), true, "\(column)") }
         XCTAssertEqual([0.4, 59.9, 60, 7_300, .nan].map(DiskColumn.ago), ["Now", "59 s ago", "1 min ago", "2 h ago", "Now"])
     }
 
@@ -483,6 +502,87 @@ final class ProcessDiskTabTests: XCTestCase {
         XCTAssertEqual(Set(DiskRows(table.rows, others: nil, [:], hasMissed: false).rows.map(\.id)).count, 2)
     }
 
+    // MARK: programs of other users (#3676)
+
+    private func other(_ pid: Int32, _ name: String, start: Int = 10, user: UInt32 = getuid() &+ 1) -> ProcessRow {
+        ProcessRow(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 3), parentPID: 1, userID: user, user: "root", state: .running, nice: 0, name: name,
+                   path: "/usr/libexec/\(name)", numbers: nil, rates: nil)
+    }
+    /// One batch of these lines, and what was asked.
+    private func batch(_ desk: DiskDesk, _ lines: [String], _ told: OtherThreads?, _ list: [ProcessRow], at now: Double = 2) throws -> (rows: DiskRows, strangers: Set<UInt64>) {
+        let inbox = DiskInbox {}
+        inbox.tell(.bytes(Data((lines.joined(separator: "\n") + "\n").utf8)))
+        let read = try XCTUnwrap(desk.read(inbox, began: now == 2 ? 0 : nil) { DiskFeed.threads() })
+        return (desk.rows(read, at: now, isLast: false, told: told, list: list), read.strangers)
+    }
+
+    /// The name is the one of the list, for that pid and that start, whatever the line says.
+    func testAProgramOfAnotherUserHasItsName() throws {
+        let told = OtherThreads([otherThreadsEntry(70, threads: [500]), otherThreadsEntry(71, threads: [501]), otherThreadsEntry(72, threads: [502])], isCut: false) {
+            $0 == 71 ? ProcessHelperProgram(pid: 71, uniqueID: 9_999, pidVersion: 1) : otherThreadsLive($0)
+        }
+        let lines = (500...503).map { DiskFeed.line($0, "/\($0)", name: "liar") }
+        // 71 became another one; 72 has another start in the list; 503 is in no answer.
+        let made = try batch(DiskDesk(), lines, told, [other(70, "indexer"), other(71, "changed"), other(72, "later", start: 11)])
+        XCTAssertEqual(made.strangers, [500, 501, 502, 503])
+        XCTAssertEqual(made.rows.rows.map { [text($0, .place), text($0, .name), text($0, .pid)] }.sorted { $0[0] ?? "" < $1[0] ?? "" },
+                       [["/500", "indexer", "70"], ["/501", "liar", ProcessCellContent.dash], ["/502", "liar", ProcessCellContent.dash], ["/503", "liar", ProcessCellContent.dash]])
+        XCTAssertEqual(Array(made.rows.programs.values), [ProcessIdentity(pid: 70, startSeconds: 10, startMicroseconds: 3)])
+        XCTAssertEqual(made.rows.rows.filter(\.canOpen).count, 1)
+    }
+
+    func testWhatIsKnownIsNotAskedAgain() throws {
+        let desk = DiskDesk(), list = [other(70, "indexer")]
+        func line(_ thread: Int) -> [String] { [DiskFeed.line(thread, "/\(thread)")] }
+        XCTAssertEqual(try batch(desk, line(11) + line(0), nil, list).strangers, [], "this person's, and no number at all")
+        XCTAssertEqual(try batch(desk, line(500), nil, list, at: 3).strangers, [500], "no answer")
+        let cut = OtherThreads([otherThreadsEntry(70, threads: [500])], isCut: true, live: otherThreadsLive), whole = OtherThreads([otherThreadsEntry(70, threads: [501])], isCut: false, live: otherThreadsLive)
+        XCTAssertEqual(try batch(desk, line(500) + line(501) + line(600), cut, list, at: 4).strangers, [500, 501, 600])
+        XCTAssertEqual(try batch(desk, line(500) + line(501) + line(600), whole, list, at: 5).strangers, [501, 600], "what a cut answer does not have is asked again")
+        let last = try batch(desk, line(500) + line(501) + line(600), nil, list, at: 6)
+        XCTAssertEqual(last.strangers, [], "600 is in no whole answer, and 500 was in the one before")
+        XCTAssertEqual(last.rows.programCount, 3, "1, 70 and the unknown one")
+        // No longer in the list: it has ended.
+        XCTAssertEqual(try batch(desk, [], nil, [other(71, "x")], at: 7).rows.rows.filter { $0.cells[0].isDim }.count, 2)
+    }
+
+    func testItAsksOnlyForAThreadThatNobodyKnows() async throws {
+        let s = try await stage()
+        await s.next(DiskFeed.usual)
+        XCTAssertEqual(s.feed.asked, 0, "all of them are known")
+        let stranger = DiskFeed.line(900, "/Users/example/x", name: "liar")
+        await s.next([stranger])
+        XCTAssertEqual(s.feed.asked, 1)
+        XCTAssertEqual(try s.row("/Users/example/x").cells[1].text, ProcessCellContent.dash)
+        await s.next()
+        XCTAssertEqual(s.feed.asked, 1, "no line, no question")
+        s.feed.send([stranger])
+        s.cover(true)
+        await s.settle()
+        XCTAssertEqual(s.feed.asked, 1, "hidden")
+        s.cover(false)
+        s.feed.told = OtherThreads([], isCut: false)
+        await s.next([stranger])
+        XCTAssertEqual(s.feed.asked, 2)
+        await s.next([stranger])
+        XCTAssertEqual(s.feed.asked, 2, "the answer said that nobody has it")
+    }
+
+    /// The real source and the switch off: the tab says how to allow it, and the helper hears nothing.
+    func testWithTheFactsOffItSaysHowToAllowIt() async throws {
+        let rig = SwitchRig()
+        await rig.live()
+        let s = try await stage(tab: .processes, facts: rig.model), before = rig.far.log
+        s.live.feed = (DiskTraceOfHelper(rig.model.client), s.feed.read)
+        s.model.frame.change { $0.tab = ProcessTab.disk.name }
+        await eventually("refused") { s.live.state == .over(.notAllowed) && !s.live.isReading }
+        XCTAssertEqual(s.live.instead, "This needs the facts of all programs, and they are off.")
+        XCTAssertEqual(s.live.button?.title, "Allow\u{2026}")
+        await s.settle()
+        XCTAssertEqual(rig.far.log, before)
+        XCTAssertEqual(s.feed.asked, 0)
+    }
+
     func testNamesAndPathsAreCleaned() throws {
         let id = DiskFeed.id(1), path = "/Users/example/a\u{202E}txt.\r\u{7}b"
         let threads = DiskThreads(owners: [11: id], programs: [id: .init(id: id, name: "good\nname\u{200F} x")])
@@ -572,12 +672,14 @@ final class ProcessDiskTabTests: XCTestCase {
                 page.appearance = NSApp?.appearance
                 func save(_ kind: String) async throws {
                     await s.settle()
-                    let picture = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(page.bounds.width), pixelsHigh: Int(page.bounds.height), bitsPerSample: 8,
-                                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-                    picture.size = page.bounds.size
-                    page.cacheDisplay(in: page.bounds, to: picture)
-                    let png = try XCTUnwrap(picture.representation(using: .png, properties: [:]))
-                    try folder.map { try png.write(to: $0.appendingPathComponent("look-\(theme)-disk-\(Int(size.width))\(kind).png")) }
+                    for dots in [1, 2] {
+                        let picture = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(page.bounds.width) * dots, pixelsHigh: Int(page.bounds.height) * dots, bitsPerSample: 8,
+                                                                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                        picture.size = page.bounds.size
+                        page.cacheDisplay(in: page.bounds, to: picture)
+                        let png = try XCTUnwrap(picture.representation(using: .png, properties: [:]))
+                        try folder.map { try png.write(to: $0.appendingPathComponent("look-\(theme)-disk-\(Int(size.width))\(kind)@\(dots)x.png")) }
+                    }
                 }
                 await s.next()
                 try await save("-nothing")

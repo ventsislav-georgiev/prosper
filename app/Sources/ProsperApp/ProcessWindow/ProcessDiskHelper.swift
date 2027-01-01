@@ -14,24 +14,44 @@ final class DiskTraceOfHelper: DiskTraceSource, @unchecked Sendable {       // e
     private var work: Task<Void, Never>?
     /// The helper may have a run for us.
     private var isGoing = false
+    /// Between `start` and `stop`.
+    private var isWanted = false
+    /// #3676: when `others` was last asked, and the seconds between two questions.
+    private var askedAt: Double?
+    private static let pace = 1.0
+    private let now: @Sendable () -> Double
 
     /// `client`: the app's one, which the switch of the facts has.
-    init(_ client: ProcessHelperClient, pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100)) }) {
-        (self.client, self.pause) = (client, pause)
+    init(_ client: ProcessHelperClient, pause: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100)) },
+         now: @escaping @Sendable () -> Double = { NetworkReader.monotonicSeconds() }) {
+        (self.client, self.pause, self.now) = (client, pause, now)
     }
 
     func start(_ tell: @escaping @Sendable (DiskTraceEvent) -> Void) {
-        begin { [self] mine in await ask(mine, tell) }
+        begin(true) { [self] mine in await ask(mine, tell) }
     }
 
     /// The helper ends it at once; without this it would after 15 s.
     func stop() {
-        begin { [self] _ in if lock.withLock({ isGoing }) { _ = await client.ask(.endDiskTrace); lock.withLock { isGoing = false } } }
+        begin(false) { [self] _ in if lock.withLock({ isGoing }) { _ = await client.ask(.endDiskTrace); lock.withLock { isGoing = false } } }
     }
 
-    private func begin(_ body: @escaping @Sendable (_ mine: Int) async -> Void) {
+    /// #3676: whose the threads are, also of the programs of other users. The tab asks when a line names a thread that nobody knows.
+    func others() async -> OtherThreads? {
+        let time = now()
+        let mine = lock.withLock { () -> Int? in
+            guard isWanted, isGoing, askedAt.map({ !(0..<Self.pace).contains(time - $0) }) ?? true else { return nil }
+            askedAt = time
+            return round
+        }
+        guard let mine, let answer = await client.ask(.threadOwners)?.answer, lock.withLock({ mine == round }) else { return nil }
+        return OtherThreads(answer.entries, isCut: answer.isCut)
+    }
+
+    private func begin(_ isStart: Bool, _ body: @escaping @Sendable (_ mine: Int) async -> Void) {
         lock.withLock {
             round += 1
+            isWanted = isStart
             let mine = round, before = work
             before?.cancel()            // ends its pause, not its question
             work = Task.detached(priority: .userInitiated) {

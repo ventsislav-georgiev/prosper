@@ -1,0 +1,30 @@
+{
+  "entry": 3676,
+  "filter": "ProcessDiskTabTests",
+  "mutants": [
+    {"name": "m1_a_program_that_changed_meanwhile_is_told", "file": "app/Sources/ProcessHelperService/ProcessHelperReads.swift",
+     "old": "            let entry = ref.read(ours: ours, ProcessRef.live) { () -> [UInt8]? in\n", "new": "            let entry = ref.read(ours: ours, { _ in .found(ref) }) { () -> [UInt8]? in\n",
+     "expect": "killed", "filter": "ProcessHelperReadsTests/testThreadsOfAProgramThatEndsOrChangesMeanwhile"},
+    {"name": "m2_one_that_became_another_has_a_name", "file": "app/Sources/StatsCore/ThreadOwners.swift",
+     "old": "guard let one = owners[thread], live(one.id.pid) == one.program else", "new": "guard let one = owners[thread], live(one.id.pid) != nil else",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testAProgramOfAnotherUserHasItsName"},
+    {"name": "m3_a_program_that_the_list_does_not_have", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": ".first, all.programs[id] != nil else { continue }", "new": ".first else { continue }",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testAProgramOfAnotherUserHasItsName"},
+    {"name": "m4_asked_at_each_batch", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskTab.swift",
+     "old": "if let batch, !batch.strangers.isEmpty { await", "new": "if batch != nil { await",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testItAsksOnlyForAThreadThatNobodyKnows"},
+    {"name": "m5_asked_more_than_once_a_second", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskHelper.swift",
+     "old": "private static let pace = 1.0", "new": "private static let pace = 0.5",
+     "expect": "killed", "filter": "ProcessDiskHelperTests/testWhenItAsksWhoseTheThreadsAre"},
+    {"name": "m6_asked_while_hidden", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskHelper.swift",
+     "old": "            isWanted = isStart\n", "new": "            isWanted = true\n",
+     "expect": "killed", "filter": "ProcessDiskHelperTests/testWhenItAsksWhoseTheThreadsAre"},
+    {"name": "m7_a_cut_answer_counts_as_whole", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "if !told.isCut { nobodys", "new": "if true { nobodys",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testWhatIsKnownIsNotAskedAgain"},
+    {"name": "m8_a_thread_with_two_owners", "file": "app/Sources/StatsCore/ThreadOwners.swift",
+     "old": "        for thread in twice { owners[thread] = nil }\n", "new": "        _ = twice\n",
+     "expect": "killed", "filter": "ProcessDiskHelperTests/testWhatCountsOfAnAnswer"}
+  ]
+}

@@ -28,6 +28,11 @@ enum DiskTraceEvent: Sendable, Equatable {
 protocol DiskTraceSource: Sendable {
     func start(_ tell: @escaping @Sendable (DiskTraceEvent) -> Void)
     func stop()
+    /// #3676: the threads of all programs, from any thread; nil: no answer, also because the last question was a moment ago.
+    func others() async -> OtherThreads?
+}
+extension DiskTraceSource {
+    func others() async -> OtherThreads? { nil }
 }
 
 /// Who has which thread, and all programs there are, of one moment. ONLY this says which program a line belongs to.
@@ -35,6 +40,18 @@ struct DiskThreads: Sendable {
     var owners: [UInt64: ProcessIdentity] = [:], programs: [ProcessIdentity: FlowProgram] = [:]
     /// nil: the list could not be read. It is asked off the main thread, once for each batch.
     typealias Read = @Sendable () -> DiskThreads?
+
+    /// #3676: the programs of other users, by the names that the list of the window has for them.
+    static func others(_ rows: [ProcessRow], own: UInt32 = getuid()) -> [ProcessIdentity: FlowProgram] {
+        Dictionary(rows.filter { $0.userID != own }.map { ($0.id, FlowProgram(id: $0.id, name: $0.name, path: $0.path, user: $0.user ?? "user \($0.userID)")) }) { one, _ in one }
+    }
+}
+
+/// What came since the last time, before it goes into the table.
+struct DiskBatch: Sendable {
+    let lines: [DiskLine], known: DiskThreads?
+    /// #3676: the threads of these lines that nobody knows, so that it is worth a question.
+    let strangers: Set<UInt64>
 }
 
 /// What one run has sent and nobody has read yet.
@@ -91,10 +108,14 @@ final class DiskInbox: @unchecked Sendable {
 final class DiskDesk: @unchecked Sendable {
     private let lock = NSLock()
     private var reader = DiskLineReader(), table = DiskTable(), programs: [ProcessIdentity: FlowProgram] = [:], hasMissed = false
+    /// #3676: the last two answers, the newer one first: a line may come after its thread has ended. macOS does not use a number again.
+    private var answers: [OtherThreads] = []
+    /// Threads that were in no whole answer, as those of macOS itself: they are not asked for again.
+    private var nobodys: Set<UInt64> = []
 
-    /// One batch and its rows. `began`: the run is new, and began then: the time since the last batch counts for nothing. `isLast`: it
-    /// has ended, so nothing has a rate any more. nil: nobody looks, and nothing was read.
-    func beat(_ inbox: DiskInbox, began: Double?, at now: Double, isLast: Bool, _ threads: DiskThreads.Read) -> DiskRows? {
+    /// One batch. `began`: the run is new, and began then: the time since the last batch counts for nothing. nil: nobody looks, and
+    /// nothing was read.
+    func read(_ inbox: DiskInbox, began: Double?, _ threads: DiskThreads.Read) -> DiskBatch? {
         lock.withLock {
             guard let events = inbox.take() else { return nil }
             if let began {
@@ -102,14 +123,33 @@ final class DiskDesk: @unchecked Sendable {
                 table.pause()
                 table.beat(at: began, alive: nil)
             }
-            let known = threads(), owners = known?.owners ?? [:]
+            let known = threads()
+            var lines: [DiskLine] = []
             for event in events {
                 switch event {
-                case .bytes(let piece): table.take(reader.take(piece), owners: owners, at: now)
+                case .bytes(let piece): lines += reader.take(piece)
                 case .lost(let count): reader.lose(count)
                 case .end: break
                 }
             }
+            let strangers = known.map { known in
+                Set(lines.map(\.thread)).filter { one in one != 0 && known.owners[one] == nil && !nobodys.contains(one) && !answers.contains { $0.has(one) } }
+            }
+            return DiskBatch(lines: lines, known: known, strangers: strangers ?? [])
+        }
+    }
+
+    /// Its rows. `isLast`: the run has ended, so nothing has a rate any more. `told`: what came of asking for the strangers. `list`: the
+    /// programs of the window.
+    func rows(_ batch: DiskBatch, at now: Double, isLast: Bool, told: OtherThreads?, list: [ProcessRow]) -> DiskRows {
+        lock.withLock {
+            if let told {
+                answers = [told] + answers.prefix(1)
+                if nobodys.count > 10_000 { nobodys = [] }
+                if !told.isCut { nobodys.formUnion(batch.strangers.filter { !told.has($0) }) }
+            }
+            let known = batch.known.map { named($0, batch.lines, list) }
+            table.take(batch.lines, owners: known?.owners ?? [:], at: now)
             table.beat(at: now, alive: known.map { Set($0.programs.keys) })
             if isLast { table.pause() }
             if reader.lost > 0 || reader.notUnderstood > 0 { hasMissed = true }
@@ -117,6 +157,18 @@ final class DiskDesk: @unchecked Sendable {
             programs = programs.merging(known?.programs ?? [:]) { _, new in new }.filter { used.contains($0.key) }
             return DiskRows(rows, others: table.others, programs, hasMissed: hasMissed)
         }
+    }
+
+    /// With the threads of other users' programs. One that the list does not have (yet) stays unknown: the text of a line names nobody.
+    private func named(_ own: DiskThreads, _ lines: [DiskLine], _ list: [ProcessRow]) -> DiskThreads {
+        guard !answers.isEmpty else { return own }
+        var all = own
+        all.programs.merge(DiskThreads.others(list)) { own, _ in own }
+        for thread in Set(lines.map(\.thread)) where own.owners[thread] == nil {
+            guard let id = answers.lazy.compactMap({ $0.owner(of: thread) }).first, all.programs[id] != nil else { continue }
+            all.owners[thread] = id
+        }
+        return all
     }
 }
 
@@ -136,15 +188,15 @@ enum DiskColumn: String, CaseIterable, Sendable {
         case .name: return PlainListColumn(id: rawValue, title: "Name", hint: "The program that reads or writes.", width: 150)
         case .pid: return number("PID", "The number of the program's process.", 60)
         case .place: return PlainListColumn(id: rawValue, title: "File or disk", hint: "The file, or the disk where macOS did not say which file.", width: 220, isWide: true, isCutInMiddle: true)
-        case .readRate: return number("Read rate", "Bytes read from the disk each second.", 96)
-        case .writeRate: return number("Write rate", "Bytes written to the disk each second.", 98)
-        case .rate: return number("Total rate", "Read and written together, each second.", 98)
+        case .readRate: return number("Read rate", "Bytes read from the disk each second, as far as macOS told.", 96)
+        case .writeRate: return number("Write rate", "Bytes written to the disk each second, as far as macOS told.", 98)
+        case .rate: return number("Total rate", "Read and written together, each second, as far as macOS told.", 98)
         case .response: return number("Response time", "How long the disk takes for one operation: half of the last ones took less.", 122)
-        case .read: return number("Bytes read", "Bytes read from the disk while this tab was shown.", 104, isUsual: false)
-        case .written: return number("Bytes written", "Bytes written to the disk while this tab was shown.", 118, isUsual: false)
-        case .averageRead: return number("Average read rate", "Bytes read each second, over all the time this tab was shown.", 148, isUsual: false)
-        case .averageWrite: return number("Average write rate", "Bytes written each second, over all the time this tab was shown.", 150, isUsual: false)
-        case .operations: return number("Operations", "How often the disk was asked to read or write.", 104, isUsual: false)
+        case .read: return number("Bytes read", "Bytes read from the disk while this tab was shown, as far as macOS told.", 104, isUsual: false)
+        case .written: return number("Bytes written", "Bytes written to the disk while this tab was shown, as far as macOS told.", 118, isUsual: false)
+        case .averageRead: return number("Average read rate", "Bytes read each second, over all the time this tab was shown, as far as macOS told.", 148, isUsual: false)
+        case .averageWrite: return number("Average write rate", "Bytes written each second, over all the time this tab was shown, as far as macOS told.", 150, isUsual: false)
+        case .operations: return number("Operations", "How often the disk was asked to read or write, as far as macOS told.", 104, isUsual: false)
         case .lastSeen: return number("Last seen", "How long ago it last read or wrote, of the time this tab was shown.", 98, isUsual: false)
         }
     }
@@ -161,7 +213,7 @@ enum DiskColumn: String, CaseIterable, Sendable {
         func rate(_ rates: DiskRates?, _ value: (DiskRates) -> Double) -> PlainListCell {
             guard let rates else { return PlainListCell(unknown: "A rate needs two readings.") }
             let now = value(rates)
-            return now > 0 ? number(StatsFormat.rateMenu(now), now) : number("", 0, "Nothing since the last reading.")
+            return now > 0 ? number(StatsFormat.rateMenu(now), now) : number("", 0, "macOS told of nothing since the last reading.")
         }
         func bytes(_ count: UInt64) -> PlainListCell { number(StatsFormat.bytes(Double(count)), Double(count), "\(count.formatted()) bytes") }
         switch self {

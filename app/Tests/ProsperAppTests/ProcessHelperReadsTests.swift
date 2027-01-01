@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import ProcessHelperCore
+@testable import ProcessHelperCore
 @testable import ProcessHelperService
 @testable import StatsCore
 import XCTest
@@ -141,6 +141,77 @@ final class ProcessHelperReadsTests: XCTestCase {
         XCTAssertEqual(seen, [ends.pid, changes.pid])
         XCTAssertFalse(refs(all).contains { seen.contains($0.pid) })
         XCTAssertFalse(all.isEmpty)
+    }
+
+    // MARK: whose the threads are (#3676)
+
+    private func owners(_ limits: HelperLimits = HelperCall.Name.threadOwners.limits, _ threads: (Int32) -> [UInt64]? = ProcessHelperReads.threadNumbers) throws -> HelperFrame.Answer {
+        var frame = HelperFrame.Writer(limits)
+        XCTAssertEqual(ProcessHelperReads.threadOwners(getpid(), &frame, threads), 0)
+        return try XCTUnwrap(HelperFrame.read(frame.data, limits))
+    }
+
+    func testWhoseTheThreadsAre() throws {
+        let child = try shell()
+        defer { child.end() }
+        let ref = try ref(child.pid), all = try entries(.threadOwners)
+        let entry = try XCTUnwrap(zip(refs(all), all).first { $0.0 == ref }?.1, "the child is in the list")
+        let numbers = try XCTUnwrap(ProcessThreadCalls.live.list(child.pid, 10))
+        XCTAssertEqual(numbers.count, 1)
+        XCTAssertEqual(entry.count, 40, "the program, its start and one thread: nothing else of it")
+        XCTAssertEqual(number(entry, 32, UInt64.self), numbers.first)
+        XCTAssertFalse(refs(all).contains { $0.pid <= 1 || $0.pid == getpid() })
+        // The other end reads it, and names the program as the lists do.
+        let told = OtherThreads(all, isCut: false), id = try ProcessDetailSource.record(child.pid).get().id
+        XCTAssertEqual(numbers.first.flatMap { told.owner(of: $0) }, id)
+        child.end()
+        XCTAssertTrue(numbers.first.flatMap { told.owner(of: $0) } == nil, "it has ended")
+    }
+
+    /// While its threads are read one child ends and another becomes `cat`.
+    func testThreadsOfAProgramThatEndsOrChangesMeanwhile() throws {
+        let ends = try shell(), changes = try ProcessHelperChild("/bin/sh", ["-c", "echo a; read x; exec /bin/cat"])
+        defer { ends.end(); changes.end() }
+        XCTAssertEqual(changes.line(), "a")
+        var seen: Set<Int32> = []
+        let all = try owners { pid in
+            if pid == ends.pid {
+                seen.insert(pid)
+                ends.end()
+            } else if pid == changes.pid {
+                seen.insert(pid)
+                changes.say("go\nb\n")
+                XCTAssertEqual(changes.line(), "b")
+            }
+            return [7]
+        }
+        XCTAssertEqual(seen, [ends.pid, changes.pid])
+        XCTAssertFalse(refs(all.entries).contains { seen.contains($0.pid) })
+        XCTAssertFalse(all.entries.isEmpty)
+    }
+
+    func testTooManyThreadsAreMarkedAsCut() throws {
+        let limits = HelperCall.Name.threadOwners.limits
+        XCTAssertFalse(try owners().isCut, "this Mac fits")
+        let few = try owners(HelperLimits(entries: 2, bytes: limits.bytes, gap: 0))
+        XCTAssertEqual(few.entries.count, 2)
+        XCTAssertTrue(few.isCut)
+        let large = try owners(limits) { _ in [UInt64](repeating: 1, count: limits.bytes / 8) }
+        XCTAssertEqual(large.entries.count, 0)
+        XCTAssertTrue(large.isCut)
+        XCTAssertTrue(try owners { _ in nil }.entries.isEmpty, "refused: left out")
+    }
+
+    /// The numbers of the threads and never their addresses, which macOS has under a name of nearly the same letters.
+    func testThreadsAreAskedForByNumberAlone() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ProcessHelperService/ProcessHelperReads.swift")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertEqual(text.matches(of: /proc_pidinfo\(pid, 28, 0,/).count, 1)
+        XCTAssertFalse(text.contains(/\bPROC_PIDLISTTHREADS\b/))
+        let after = try XCTUnwrap(text.range(of: "static func threadOwners(")?.upperBound)
+        let rest = text[after...], end = try XCTUnwrap(rest.range(of: "\n    }\n")?.lowerBound)
+        XCTAssertEqual(rest[..<end].matches(of: /PROC_\w+/).map { String($0.output) }, ["PROC_PIDTBSDINFO"], "nothing more of a thread")
     }
 
     func testTheLargestFrameHoldsEveryProgram() {

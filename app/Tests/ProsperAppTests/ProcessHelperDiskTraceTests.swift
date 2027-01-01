@@ -469,6 +469,7 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
 
     // MARK: D6: who knows of it
 
+    /// #3676: and the one that says whose the threads are.
     func testWhoNamesTheTwoCalls() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
         var calls: Set<String> = [], all: Set<String> = [], seen = 0, control = 0
@@ -476,15 +477,14 @@ final class ProcessHelperDiskTraceTests: XCTestCase {
             let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
             seen += 1
             if file.hasPrefix("ProsperApp/Control/") { control += 1 }
-            if text.contains(/\b(?:diskTrace|endDiskTrace)\b/) { calls.insert(file) }
-            if text.contains(/\b(?:[dD]iskTrace\w*|endDiskTrace|ThreadOwners)\b/) { all.insert(file) }
+            if text.contains(/\b(?:diskTrace|endDiskTrace|threadOwners)\b/) { calls.insert(file) }
+            if text.contains(/\b(?:[dD]iskTrace\w*|endDiskTrace|[tT]hreadOwners|OtherThreads)\b/) { all.insert(file) }
         }
         XCTAssertGreaterThan(seen, 500)
         XCTAssertGreaterThan(control, 5)
         XCTAssertEqual(calls, ["ProcessHelperCore/HelperCall.swift", "ProcessHelperCore/HelperLog.swift", "ProcessHelperCore/DiskTraceAnswer.swift", "ProcessHelperService/ProcessHelperReads.swift",
-                               "ProcessHelperService/ProcessHelperServer.swift", "ProsperApp/ProcessWindow/ProcessDiskHelper.swift"])
+                               "ProcessHelperService/ProcessHelperServer.swift", "ProsperApp/ProcessWindow/ProcessDiskHelper.swift", "StatsCore/ThreadOwners.swift"])
         XCTAssertEqual(all.subtracting(calls), ["ProcessHelperService/DiskTraceRun.swift", "ProcessHelperService/HelperJobRun.swift", "ProcessHelperService/PurgeRun.swift",
-                                                    "StatsCore/ThreadOwners.swift",
                                                 "ProsperApp/ProcessWindow/ProcessDiskModel.swift", "ProsperApp/ProcessWindow/ProcessDiskTab.swift"])
     }
 }

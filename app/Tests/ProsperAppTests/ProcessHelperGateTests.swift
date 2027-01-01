@@ -160,7 +160,7 @@ final class ProcessHelperGateTests: XCTestCase {
             (.approval(.end, pids: [], .busy), "approval kind=end value=0 pids= busy"),
             (.action(.forceEnd, pid: 70, .protectedByMacOS, errno: 1), "action kind=forceEnd value=0 pid=70 protectedByMacOS errno=1"),
             (.action(.background(true), pid: 70, .gone, errno: 0), "action kind=background value=1 pid=70 gone errno=0"),
-            (.diskStarted(user: 501), "disk trace start uid=501"), (.line(for: .diskTrace, .done), nil), (.line(for: .endDiskTrace, .done), nil),
+            (.diskStarted(user: 501), "disk trace start uid=501"), (.line(for: .diskTrace, .done), nil), (.line(for: .endDiskTrace, .done), nil), (.line(for: .threadOwners, .done), nil),
             (.diskEnded(.silent, lines: 4, bytes: 300, lost: 2, isHeld: false), "disk trace end silent lines=4 bytes=300 lost=2 held=0"),
             (.diskEnded(.otherPerson, lines: 0, bytes: 0, lost: 0, isHeld: true), "disk trace end otherPerson lines=0 bytes=0 lost=0 held=1"),
         ]

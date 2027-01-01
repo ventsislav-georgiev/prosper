@@ -27,8 +27,11 @@ final class ProcessDiskLive: ObservableObject, ProcessTabField {
     static let noteID = "disk"
     static let missed = "Some activity was missed, so these sums are too small."
 
-    /// THE ONE PLACE that decides whether the app has this tab. nil: there is no source yet, so it is in no window and no menu.
-    static let feedOfApp: (@MainActor () -> Feed)? = nil
+    /// #3676: where the tab explains itself. No number says how much macOS left out.
+    static let about = "macOS leaves out some activity when there is a lot of it and does not say how much, so no sum here is complete. While this tab is in front, macOS pauses its own background recording of such activity."
+
+    /// THE ONE PLACE that decides whether the app has this tab. nil: no source, so it is in no window and no menu.
+    static let feedOfApp: (@MainActor () -> Feed)? = { (DiskTraceOfHelper(ProcessInspectorWindow.shared.details.allFacts.client), DiskThreads.live) }
 
     @Published private(set) var state = State.late
     @Published private(set) var totals = DiskTotals()
@@ -175,15 +178,19 @@ final class ProcessDiskLive: ObservableObject, ProcessTabField {
 
     /// One batch, and never two at once.
     private func ask() {
-        guard let inbox, let threads = feed?.threads else { return }
+        guard let inbox, let (source, threads) = feed else { return }
         guard reading == nil else { return isAsked = true }
         waiting?.cancel()
         waiting = nil
-        let desk = desk, began = began, now = clock(), end = isRunning ? nil : inbox.end, past = list.past(), off = model?.coloursOff ?? []
+        let desk = desk, began = began, now = clock(), end = isRunning ? nil : inbox.end
         self.began = nil
         reading = Task { [weak self] in
+            let batch = await ProcessDetailWork.kernel { desk.read(inbox, began: began, threads) }
+            let told: OtherThreads? = if let batch, !batch.strangers.isEmpty { await source.others() } else { nil }
+            let past = self?.list.past(), all = self?.model?.last ?? [], off = self?.model?.coloursOff ?? []
             let made = await ProcessDetailWork.kernel { () -> (rows: DiskRows, list: PlainListMade)? in
-                guard let rows = desk.beat(inbox, began: began, at: now, isLast: end != nil, threads) else { return nil }
+                guard let batch, let past else { return nil }
+                let rows = desk.rows(batch, at: now, isLast: end != nil, told: told, list: all)
                 return (rows, past.made(rows.rows, at: 0, longest: .infinity, off: off))
             }
             guard let self, !Task.isCancelled else { return }
@@ -282,7 +289,7 @@ final class ProcessDiskLive: ObservableObject, ProcessTabField {
         switch state {
         case .late: totals.rows == 0 ? "Reading what the disks do\u{2026}" : nil
         case .paused: totals.rows == 0 ? "Paused. Nothing is read from the disk trace." : nil
-        case .given: totals.rows == 0 ? "Nothing was read from a disk or written to one yet." : nil
+        case .given: totals.rows == 0 ? "macOS has told of nothing read or written yet." : nil
         case .over(let end): Self.sentence(end)
         }
     }
@@ -295,8 +302,8 @@ final class ProcessDiskLive: ObservableObject, ProcessTabField {
         }
     }
     func field(length: Int) -> ProcessStatusBar.Field {
-        guard totals.rows > 0 else { return .init(id: "disk", text: "Disk: \(ProcessCellContent.dash)", tip: instead ?? "") }
-        return .init(id: "disk", text: totals.text(length: length), tip: "All rows of the list, also those that a search hides. They are counted only while this tab is shown.")
+        guard totals.rows > 0 else { return .init(id: "disk", text: "Disk: \(ProcessCellContent.dash)", tip: [instead, Self.about].compactMap { $0 }.joined(separator: " ")) }
+        return .init(id: "disk", text: totals.text(length: length), tip: "All rows of the list, also those that a search hides. They are counted only while this tab is shown. \(Self.about)")
     }
 }
 

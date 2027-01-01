@@ -29,7 +29,7 @@ package enum HelperLogLine: Sendable, Equatable {
     package static func line(for call: HelperCall, _ result: HelperResult) -> HelperLogLine? {
         switch call {
         case .processArguments(let ref), .openFiles(let ref), .sockets(let ref): .asked(call.name, pid: ref.pid, result)
-        case .processNumbers, .processDetails, .threads, .memoryMap, .whoHasFile, .connections, .diskTrace, .endDiskTrace: nil
+        case .processNumbers, .processDetails, .threads, .memoryMap, .whoHasFile, .connections, .diskTrace, .endDiskTrace, .threadOwners: nil
         }
     }
 

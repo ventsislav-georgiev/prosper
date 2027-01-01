@@ -336,6 +336,10 @@ tag from the now-released section and put it on the new top draft.
 - The Process Inspector's tab Services can now start, restart, stop, enable and disable jobs of the whole Mac too.
   macOS asks for an administrator's password each time. Jobs of macOS itself and of programs that protect this Mac are
   left alone, and the tab says why. (#3679)
+- Process Inspector has a new tab, Disk: which program reads and writes which file, how fast, and how long the disk
+  takes, also for programs of other users. It needs "Show Facts of All Programs" in the menu Tools. These facts
+  include the files that programs read and write. If you have that switch on already, you find the tab without a new
+  question. macOS leaves out some activity when there is a lot of it, so the sums are not complete. (#3676)
 
 ## v2.215.0
 

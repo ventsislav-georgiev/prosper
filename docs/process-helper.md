@@ -196,7 +196,7 @@ program beside it, and a password for each.
 In the app only the tab Services of the Process Inspector's window asks, by `ProcessServicesRoot.swift`. Stop unloads a job that launchd keeps running,
 as it does for this person's jobs; Start loads one that is not loaded.
 
-## The disk trace (calls 10 and 11, from version 4 on)
+## The disk trace (calls 10 and 11 from version 4 on, call 12 from version 5 on)
 
 macOS tells which program reads and writes which file through the kernel's trace alone. Only root may use it, and only one program at a
 time. So the helper runs Apple's `/usr/bin/fs_usage -e -w -f diskio` and hands its text on.
@@ -205,8 +205,9 @@ time. So the helper runs Apple's `/usr/bin/fs_usage -e -w -f diskio` and hands i
 | --- | --- |
 | `diskTrace` | Starts a run if there is none. Gives what was said since the last question. At most every half second. |
 | `endDiskTrace` | Ends the run of this connection. Twice does no harm. |
+| `threadOwners` | Every program with its three numbers, its start and the numbers of its threads. At most every half second. |
 
-An answer is one frame with two entries: 16 bytes (the end and its reason, 0 while it goes on; how many lines were left out since the
+An answer to `diskTrace` is one frame with two entries: 16 bytes (the end and its reason, 0 while it goes on; how many lines were left out since the
 last answer) and the text. Anything else, and a cut one, is no answer.
 
 - **One run in the whole helper.** Another connection gets `busy`.
@@ -223,7 +224,15 @@ last answer) and the text. Anything else, and a cut one, is no answer.
 - **What is not counted:** the tool tells what macOS itself dropped only on its error output, which nobody reads. So no sum is complete.
 - **The log** has the start, the end, its reason and counts. Nothing of the text.
 
-The app asks only while the tab Disk can be seen. No command, extension, notification or agent gets any of it. The app itself finds out
-which thread belongs to which program, for this person's programs; for those of others the tab says that it is not known.
+The app asks only while the tab Disk can be seen. No command, extension, notification or agent gets any of it.
 
-The tab is in no window yet: `ProcessDiskLive.feedOfApp` is nil until a person tried it as root.
+**Whose a line is.** A line names a thread by its number. The app finds out itself which of this person's programs has it. For the rest it
+asks `threadOwners`: only during a run, only when a line has a thread that nobody knows, and at most once a second.
+
+- An answer has numbers of threads and nothing else of them: no state, time, name or address. Each program is looked at before and after
+  its threads are read; one that is another one by then is left out. Pid 0, pid 1 and the helper are never in it.
+- The name comes from the list of the window, for the same pid and start. The app looks once more whether the three numbers still fit.
+- What is in no answer, or not in the list, is not known, and the tab says so. An answer that was cut is marked. The name in the line is
+  never used to find a program.
+
+`ProcessDiskLive.feedOfApp` is the one place that decides whether the app has the tab; with nil it is in no window and no menu.

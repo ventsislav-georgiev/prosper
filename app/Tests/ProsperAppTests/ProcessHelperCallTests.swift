@@ -7,7 +7,7 @@ final class ProcessHelperCallTests: XCTestCase {
     private let ref = ProcessRef(pid: 70, uniqueID: 1 << 40, pidVersion: -5)
     private var all: [HelperCall] {
         [.processNumbers, .processDetails(ref), .processArguments(ref), .openFiles(ref), .sockets(ref), .threads(ref),
-         .memoryMap(ref, filesOnly: true), .memoryMap(ref, filesOnly: false), .whoHasFile(device: -3, inode: .max), .connections, .diskTrace, .endDiskTrace]
+         .memoryMap(ref, filesOnly: true), .memoryMap(ref, filesOnly: false), .whoHasFile(device: -3, inode: .max), .connections, .diskTrace, .endDiskTrace, .threadOwners]
     }
 
     func testEachCallComesBackFromItsNumbers() {
@@ -21,7 +21,7 @@ final class ProcessHelperCallTests: XCTestCase {
         for groups: UInt32 in [0, 2, 3, 5, 1 << 31, .max] {
             XCTAssertNil(HelperCall(groups: groups, number: 1, values: []), "\(groups)")
         }
-        for number: UInt32 in [0, 12, 13, 256, .max] {
+        for number: UInt32 in [0, 13, 14, 256, .max] {
             for values in [[], [1, 2], [70, 1, 1], [70, 1, 1, 1]] as [[UInt64]] {
                 XCTAssertNil(HelperCall(groups: 1, number: number, values: values), "\(number)")
             }
@@ -48,7 +48,7 @@ final class ProcessHelperCallTests: XCTestCase {
             .processNumbers: (8_192, 2 << 20, 500_000_000), .processDetails: (1, 16 << 10, 0), .processArguments: (65_536, 256 << 10, 0),
             .openFiles: (10_000, 4 << 20, 0), .sockets: (10_000, 4 << 20, 0), .threads: (4_096, 1 << 20, 0),
             .memoryMap: (50_000, 8 << 20, 0), .whoHasFile: (1_024, 32 << 10, 0), .connections: (50_000, 4 << 20, 1_000_000_000),
-            .diskTrace: (2, 4 << 20 + 24, 500_000_000), .endDiskTrace: (0, 0, 0),
+            .diskTrace: (2, 4 << 20 + 24, 500_000_000), .endDiskTrace: (0, 0, 0), .threadOwners: (8_192, 2 << 20, 500_000_000),
         ]
         for name in HelperCall.Name.allCases {
             let limits = name.limits
