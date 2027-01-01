@@ -133,6 +133,9 @@ final class ProcessLabSession: ObservableObject {
     }
     @Published private(set) var pointersMap = PointersMap.none
     @Published private(set) var pointerPaths = PointerPaths.none
+    /// #3497: why the last press for a map or for paths did nothing while what was there before stays; and when the map was made.
+    @Published private(set) var pointersNo: String?
+    private(set) var mapMadeAt: Date?
     /// Goes up with each search for paths: a page of those before it does not count.
     private var pathsTurn = 0
     /// #3451
@@ -434,6 +437,7 @@ final class ProcessLabSession: ObservableObject {
         for tab in tabs { (tab.set, tab.hasSet) = (nil, false) }
         if changing != .no { changing = .no }
         if pointersMap != .none { pointersMap = .none }
+        (pointersNo, mapMadeAt) = (nil, nil)
         if pointerPaths != .none { pointerPaths = .none }
         changes.forget()
         (afterTexts, textsNumber) = (nil, nil)
@@ -739,6 +743,7 @@ final class ProcessLabSession: ObservableObject {
     /// #3467: has the tool make the map; the one before it goes. Not while a search runs, and one at a time: then a map that is there stays.
     func makeMap(_ wish: MemoryMapWish = MemoryMapWish()) {
         guard state == .open, !isMapping else { return }
+        pointersNo = nil
         if isSearching { return refuseMap(Self.searchRuns, pointersMap) }
         if isFinding { return refuseMap(MemoryNo.pathsRun.words ?? Self.noMap, pointersMap) }
         if isLookingForTexts { return refuseMap(MemoryNo.textsRun.words ?? Self.noMap, pointersMap) }
@@ -756,7 +761,7 @@ final class ProcessLabSession: ObservableObject {
 
     /// The tool has done nothing.
     private func refuseMap(_ text: String, _ before: PointersMap) {
-        if case .there = before { (pointersMap, words) = (before, text) } else { pointersMap = .failed(text) }
+        if case .there = before { (pointersNo, pointersMap, words) = (text, before, text) } else { pointersMap = .failed(text) }
     }
 
     /// No search runs beside a map, so this ends no search.
@@ -775,6 +780,7 @@ final class ProcessLabSession: ObservableObject {
     /// refusal those that are there stay.
     func findPaths(to target: UInt64, _ settings: PointerSearchSettings = PointerSearchSettings()) {
         guard state == .open, !isFinding else { return }
+        pointersNo = nil
         let before = pointerPaths, wish = MemoryPathsWish(target: target, settings: settings)
         if isMapping { return refusePaths(MemoryNo.mapRuns.words, before) }
         if isLookingForTexts { return refusePaths(MemoryNo.textsRun.words, before) }
@@ -796,12 +802,13 @@ final class ProcessLabSession: ObservableObject {
 
     private func refusePaths(_ text: String?, _ before: PointerPaths) {
         let text = text ?? Self.noPaths
-        if case .there = before { (pointerPaths, words) = (before, text) } else { pointerPaths = .failed(text) }
+        if case .there = before { (pointersNo, pointerPaths, words) = (text, before, text) } else { pointerPaths = .failed(text) }
     }
 
     /// At a limit: go on with twice as much, or what there is is enough. The end comes as news.
     func answerPaths(goOn: Bool) {
         guard case .asks(let question) = pointerPaths else { return }
+        pointersNo = nil
         pointerPaths = .running(nil)
         ask(.answerPaths(number: question.number, goOn: goOn)) { session, answer in
             switch answer {
@@ -811,7 +818,7 @@ final class ProcessLabSession: ObservableObject {
             case .failure(let no):
                 // The tool did not hear it and still waits.
                 guard case .running(nil) = session.pointerPaths else { return }
-                (session.pointerPaths, session.words) = (.asks(question), no.words)
+                (session.pointersNo, session.pointerPaths, session.words) = (no.words, .asks(question), no.words)
             }
         }
     }
@@ -979,7 +986,7 @@ final class ProcessLabSession: ObservableObject {
             changes.letGo([id], at: now())
             onLetGo(id, why)
         case .mapProgress(let now): if isMapping { pointersMap = .running(now) }
-        case .mapMade(let made): if isMapping { pointersMap = .there(made) }
+        case .mapMade(let made): if isMapping { (mapMadeAt, pointersMap) = (now(), .there(made)) }
         case .mapStopped(let why): if isMapping { pointersMap = why.map(PointersMap.failed) ?? .none }
         case .pathsProgress(let now): if case .running = pointerPaths { pointerPaths = .running(now) }
         case .pathsAsk(let question): if isFinding { pointerPaths = .asks(question) }

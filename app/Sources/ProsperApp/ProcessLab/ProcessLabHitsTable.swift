@@ -291,6 +291,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
             let isOpen = opened.hits.contains(hit)
             menu.addItem(ProcessMenuItem(title: isOpen ? "Hide Values" : "Show Values") { [weak self] in self?.open(hit, !isOpen) })
         }
+        menu.addItem(processLabWaysItem(address, isOn: model.session.state == .open) { [weak model] in model?.showWays($0) })     // #3497
         menu.addItem(processLabNameItem(address) { [weak self] in
             if let self, let window, let model = self.model { present(model.own.sheet(for: $0, ""), window) }
         })
@@ -366,7 +367,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
 
 /// One text. A changed one has a dot in the colour of marks before it, and is bold.
 final class ProcessLabHitCell: NSView {
-    struct Text: Equatable { var text: String, isDim = false, isChanged = false, hint: String? = nil }
+    struct Text: Equatable { var text: String, isDim = false, isChanged = false, hint: String? = nil, cut = NSLineBreakMode.byTruncatingTail }
     static let name = NSUserInterfaceItemIdentifier("process-lab.hit"), mark = "\u{25CF} "
     let label = NSTextField(labelWithString: "")
     private var shown: Text?, generation: Int?
@@ -393,7 +394,7 @@ final class ProcessLabHitCell: NSView {
         (shown, generation, needsLayout) = (new, look.generation, true)
         let font = new.isChanged ? NSFont.monospacedDigitSystemFont(ofSize: look.digits.pointSize, weight: .semibold) : look.digits
         let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
+        style.lineBreakMode = new.cut
         let text = NSMutableAttributedString(string: new.isChanged ? Self.mark : "", attributes: [.font: font, .foregroundColor: look.mark, .paragraphStyle: style])
         text.append(NSAttributedString(string: new.text, attributes: [.font: font, .foregroundColor: new.isDim ? look.dim : look.text, .paragraphStyle: style]))
         label.attributedStringValue = text

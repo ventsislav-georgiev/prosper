@@ -70,6 +70,8 @@ final class KeptTableModel {
     var onShowBytes: ((UInt64) -> Void)?
     /// #3481: shows the code at an address; nil: nobody can.
     var onShowCode: ((UInt64) -> Void)?
+    /// #3497: searches for the ways to an address; nil: nobody can.
+    var onWays: ((UInt64) -> Void)?
     /// #3214 fills it: writes the value of the choice to these rows. Nil: the choices can be read and not chosen.
     var onChoose: ((Set<KeptID>, KeptChoice) -> Void)? { didSet { tellValues() } }
     var clipboard = KeptTableClipboard.general

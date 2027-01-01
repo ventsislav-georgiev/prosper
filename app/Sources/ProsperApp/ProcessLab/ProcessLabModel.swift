@@ -55,6 +55,8 @@ final class ProcessLabModel: ObservableObject {
     let scripts = ProcessLabScriptDesk()
     /// #3481: opens the window of the code, at this address if there is one.
     var showCode: (UInt64?) -> Void = { _ in }
+    /// #3497: opens the window of the ways, for this address if there is one.
+    var showWays: (UInt64?) -> Void = { _ in }
     /// #3450: those of the rows and of the search, and the sheet for the latter.
     let hotkeys: ProcessLabHotkeys
     var showHotkeys: () -> Void = {}

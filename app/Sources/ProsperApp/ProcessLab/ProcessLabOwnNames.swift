@@ -27,6 +27,8 @@ final class ProcessLabOwnNames: ObservableObject {
     weak var goToOfCode: ProcessLabGoTo?
     /// #3502: that of the window of the picture.
     weak var goToOfPicture: ProcessLabGoTo?
+    /// #3497: that of the window of the ways.
+    weak var goToOfPaths: ProcessLabGoTo?
 
     /// Set by the window of Process Lab: where an address is shown.
     var onGoTo: (UInt64) -> Void = { _ in }
@@ -86,6 +88,7 @@ final class ProcessLabOwnNames: ObservableObject {
         goToOfBytes?.askAgain()
         goToOfCode?.askAgain()
         goToOfPicture?.askAgain()
+        goToOfPaths?.askAgain()
     }
 
     /// The window of Process Lab is closed, and all with it.
@@ -98,9 +101,12 @@ final class ProcessLabOwnNames: ObservableObject {
         goTo.leave()
     }
 
-    /// `bytes`, `code`, `picture`: only while something stands in their fields. `sheet`: that of a name or a note, which needs to know the place.
+    /// #3497: the files of the program as they were last read; nil: not yet.
+    var knownModules: ProgramModules? { modules }
+
+    /// `bytes`, `code`, `picture`, `paths`: only while something stands in their fields. `sheet`: that of a name or a note, which needs to know the place.
     /// `script` (#3545): a script that asked for a name, until it ends.
-    enum Window { case lab, names, bytes, code, picture, sheet, script }
+    enum Window { case lab, names, bytes, code, picture, paths, sheet, script }
     var scripts = 0 { didSet { set(.script, isVisible: scripts > 0) } }
     private var seen: Set<Window> = []
     var isVisible: Bool { !seen.isEmpty }
@@ -118,7 +124,7 @@ final class ProcessLabOwnNames: ObservableObject {
     }
 
     /// Who has no names and asks for none pays nothing: the tool has one queue.
-    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || !seen.isDisjoint(with: [.names, .bytes, .code, .picture, .sheet, .script])) }
+    private var isWanted: Bool { isVisible && (names.count > 0 || goTo.isShown || !seen.isDisjoint(with: [.names, .bytes, .code, .picture, .paths, .sheet, .script])) }
 
     /// Asks the program for its files when the last answer is old. Never twice at once.
     func look() { if isWanted, looking == nil, now() - lastLook >= Self.rest { lookNow() } }
@@ -152,6 +158,7 @@ final class ProcessLabOwnNames: ObservableObject {
         goToOfBytes?.askAgain()
         goToOfCode?.askAgain()
         goToOfPicture?.askAgain()
+        goToOfPaths?.askAgain()
     }
 
     // MARK: one after the other

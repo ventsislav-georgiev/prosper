@@ -37,6 +37,9 @@ final class ProcessLabWindow {
     /// #3546: the window for scripts, one at a time.
     private(set) var scripts: ProcessLabScriptsWindow?
     var makeScripts: (ProcessLabModel) -> ProcessLabScriptsWindow = { .live($0) }
+    /// #3497: the window of the ways to an address, one at a time.
+    private(set) var ways: ProcessLabPathsWindow?
+    var makeWays: (ProcessLabModel) -> ProcessLabPathsWindow = { .live($0) }
     /// #3468: the small panel, one at a time.
     private(set) var small: ProcessLabSmallPanel?
     var makeSmall: (ProcessLabModel) -> ProcessLabSmallPanel = { ProcessLabSmallPanel(ProcessLabSmallPanelModel($0.session, $0.kept, $0.hotkeys)) }
@@ -124,6 +127,8 @@ final class ProcessLabWindow {
         model.kept.onShowCode = { [weak self] in self?.showCode($0) }
         model.uses.onShowBytes = { [weak self] in self?.showBytes($0) }       // #3485
         model.uses.onGo = { [weak self] in self?.goTo($0) }
+        model.showWays = { [weak self] in self?.showWays($0) }      // #3497
+        model.kept.onWays = { [weak self] in self?.showWays($0) }
         func watch(_ center: NotificationCenter, _ name: Notification.Name, _ object: AnyObject?, _ run: @escaping @MainActor () -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { _ in MainActor.assumeIsolated { run() } })
         }
@@ -166,7 +171,8 @@ final class ProcessLabWindow {
         scripts?.close()
         fileBytes.close()
         structures?.end()
-        structures = nil
+        ways?.end()
+        (structures, ways) = (nil, nil)
         model?.close()
         (self.window, model) = (nil, nil)
         DockPolicy.windowDidHide(window)
@@ -412,6 +418,15 @@ final class ProcessLabWindow {
         structures = window
         window.show()
         if adds { window.model.add(addresses) } else { window.model.open(addresses) }
+    }
+
+    /// #3497: closed and opened again it still has its search and its list.
+    private func showWays(_ address: UInt64?) {
+        guard let model else { return }
+        let window = ways ?? makeWays(model)
+        ways = window
+        window.show()
+        if let address { window.model.show(address) }
     }
 
     private func show(sheet kind: ProcessLabModel.Sheet) {

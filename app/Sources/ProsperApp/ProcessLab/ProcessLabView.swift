@@ -102,6 +102,7 @@ struct ProcessLabView: View {
             Button(ProcessLabStructuresWindow.title) { run(.structures) }
             Button(ProcessLabChangesWindow.title) { run(.changes) }
             Button(ProcessLabScriptsWindow.title) { run(.scripts) }       // #3546
+            Button(ProcessLabPathsWindow.title) { run(.ways) }.disabled(!look.isOpen)
             Button(ProcessLabModel.names + "\u{2026}") { run(.names) }
             Button(ProcessLabModel.goTo + "\u{2026}") { run(.goTo) }.disabled(!look.isOpen)
             Button(ProcessLabTypesWindow.item) { run(.types) }       // #3573

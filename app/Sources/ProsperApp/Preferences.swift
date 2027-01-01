@@ -241,6 +241,8 @@ enum Preferences {
         static let processLabKeptHeight = "processLabKeptHeight"
         static let processLabCodeWidths = "processLabCodeWidths"
         static let processLabScripts = "processLabScripts"
+        // #3497: of this Mac, so not in SyncedKeys.
+        static let processLabPathChoices = "processLabPathChoices"
         // #3444: paths of this Mac, so not in SyncedKeys.
         static let processLabRecentLists = "processLabRecentLists"
         static let processLabOwnTypes = "processLabOwnTypes"
@@ -2036,6 +2038,13 @@ enum Preferences {
     static var processLabScripts: [String: Any] {
         get { defaults.dictionary(forKey: Keys.processLabScripts) ?? [:] }
         set { defaults.set(newValue, forKey: Keys.processLabScripts) }
+    }
+
+    /// #3497: the options of the last search for ways in Process Lab, for each program under a sum over its name. No address and no
+    /// offset. No Settings pane has them.
+    static var processLabPathChoices: [Data] {
+        get { defaults.array(forKey: Keys.processLabPathChoices) as? [Data] ?? [] }
+        set { defaults.set(newValue, forKey: Keys.processLabPathChoices) }
     }
 
     /// #3444: the paths of the lists of Process Lab opened or saved last, the newest first. Of this Mac only; no Settings pane has it.
