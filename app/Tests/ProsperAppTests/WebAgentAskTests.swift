@@ -444,9 +444,9 @@ private extension ControlReply {
     }
 
     func testAHostIsOneWithItsDotAtTheEnd() async throws {
-        for (host, is) in [("Login.Example.test.", "login.example.test"), ("xn--bcher-kva.example", "xn--bcher-kva.example")] {
-            XCTAssertEqual(WebAgentHosts.plain(host), is)
-            XCTAssertEqual(try WebAgentHosts.host(of: XCTUnwrap(URL(string: "http://\(host)/page"))), is)
+        for (host, kept) in [("Login.Example.test.", "login.example.test"), ("xn--bcher-kva.example", "xn--bcher-kva.example")] {
+            XCTAssertEqual(WebAgentHosts.plain(host), kept)
+            XCTAssertEqual(try WebAgentHosts.host(of: XCTUnwrap(URL(string: "http://\(host)/page"))), kept)
         }
         XCTAssertNil(WebAgentHosts.plain("."))
         let r = try rig()
