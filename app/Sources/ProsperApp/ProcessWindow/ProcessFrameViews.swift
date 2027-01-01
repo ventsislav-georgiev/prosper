@@ -15,7 +15,7 @@ struct ProcessMenuRow: View {
             }
             if !frame.settings.showsToolbar, frame.showsSearch {
                 if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
-                if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.isOnNetwork ? .network : .services).id(frame.tab.name) } else { ProcessSearchField(model: model) }
+                if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.searchWords).id(frame.tab.name) } else { ProcessSearchField(model: model) }
             }
         }
         .padding(.horizontal, sz(4))
@@ -32,6 +32,7 @@ struct ProcessToolbar: View {
     @ObservedObject private var state: ProcessToolState
     @ObservedObject private var services: PlainList
     @ObservedObject private var network: PlainList
+    @ObservedObject private var disk: PlainList
 
     init(model: ProcessInspectorModel, actions: ProcessActions, frame: ProcessFrame) {
         self.model = model
@@ -40,6 +41,7 @@ struct ProcessToolbar: View {
         state = frame.toolState
         services = frame.services.list
         network = frame.network.list
+        disk = frame.disk.list
     }
 
     var body: some View {
@@ -52,7 +54,7 @@ struct ProcessToolbar: View {
             }
             if frame.showsSearch {
                 if let list = frame.otherList { ServiceSearchStatus(list: list) } else { ProcessSearchStatus(model: model) }
-                if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.isOnNetwork ? .network : .services).id(frame.tab.name) } else { ProcessSearchField(model: model) }
+                if let list = frame.otherList { ServiceSearchField(model: model, list: list, words: frame.searchWords).id(frame.tab.name) } else { ProcessSearchField(model: model) }
             }
         }
         .padding(.horizontal, sz(4))
@@ -172,6 +174,8 @@ struct ProcessStatusBar: View {
     @ObservedObject var services: ProcessServicesLive
     /// #3374
     @ObservedObject var network: ProcessNetworkLive
+    /// #3661
+    @ObservedObject var disk: ProcessDiskLive
     /// For its option that hides those of Apple.
     @ObservedObject var list: PlainList
     /// #3202
@@ -185,6 +189,7 @@ struct ProcessStatusBar: View {
         frame = model.frame
         services = model.frame.services
         network = model.frame.network
+        disk = model.frame.disk
         list = model.frame.services.list
     }
 
@@ -203,7 +208,7 @@ struct ProcessStatusBar: View {
     var body: some View {
         HStack(spacing: 0) {
             let on = frame.settings.fields
-            let tab: (any ProcessTabField)? = frame.isOnServices ? services as any ProcessTabField : frame.isOnNetwork ? network as any ProcessTabField : nil
+            let tab: (any ProcessTabField)? = frame.isOnServices ? services as any ProcessTabField : frame.isOnNetwork ? network as any ProcessTabField : frame.isOnDisk ? disk as any ProcessTabField : nil
             let own = tab != nil ? Self.going(on.subtracting(ProcessStatusField.ofTheList)).count + 2 : Self.going(on).count
             ViewThatFits(in: .horizontal) {
                 ForEach(0...(own + Self.helperSteps(helper.state)), id: \.self) { less in

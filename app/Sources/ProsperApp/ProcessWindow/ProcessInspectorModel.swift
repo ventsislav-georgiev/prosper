@@ -224,6 +224,7 @@ final class ProcessInspectorModel: ObservableObject {
             guard isCovered != oldValue else { return }
             frame.services.look()       // #3148
             frame.network.look()        // #3374
+            frame.disk.look()           // #3661
             if isCovered, !oldValue { dropMarks() }
             if refresh.isPaused { askNames() } else { followNames() }       // #3402: paused, no reading asks
             guard oldValue, !isCovered, !refresh.isPaused, !isReading else { return }
@@ -335,6 +336,7 @@ final class ProcessInspectorModel: ObservableObject {
         choice.model = self
         frame.services.join(self)
         frame.network.join(self)        // #3374
+        frame.disk.join(self)           // #3661
         actions.announce = { [weak self] in self?.announce($0) }
         actions.asks = { [weak self] in self?.frame.settings.asksToEnd ?? true }       // #3543
         actions.onWaited = { [weak self] in self?.refreshNow() }
@@ -362,6 +364,7 @@ final class ProcessInspectorModel: ObservableObject {
         _ = takeTreeOptions()
         frame.services.start()          // #3148
         frame.network.start()           // #3374
+        frame.disk.start()              // #3661
         if let problem = notes?.problem { actions.tell(ProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0), problem) }      // #3095
         run()
     }

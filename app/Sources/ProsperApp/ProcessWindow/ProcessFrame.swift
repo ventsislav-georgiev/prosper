@@ -13,7 +13,10 @@ struct ProcessTab {
     static let services: ProcessTab = ProcessTab(name: ProcessServicesLive.name) { AnyView(ProcessServicesTab(live: $0.frame.services, model: $0)) }
     /// #3374
     static let network: ProcessTab = ProcessTab(name: ProcessNetworkLive.name) { AnyView(ProcessNetworkTab(live: $0.frame.network, model: $0)) }
-    static let all: [ProcessTab] = [processes, services, network]
+    /// #3661
+    static let disk: ProcessTab = ProcessTab(name: ProcessDiskLive.name) { AnyView(ProcessDiskTab(live: $0.frame.disk, model: $0)) }
+    static let all: [ProcessTab] = tabs(hasDisk: ProcessDiskLive.feedOfApp != nil)
+    static func tabs(hasDisk: Bool) -> [ProcessTab] { [processes, services, network] + (hasDisk ? [disk] : []) }
 }
 
 /// #3094: what stands around the table: which rows are shown, the open tab, keep on top, and who gets the keys next.
@@ -84,7 +87,12 @@ final class ProcessFrame: ObservableObject {
     let network = ProcessNetworkLive()
     var isOnNetwork: Bool { tab.name == ProcessTab.network.name }
     /// The list of the open tab; nil: it is the tab Processes.
-    var otherList: PlainList? { isOnServices ? services.list : isOnNetwork ? network.list : nil }
+    var otherList: PlainList? { isOnServices ? services.list : isOnNetwork ? network.list : isOnDisk ? disk.list : nil }
+    /// #3661
+    let disk = ProcessDiskLive()
+    var isOnDisk: Bool { tab.name == ProcessTab.disk.name }
+    /// What the search field says on a tab with a list of its own.
+    var searchWords: ServiceSearchField.Words { isOnNetwork ? .network : isOnDisk ? .disk : .services }
     /// Without a chosen one it is the first of the usual order: another tab dragged to the front does not open itself.
     var tab: ProcessTab { usualTabs.first { $0.name == settings.tab } ?? usualTabs.first ?? .processes }
 
@@ -159,6 +167,7 @@ final class ProcessFrame: ObservableObject {
         openActivityMonitor = { ProcessActivityMonitor.open($0) }
         services.goLive()
         network.goLive()        // #3374
+        disk.goLive()           // #3661
         finder.seams = .live()
         isPressed = { NSEvent.pressedMouseButtons != 0 }
     }
@@ -167,6 +176,7 @@ final class ProcessFrame: ObservableObject {
         finder.stop()
         services.stop()
         network.stop()
+        disk.stop()
         keep = { _ in }
         openSettings = {}
         (openSystem, openNotes, openWindows, openFindFiles, openNet, openWhois) = ({ _ in }, {}, {}, {}, { _, _ in nil }, { _ in nil })
@@ -196,6 +206,7 @@ final class ProcessFrame: ObservableObject {
         if tab.name != old {
             services.look()
             network.look()
+            disk.look()
         }
         if new.isOnTop != wasOnTop { setOnTop?(new.isOnTop) }
         if new.opacity != wasOpaque { setOpacity?(new.opacity) }
@@ -245,7 +256,7 @@ extension ProcessInspectorModel {
     private func putSearchAway() {
         focusTable?(false)
         type("")
-        (frame.services.list.filter, frame.network.list.filter) = ("", "")
+        (frame.services.list.filter, frame.network.list.filter, frame.disk.list.filter) = ("", "", "")
         frame.isSearchBrought = false
         if !frame.showsSearch { focusField = nil }
     }

@@ -94,6 +94,7 @@ enum ProcessCommand: Hashable {
         case .settings: return Look(title: "Settings\u{2026}", tip: "Open the settings of the Process Inspector")
         case .save:
             let isEmpty = model.frame.otherList?.visible.isEmpty ?? model.rows.isEmpty
+            if model.frame.otherList?.isPrivate == true { return Look(title: "Save\u{2026}", tip: "Save is not possible: this list is not written to a file", symbol: "square.and.arrow.down", isEnabled: false, key: "s") }     // #3661
             return Look(title: "Save\u{2026}", tip: isEmpty ? ProcessListSaver.none : "Write the list of this tab to a file, as it is shown (\u{2318}S)", symbol: "square.and.arrow.down", isEnabled: !isEmpty, key: "s")
         case .options: return Look(title: "Options", tip: "Open the settings of the Process Inspector", symbol: "gearshape")
         case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
@@ -204,7 +205,7 @@ enum ProcessCommand: Hashable {
         case .findWindow: frame.finder.begin(in: model, isHeld: false)
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
-        case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else if frame.isOnNetwork { frame.network.ask() } else { model.refreshNow() }
+        case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else if frame.isOnNetwork { frame.network.ask() } else if frame.isOnDisk { frame.disk.renew() } else { model.refreshNow() }
         case .services(let option): frame.services.list.turn(option.rawValue)
         case .network(let option): frame.network.list.turn(option.rawValue)
         case .grouping(let one): frame.services.list.set(group: one.column)

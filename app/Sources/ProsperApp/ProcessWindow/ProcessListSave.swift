@@ -181,6 +181,7 @@ extension PlainList {
     }
 
     func save(in window: NSWindow?) {
+        guard !isPrivate else { return }        // #3661: the window's Save too
         saver.save(shot(), in: window) { [weak self] in self?.notSaved = $0 }
     }
 }

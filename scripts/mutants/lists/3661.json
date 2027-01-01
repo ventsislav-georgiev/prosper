@@ -1,0 +1,33 @@
+{
+  "entry": 3661,
+  "filter": "ProcessDiskTabTests",
+  "mutants": [
+    {"name": "m1_the_source_goes_on_when_hidden", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskTab.swift",
+     "old": "            if wasOn { close() }\n", "new": "            if wasOn { inbox?.close() }\n",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testItWorksOnlyWhileItIsSeen"},
+    {"name": "m2_the_thread_table_is_read_for_a_hidden_tab", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "guard let events = inbox.take() else { return nil }", "new": "let events = inbox.take() ?? []",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testAClosedRunReadsNothing"},
+    {"name": "m3_a_program_is_found_by_its_name", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "if let id = key.program.identity { programs[row.id] = id }", "new": "if let id = key.program.identity ?? known.values.first(where: { $0.name == one.claimedName })?.id { programs[row.id] = id }",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testWhoseARowIs"},
+    {"name": "m4_a_cut_path_is_offered_in_the_finder", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "if isFile, raw.hasPrefix(\"/\") { row.path = raw }", "new": "if isFile { row.path = raw }",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testTheMenuOfARow"},
+    {"name": "m5_the_others_are_sorted_in", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "            guard isOthers else { return PlainListCell(text, value, hint: hint) }\n            var cell", "new": "            guard isOthers, value < 0 else { return PlainListCell(text, value, hint: hint) }\n            var cell",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testTheOthersAreLastInEverySort"},
+    {"name": "m6_the_tab_without_a_source", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
+     "old": "tabs(hasDisk: ProcessDiskLive.feedOfApp != nil)", "new": "tabs(hasDisk: true)",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testWithoutASourceThereIsNoSuchTab"},
+    {"name": "m7_the_missed_line_is_always_there", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "if reader.lost > 0 || reader.notUnderstood > 0 { hasMissed = true }", "new": "hasMissed = true",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testTheMissedLineIsThereOnlyWhenSomethingWasMissed"},
+    {"name": "m8_a_name_as_it_comes", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "let name = ProcessText.shown(program?.name ?? one.claimedName)", "new": "let name = program?.name ?? one.claimedName",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testNamesAndPathsAreCleaned"},
+    {"name": "m9_the_averages_begin_again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDiskModel.swift",
+     "old": "                table.pause()\n                table.beat(at: began, alive: nil)\n", "new": "                table = DiskTable()\n                table.beat(at: began, alive: nil)\n",
+     "expect": "killed", "filter": "ProcessDiskTabTests/testTheAveragesGoOnAfterAPause"}
+  ]
+}

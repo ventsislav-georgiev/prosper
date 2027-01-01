@@ -68,6 +68,8 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var path: String?
     /// The page's first menu entry, Return and a double click are for it.
     var canOpen = false
+    /// #3661: false: a sum of what has no row, about which nothing can be done.
+    var hasMenu = true
     /// #3428: a title over the rows below it in a list with a `treeColumn`: Copy passes it over.
     var isCaption = false
     /// #3145: its value may be a secret, shown now or not; and the column that shows one now.
@@ -933,7 +935,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onCopy = { [weak self] in self?.copySelected() }
         table.onCommandReturn = { [weak self] in self.map { $0.list.onCommandReturn?($0.selected()) == true } ?? false }
         table.onFind = { [weak list] in if list?.sets.panel == nil { list?.focusField?() } }
-        table.onMenu = { [weak self] in self?.isHead($0) == true ? nil : self?.menu(row: $0, column: $1) }
+        table.onMenu = { [weak self] in self?.hasNoMenu($0) == true ? nil : self?.menu(row: $0, column: $1) }
         table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
         if list.treeColumn != nil { table.onBranchKey = { [weak self] in self?.branchKey(open: $0) ?? false } }
         if !list.groupColumns.isEmpty { table.onBranchKey = { [weak self] in self?.groupKey(open: $0) ?? false } }
@@ -1119,6 +1121,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     // MARK: groups (#3370)
 
     private func isHead(_ place: Int) -> Bool { shown.indices.contains(place) && shown[place].isHead }
+    private func hasNoMenu(_ place: Int) -> Bool { shown.indices.contains(place) && (shown[place].isHead || !shown[place].hasMenu) }
 
     /// The table of a list that has no groups is not even told that there could be some.
     override func responds(to selector: Selector!) -> Bool {

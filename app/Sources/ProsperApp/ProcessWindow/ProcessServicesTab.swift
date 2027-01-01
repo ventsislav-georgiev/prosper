@@ -697,6 +697,9 @@ struct ServiceSearchField: View {
                                     hint: "Shows the services that have all these words, in any column (\u{2318}F). \"running\", \"stopped\" and \"disabled\" work too.")
         static let network = Words(placeholder: "Search name, address, port or pid", spoken: "Search connections",
                                    hint: "Shows the connections that have all these words, in any column (\u{2318}F).")
+        /// #3661
+        static let disk = Words(placeholder: "Search name, path or pid", spoken: "Search disk activity",
+                                hint: "Shows the rows that have all these words in the name, the PID or the path (\u{2318}F).")
     }
 
     var body: some View {

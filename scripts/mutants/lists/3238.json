@@ -3,7 +3,7 @@
   "filter": "ProcessSearchBoxTests|ProcessColumnSetEditorTests",
   "mutants": [
     {"name": "m1_the_search_stays_in_the_hidden_box", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
-     "old": "        type(\"\")\n        (frame.services.list.filter, frame.network.list.filter) = (\"\", \"\")\n", "new": "",
+     "old": "        type(\"\")\n        (frame.services.list.filter, frame.network.list.filter, frame.disk.list.filter) = (\"\", \"\", \"\")\n", "new": "",
      "expect": "killed", "filter": "ProcessSearchBoxTests/testSwitchedOffItClearsTheSearchAndItsRoomIsTheButtons", "note": "rows hidden by a search that nobody sees"},
     {"name": "m2_the_box_comes_too_late", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
      "old": "        if !frame.showsSearch { frame.isSearchBrought = true }\n        frame.layOut()\n", "new": "        if !frame.showsSearch { frame.isSearchBrought = true }\n",
