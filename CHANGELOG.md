@@ -305,7 +305,7 @@ tag from the now-released section and put it on the new top draft.
 - An agent can ask to start, stop, enable or disable one of your background jobs; you decide. (#3647)
 - Agents can ask which programs have a file open; for the open files of a program or a sample of what it does they ask
   you first. (#3633)
-- Process Inspector: the Services tab also shows your login items and who they belong to. (#3651)
+- Process Inspector, Services: also the login items and background items of your apps, on or off, with a button to System Settings. (#3651)
 
 ## v2.215.0
 
