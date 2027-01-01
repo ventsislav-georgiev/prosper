@@ -135,7 +135,10 @@ struct AgentMapView: View {
                 Text(line).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(map.shown.levels, id: \.harness) { AgentMapVessel(level: $0, still: reduceMotion, motion: map.motion ?? .inert) }
+            ForEach(map.shown.levels, id: \.harness) {
+                AgentMapVessel(level: $0, still: reduceMotion, motion: map.motion ?? .inert, map: map,
+                               limits: map.limits?.harness == $0.harness ? map.limits?.value : nil)
+            }
             Spacer(minLength: 0)
         }
         .frame(width: sz(132))
@@ -171,7 +174,7 @@ struct AgentMapTileButton: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(tile.title + "\n" + AgentMapWords.use(tile.use))
+        .help(AgentMapWords.help(tile))
         .accessibilityLabel(AgentMapWords.spoken(tile))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -230,16 +233,35 @@ struct AgentMapTileButton: View, Equatable {
     }
 }
 
-/// The week of one kind of agent: a glass with its level, and the level in words.
+/// The week of one kind of agent: a glass with its level, and the level in words. #3225: a button that opens the plan limits
+/// behind it, in the plan usage line's own popover.
 struct AgentMapVessel: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // its colours and sizes are among no input of its own
     let level: AgentMapLevel
     let still: Bool
     var motion = AgentMapMotion.inert
+    /// Told of a press and of the focus; not watched, `limits` is what it says.
+    var map: AgentMapModel?
+    /// Open at this vessel.
+    var limits: AgentPlanLimits?
+    @FocusState private var focused: Bool
 
     var body: some View {
+        Button { map?.toggleLimits(level.harness) } label: { face.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .focused($focused)
+            .onChange(of: focused) { _, on in map?.focusLevel(level.harness, on) }
+            .help(AgentMapWords.opensLimits)
+            .accessibilityLabel(AgentMapWords.spoken(level))
+            // The vessels stand at the window's right edge: the limits open to their left.
+            .planLimitsPopover(limits, arrowEdge: .leading, onClose: { map?.closeLimits(level.harness) },
+                               onSettings: { map?.openSettings() })
+    }
+
+    /// What is drawn, pressed or not.
+    var face: some View {
         let hc = ThemeRuntime.increaseContrast, glass = RoundedRectangle(cornerRadius: sz(18))
-        VStack(spacing: sz(3)) {
+        return VStack(spacing: sz(3)) {
             ZStack {
                 if let free = level.free {
                     glass.fill(Neon.card)
@@ -261,8 +283,6 @@ struct AgentMapVessel: View {
             }
         }
         .lineLimit(1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(AgentMapWords.spoken(level))
     }
 }
 

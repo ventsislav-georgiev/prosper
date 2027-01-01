@@ -2049,6 +2049,29 @@ extension View {
     }
 }
 
+/// #3225: a click on the button of an open popover closes the popover as the mouse goes down; the same click then reaches the
+/// button, which would open it again. The two are told by the click's number (the same for its down and up; 0: a made event,
+/// which says nothing), so a next click, a key or VoiceOver opens it.
+@MainActor struct PopoverClick {
+    var event: @MainActor () -> NSEvent? = { NSApp?.currentEvent }
+    private var last: (anchor: String, number: Int)?
+
+    private var number: Int? {
+        guard let e = event(), [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(e.type), e.eventNumber != 0 else { return nil }
+        return e.eventNumber
+    }
+
+    /// The popover at `anchor` says that it closed.
+    mutating func closes(_ anchor: String) { last = number.map { (anchor, $0) } }
+
+    /// The press on `anchor` is the click that closed its popover. Said once.
+    mutating func closed(_ anchor: String) -> Bool {
+        defer { last = nil }
+        guard let last else { return false }
+        return last.anchor == anchor && last.number == number
+    }
+}
+
 /// #1898: the plan usage line's popover: the pool's free share on top, then one row per account, most urgent first
 /// (AgentPlanLimits' order). Read only: the one control is the link to the Account pool settings. Pure over its value.
 /// #1915: the pool is one aligned row per window; an account with limits is a card, its windows

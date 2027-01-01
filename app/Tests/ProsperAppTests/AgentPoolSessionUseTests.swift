@@ -510,7 +510,7 @@ final class AgentPoolSessionUseTests: XCTestCase {
         XCTAssertEqual(got, AgentMapUseAnswer(use: [
             "s-1": .share(0.75), "s-2": .share(0.25), "s-old": .noUseToday, "s-pin": .noUseToday, "s-told": .noUseToday,
             "s-else": .notKnown, "s-codex": .notKnown, "s-x": .notKnown,
-        ], at: suNow, isOld: false))
+        ], at: suNow, isOld: false, byConversation: ["s-1", "s-2", "s-old", "s-pin", "s-told"]))
         source.close()
         let closed = await source.read(asked, now: suNow).value
         XCTAssertTrue(closed == nil)
@@ -604,5 +604,26 @@ final class AgentPoolSessionUseTests: XCTestCase {
         rt.lifecycle.live = false
         XCTAssertTrue(rt.mapPool() == nil)
         XCTAssertTrue(AgentMapPool.current() == nil, "a test run has no pool of the app")
+    }
+
+    /// #3225: the limits at a vessel of the map: one kind of agent, and the pace from the usage files.
+    @MainActor func testTheMapsPoolGivesTheLimitsOfOneKindAndThePace() async throws {
+        let rt = runtime()
+        rt.lifecycle.live = true
+        let pool = try XCTUnwrap(rt.mapPool())
+        XCTAssertTrue(pool.limits("claude", suNow) == nil, "no account")
+        let a = try rt.store.addAccount(label: "alpha", token: "example-token-a", secrets: rt.secrets)
+        _ = try rt.store.addAccount(label: "omega", token: "example-token-o", secrets: rt.secrets, harness: AgentPoolCodexHarness.id)
+        let claude = try XCTUnwrap(pool.limits("claude", suNow)), codex = try XCTUnwrap(pool.limits("codex", suNow))
+        XCTAssertEqual(claude.groups.map(\.harness), ["claude"])
+        XCTAssertEqual(claude.groups.first, rt.planLimits(now: suNow).group("claude"), "as the plan usage line shows it")
+        XCTAssertEqual(codex.groups.map(\.harness), ["codex"])
+        XCTAssertTrue(pool.limits("shell", suNow) == nil)
+        let dir = rt.store.usageDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let line = suLine("s-1").replacingOccurrences(of: #""acct":"acct-a""#, with: #""acct":"\#(a)","lim":{"seven_day":{"u":0.25,"r":1800100000}}"#)
+        try Data(line.utf8).write(to: dir.appendingPathComponent(suToday))
+        let pace = await pool.pace(suNow)
+        XCTAssertEqual(pace, ["alpha": ["seven_day": [AgentPlanLimits.PaceSample(t: suNow - 600, u: 0.25, r: 1_800_100_000)]]])
     }
 }

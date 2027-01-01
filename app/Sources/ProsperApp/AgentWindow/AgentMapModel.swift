@@ -242,6 +242,14 @@ enum AgentMapWords {
         }
     }
 
+    /// #3225: under a tile's name and use when the pool counted it. Not of dch's count: that one goes on over /clear.
+    static let byConversation = "Counts the current conversation and starts again after /clear."
+    static func help(_ t: AgentMapTile) -> String {
+        [t.title, use(t.use), t.byConversation ? byConversation : nil].compactMap { $0 }.joined(separator: "\n")
+    }
+    /// #3225: what a press on a level does; the pointer's help and VoiceOver's.
+    static let opensLimits = "Opens the plan limits of each account."
+
     static func questions(_ n: Int) -> String? { n > 0 ? "\(n) question\(n == 1 ? "" : "s")" : nil }
     static func badge(_ n: Int) -> String? { n > 0 ? (n > 99 ? "99+" : "\(n)") : nil }
 
@@ -294,6 +302,8 @@ struct AgentMapTile: Equatable, Identifiable {
     let use: AgentMapUse
     /// The drop's part of its room; nil: no number.
     let area: Double?
+    /// #3225: the use is known and is that of its conversation alone.
+    var byConversation = false
     var id: AgentSessionKey { key }
 }
 
@@ -313,6 +323,10 @@ extension AgentMapReader {
 struct AgentMapPool {
     let open: @MainActor () -> AgentMapReader
     let levels: @MainActor (_ now: Double) -> [AgentMapLevel]
+    /// #3225: the plan limits of one kind of agent, from memory; nil: it has no account.
+    var limits: @MainActor (_ harness: String, _ now: Double) -> AgentPlanLimits? = { _, _ in nil }
+    /// The last hour's samples behind "at this pace", read once for each opening of the limits, as the plan usage line does.
+    var pace: @MainActor (_ now: Double) async -> [String: [String: [AgentPlanLimits.PaceSample]]] = { _ in [:] }
 }
 
 /// The map while it is open. `open`, `update` with each new list, `setShown` as the window is seen or not, `close`.
@@ -331,6 +345,14 @@ final class AgentMapModel: ObservableObject {
 
     @Published private(set) var shown = Shown()
     @Published private(set) var selected: AgentSessionKey?
+    /// #3225: the plan limits open at one vessel.
+    struct Limits: Equatable { var harness: String, value: AgentPlanLimits }
+    @Published private(set) var limits: Limits?
+    /// The level Tab is on: Return opens its limits, not the selected session.
+    private(set) var levelInFocus: String?
+    var limitsClick = PopoverClick()
+    /// Opens the Account Pool's page in Settings, a link in the limits.
+    var settings: () -> Void = {}
     private(set) var isOpen = false
     private(set) var isShown = false
     /// #2906: says whether the levels may move; there only while the map is open.
@@ -346,6 +368,9 @@ final class AgentMapModel: ObservableObject {
     private var slots = AgentMapSlots()
     private var drops = AgentMapDrops()
     private var use: [String: AgentMapUse] = [:]
+    private var byConversation: Set<String> = []
+    private var pace: [String: [String: [AgentPlanLimits.PaceSample]]]?
+    private var paceTask: Task<Void, Never>?
     /// Kept from the first ask to the close: letting go of it stops its read.
     private var reader: AgentMapReader?
     private var reading: Task<Void, Never>?
@@ -401,13 +426,61 @@ final class AgentMapModel: ObservableObject {
         guard isOpen, on != isShown else { return }
         isShown = on
         motion?.setShown(on)
+        if !on { closeLimits() }   // they go with the window, as the plan usage line's
         schedule()
+    }
+
+    // MARK: The limits at a vessel (#3225)
+
+    /// A press on a level: its limits open (another's close), or close if they are open.
+    func toggleLimits(_ harness: String) {
+        let wasOpen = limits?.harness == harness
+        closeLimits()
+        guard !wasOpen, !limitsClick.closed(harness), isOpen, isShown, let pool = pool(), let value = pool.limits(harness, now()) else { return }
+        limits = Limits(harness: harness, value: value)
+        paceTask = Task { [weak self, time = now()] in
+            let got = await pool.pace(time)
+            guard !Task.isCancelled, let self else { return }   // closed meanwhile
+            self.pace = got
+            self.readLimits(self.pool())
+        }
+    }
+
+    /// `harness`: their popover says that it closed, perhaps late: only if they are this level's.
+    func closeLimits(_ harness: String? = nil) {
+        guard let open = limits, harness == nil || harness == open.harness else { return }
+        if let harness { limitsClick.closes(harness) }
+        limits = nil
+        paceTask?.cancel()
+        paceTask = nil
+        pace = nil
+    }
+
+    /// The link in the limits: they close, then the page opens.
+    func openSettings() {
+        closeLimits()
+        settings()
+    }
+
+    /// Open ones anew, from memory. An account, or the whole pool, may be gone.
+    private func readLimits(_ pool: AgentMapPool?) {
+        guard let open = limits else { return }
+        let time = now()
+        guard let value = pool?.limits(open.harness, time) else { return closeLimits() }
+        let new = Limits(harness: open.harness, value: pace.map { value.withPace($0, now: time) } ?? value)
+        if new != open { limits = new }
+    }
+
+    func focusLevel(_ harness: String, _ on: Bool) {
+        if on { levelInFocus = harness } else if levelInFocus == harness { levelInFocus = nil }
     }
 
     func close() {
         turn += 1
         isOpen = false
         isShown = false
+        closeLimits()
+        levelInFocus = nil
         motion?.stop()   // a view may hold it a little longer
         motion = nil
         timer = nil
@@ -418,6 +491,7 @@ final class AgentMapModel: ObservableObject {
         asked = nil
         rows = []
         use = [:]
+        byConversation = []
         slots = AgentMapSlots()
         drops = AgentMapDrops()
         selected = nil
@@ -426,6 +500,7 @@ final class AgentMapModel: ObservableObject {
 
     /// The tile the arrows are on. Return: `selected` is the session to open.
     func move(_ arrow: AgentMapArrow) {
+        levelInFocus = nil   // Return is for the tile now
         var at: [AgentSessionKey?] = Array(repeating: nil, count: shown.slots)
         for t in shown.tiles where at.indices.contains(t.slot) { at[t.slot] = t.key }
         let to = arrow.next(from: selected.flatMap { at.firstIndex(of: $0) }, taken: at.map { $0 != nil }, columns: grid(in: size).columns)
@@ -461,6 +536,8 @@ final class AgentMapModel: ObservableObject {
             reader?.close()
             reader = nil
             use = AgentMapUseSource.use(askable, reading: nil, pinned: [])
+            byConversation = []
+            closeLimits()
             drops.take(useByKey, now: time)
             publish { $0.poolIsOff = true; $0.levels = []; $0.useIsOld = false }
             return schedule()
@@ -468,6 +545,7 @@ final class AgentMapModel: ObservableObject {
         let reader = self.reader ?? pool.open()
         self.reader = reader
         publish { $0.poolIsOff = false; $0.levels = pool.levels(time) }
+        readLimits(pool)
         let answer = reader.read(askable, time)
         let turn = self.turn
         reading = Task { [weak self] in
@@ -488,6 +566,7 @@ final class AgentMapModel: ObservableObject {
         reading = nil
         if let answer {
             use = answer.use
+            byConversation = answer.byConversation
             // The time of the ask: a slow first read must not hold its drops through the second.
             drops.take(useByKey, now: asked ?? now())
             publish { $0.useIsOld = answer.isOld }
@@ -508,12 +587,14 @@ final class AgentMapModel: ObservableObject {
             // A drop only with a number: a session that has a new id (/clear) loses the old one's at once.
             let u = use(of: r)
             return AgentMapTile(key: key, slot: slot, title: r.title, state: r.state, fresh: r.fresh, questions: r.questions, use: u,
-                                area: u == .notKnown ? nil : drops.area(key))
+                                area: u == .notKnown ? nil : drops.area(key),
+                                byConversation: u != .notKnown && byConversation.contains(r.useID))
         }
         new.slots = slots.keys.count
         new.columns = slots.columns
         change(&new)
         if new != shown { shown = new }
         if let selected, place[selected] == nil { self.selected = nil }
+        if let h = levelInFocus, !new.levels.contains(where: { $0.harness == h }) { levelInFocus = nil }
     }
 }

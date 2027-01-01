@@ -538,6 +538,51 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         c.windowWatching = false
     }
 
+    /// #3225: the click that closed a line's popover (the mouse goes down outside it) is the line's own press a moment later:
+    /// it stays closed. A next click opens it, and so does the same click on the other line.
+    @MainActor func testTheClickThatClosedAPopoverDoesNotOpenItAgain() throws {
+        let saved = Preferences.defaults.object(forKey: "agentIslandShowPlanUsage")
+        defer { if let v = saved { Preferences.defaults.set(v, forKey: "agentIslandShowPlanUsage") } else { Preferences.defaults.removeObject(forKey: "agentIslandShowPlanUsage") } }
+        Preferences.agentIslandShowPlanUsage = true
+        let t = Date().timeIntervalSince1970
+        let usage = AgentPlanUsage(util: ["five_hour": 0.42], at: t, reset: [:], now: t)
+        let value = AgentPlanLimits(pool: nil, accounts: [account("api", current: true, util: ["five_hour": 0.42])])
+        let c = controller({ usage }, limits: { value })
+        let store = try XCTUnwrap(c.store)
+        c.setExpanded(true)
+        c.windowWatching = true
+        var event: NSEvent?
+        c.planClick.event = { event }
+        func mouse(_ type: NSEvent.EventType, _ number: Int) {
+            event = NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                       eventNumber: number, clickCount: 1, pressure: 1)
+        }
+        var number = 1
+        for sidebar in [true, false] {
+            c.showPlanLimits(true, sidebar: sidebar)
+            XCTAssertTrue(store.planLimits != nil && store.planLimitsInSidebar == sidebar)
+            number += 1
+            mouse(.leftMouseDown, number)
+            c.showPlanLimits(false, sidebar: sidebar)
+            mouse(.leftMouseUp, number)
+            c.showPlanLimits(true, sidebar: sidebar)
+            XCTAssertTrue(store.planLimits == nil, "its own click, sidebar \(sidebar)")
+            number += 1
+            mouse(.leftMouseUp, number)
+            c.showPlanLimits(true, sidebar: sidebar)
+            XCTAssertTrue(store.planLimits != nil, "the next click, sidebar \(sidebar)")
+            number += 1
+            mouse(.leftMouseDown, number)
+            c.showPlanLimits(false, sidebar: sidebar)
+            mouse(.leftMouseUp, number)
+            c.showPlanLimits(true, sidebar: !sidebar)
+            XCTAssertTrue(store.planLimits != nil && store.planLimitsInSidebar != sidebar, "the same click on the other line")
+            c.showPlanLimits(false, sidebar: !sidebar)
+            event = nil
+        }
+        c.windowWatching = false
+    }
+
     @MainActor func testPoolOffNeverOpens() throws {
         let c = controller({ nil }, limits: { XCTFail("never read with the pool off"); return nil })
         c.setExpanded(true)

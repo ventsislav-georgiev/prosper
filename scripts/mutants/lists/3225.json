@@ -1,0 +1,27 @@
+{
+  "entry": 3225,
+  "filter": "AgentMapLimitsTests",
+  "mutants": [
+    {"name": "m1_dchs_count_is_said_to_start_again", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "byConversation: u != .notKnown && byConversation.contains(r.useID)", "new": "byConversation: u != .notKnown",
+     "expect": "killed", "filter": "AgentMapLimitsTests/testTheHelpSaysThatItStartsAgainOnlyWhereThePoolCounted", "note": "dch goes on counting over /clear"},
+    {"name": "m2_escape_closes_the_map_under_the_limits", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "case .close: if map.limits != nil { map.closeLimits() } else { closeMap() }", "new": "case .close: closeMap()",
+     "expect": "killed", "filter": "AgentMapLimitsTests/testEscapeClosesTheLimitsFirstAndReturnOpensThoseOfTheLevelInFocus", "note": "what is on top goes first"},
+    {"name": "m3_a_late_pace_lands_in_the_next_opening", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "guard !Task.isCancelled, let self else { return }   // closed meanwhile", "new": "guard let self else { return }",
+     "expect": "killed", "filter": "AgentMapLimitsTests/testAPaceThatComesAfterTheCloseIsDropped", "note": "it is of the opening before"},
+    {"name": "m4_hidden_they_stay_open", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "        if !on { closeLimits() }   // they go with the window, as the plan usage line's\n", "new": "",
+     "expect": "killed", "filter": "AgentMapLimitsTests/testTheyCloseWithWhatTheyStandOn", "note": "a popover without its window"},
+    {"name": "m5_a_press_opens_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
+     "old": "Button { map?.toggleLimits(level.harness) } label:", "new": "Button {} label:",
+     "expect": "killed", "filter": "AgentMapLimitsTests/testEachVesselIsAButtonThatSaysWhatItOpens", "note": "a button in looks only"},
+    {"name": "m6_the_click_that_closed_a_line_opens_it_again", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+     "old": "        if on, planClick.closed(line) { return }\n", "new": "",
+     "expect": "killed", "filter": "AgentIslandPlanLimitsTests/testTheClickThatClosedAPopoverDoesNotOpenItAgain", "note": "the popover goes as the mouse goes down, the press comes after"},
+    {"name": "m7_a_level_that_is_gone_keeps_return", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "        if let h = levelInFocus, !new.levels.contains(where: { $0.harness == h }) { levelInFocus = nil }\n", "new": "",
+     "expect": "killed", "filter": "AgentMapLimitsTests/testALevelThatGoesTakesTheFocusAlongAndReturnOpensTheSelectedSession", "note": "Return would do nothing"}
+  ]
+}

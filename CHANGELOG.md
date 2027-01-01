@@ -261,6 +261,9 @@ tag from the now-released section and put it on the new top draft.
 - Extensions: a line of an extension's helper, or a request of its app, that nests deeper than 64 levels is dropped
   instead of being read, so it can no longer end Prosper; the extension log says "nested too deep" for a helper's
   line. (#3596)
+- Agents map: click the week level of Claude or Codex to see the plan limits of each account. A session's help text
+  now says when its number starts again after /clear. A click on the plan usage line while its limits are open closes
+  them and no longer opens them again. (#3225)
 
 ## v2.215.0
 

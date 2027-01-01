@@ -34,6 +34,8 @@ struct AgentMapUseAnswer: Equatable, Sendable {
     var at: Double
     /// The newest read failed; this is the one before.
     var isOld: Bool
+    /// #3225: the sessions counted by the pool's files, so by conversation: /clear begins a new one. dch's count goes on over it.
+    var byConversation: Set<String> = []
 }
 
 /// The week of one kind of agent.
@@ -65,7 +67,8 @@ final class AgentMapUseSource: Sendable {
         let reading = reader.read(now: now)
         return Task.detached {
             await reading.value.map {
-                AgentMapUseAnswer(use: Self.use(sessions, reading: $0, pinned: pinned), at: $0.at, isOld: $0.isOld)
+                AgentMapUseAnswer(use: Self.use(sessions, reading: $0, pinned: pinned), at: $0.at, isOld: $0.isOld,
+                                  byConversation: Self.pooled(sessions, reading: $0, pinned: pinned))
             }
         }
     }
@@ -77,15 +80,19 @@ final class AgentMapUseSource: Sendable {
         Set(state.pins.filter { state.accounts[$0.value.account]?.harness == ClaudeHarness.id }.map { String($0.key.prefix { $0 != "/" }) })
     }
 
+    /// The sessions the pool knows.
+    static func pooled(_ sessions: [AgentMapSession], reading: AgentPoolSessionUseReading, pinned: Set<String>) -> Set<String> {
+        Set(sessions.filter {
+            $0.harness == ClaudeHarness.id && !$0.id.isEmpty && ($0.isPooled || pinned.contains($0.id) || reading.seen.contains($0.id))
+        }.map(\.id))
+    }
+
     /// #3227: every session is counted once, by one source: a Claude session the pool knows (seen in its files, pinned, or
     /// told by the caller) by the pool's files, whatever dch says and also when they hold no use; every other one by dch. A
     /// Codex session is always dch's: the pool's rows name none. `reading` nil: the pool is off, so it knows nobody.
     static func use(_ sessions: [AgentMapSession], reading: AgentPoolSessionUseReading?, pinned: Set<String>) -> [String: AgentMapUse] {
-        var pooled = Set<String>(), outside: [String: Double] = [:]
-        if let reading {
-            for s in sessions where s.harness == ClaudeHarness.id && !s.id.isEmpty
-                && (s.isPooled || pinned.contains(s.id) || reading.seen.contains(s.id)) { pooled.insert(s.id) }
-        }
+        let pooled = reading.map { Self.pooled(sessions, reading: $0, pinned: pinned) } ?? []
+        var outside: [String: Double] = [:]
         // An id given twice counts once, by the first that says anything.
         for s in sessions where !pooled.contains(s.id) && outside[s.id] == nil {
             outside[s.id] = s.usage.flatMap(AgentPoolSessionUseReading.weight)
@@ -106,7 +113,13 @@ extension AgentPoolRuntime {
     /// #2912: what the map's model needs of this pool; nil while the pool is off.
     func mapPool() -> AgentMapPool? {
         guard lifecycle.live else { return nil }
-        return AgentMapPool(open: { AgentMapReader(self.mapUse()) }, levels: { self.mapLevels(now: $0) })
+        return AgentMapPool(open: { AgentMapReader(self.mapUse()) }, levels: { self.mapLevels(now: $0) },
+                            limits: { self.mapLimits($0, now: $1) }, pace: { await self.planPace(now: $0) })
+    }
+
+    /// #3225: what the plan usage line's popover shows, of one kind of agent; nil: it has no account. Memory only.
+    func mapLimits(_ harness: String, now: Double) -> AgentPlanLimits? {
+        planLimits(now: now).group(harness).map { AgentPlanLimits(groups: [$0]) }
     }
 
     /// The weekly level per kind of agent that has accounts, in the popover's order. Memory only. Unlike the pooled figure

@@ -303,6 +303,7 @@ final class AgentIslandController {
     var openPoolSettings: @MainActor () -> Void = { LiveExtensionHostServices.shared.settingsOpener?(AgentPlanLimits.settingsPane) }
     /// #1898: how many times the popover's value was read (open, then one per change of the line while open).
     private(set) var planLimitsReads = 0
+    var planClick = PopoverClick()
     /// #1899: the last hour's usage record samples per account and claim for the popover's pace; the runtime reads the files
     /// off main. Read once per open of the popover; no runtime: none.
     var planPace: @MainActor (_ now: Double) async -> [String: [String: [AgentPlanLimits.PaceSample]]] = {
@@ -1850,6 +1851,10 @@ final class AgentIslandController {
     /// is anchored to the line that opened it, so a click on the other line moves it there (one open at a time).
     func showPlanLimits(_ on: Bool, sidebar: Bool = false) {
         guard let store else { return }
+        // #3225: the click that closed the popover of this line does not open it again.
+        let line = sidebar ? "sidebar" : "island"
+        if !on, store.planLimits != nil, store.planLimitsInSidebar == sidebar { planClick.closes(line) }
+        if on, planClick.closed(line) { return }
         guard on, sidebar ? windowWatching : store.expanded, store.planUsage != nil else {
             // #2202 QA n1: a close is its caller's only while that line owns the popover: the island's late onClose (its
             // NSPopover finishing after the click that opened the sidebar's) leaves the sidebar's open. An open's refusal closes.

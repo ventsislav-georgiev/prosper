@@ -1730,6 +1730,7 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     func openMap() {
         guard mapOn, !closed, store != nil, map == nil else { return }
         let m = makeMap()
+        m.settings = { [weak self] in self?.openPoolSettings() }
         if !covered { takeStatsKeys() }
         map = m
         dropCovers(but: .map)
@@ -1802,9 +1803,10 @@ final class AgentWindowModel: ObservableObject, AgentRemoteSessionsReader {
     func mapKey(_ k: AgentMapKey) -> Bool {
         guard let map else { return false }
         switch k {
-        case .close: closeMap()
+        case .close: if map.limits != nil { map.closeLimits() } else { closeMap() }   // #3225: what is on top first
         case .move(let a): map.move(a)
-        case .open: if let s = map.selected { pickOnMap(s) }
+        case .open:
+            if let h = map.levelInFocus { map.toggleLimits(h) } else if let s = map.selected { pickOnMap(s) }
         }
         return true
     }

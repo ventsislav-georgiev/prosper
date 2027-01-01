@@ -796,6 +796,8 @@ final class AgentsNSWindow: NSWindow {
             guard event.type == .keyDown,
                   let k = AgentMapKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers)
             else { return false }
+            // #3225: Escape and Return do one thing per press: held on after they closed the plan limits, the map stays.
+            if event.isARepeat, k == .close || k == .open { return true }
             return m.mapKey(k)
         }
         guard event.type == .keyDown,
