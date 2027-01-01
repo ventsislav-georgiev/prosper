@@ -725,7 +725,7 @@ final class ProcessLabPathsTests: XCTestCase {
             await rig.settle()
             for _ in 0..<20 {
                 guard let ask = rig.tool.open.first?.ask else { break }
-                if case .rows(let from, let count, _) = ask { await rig.answer(LabSessionRig.rows(min(3, from)..<min(3, from + count))) } else { await rig.answer(.failure(.unreadable)) }
+                if case .rows(let from, let count, _, _) = ask { await rig.answer(LabSessionRig.rows(min(3, from)..<min(3, from + count))) } else { await rig.answer(.failure(.unreadable)) }
             }
         }
         model.run(.ways)
@@ -736,8 +736,8 @@ final class ProcessLabPathsTests: XCTestCase {
 
         // From a hit: the last item but one.
         let hits = try XCTUnwrap(Self.views(ProcessLabHitsPane.self, in: lab.window?.contentView).first), menu = try XCTUnwrap(hits.menu(at: 1))
-        XCTAssertEqual(menu.items.suffix(2).map(\.title), ["Find Ways to This Address\u{2026}", "Name This Address\u{2026}"])
-        (menu.items.suffix(2).first as? ProcessMenuItem)?.press()
+        XCTAssertEqual(menu.items.suffix(3).map(\.title), ["Find Ways to This Address\u{2026}", "Name This Address\u{2026}", "Used By\u{2026}"])
+        (menu.items.suffix(3).first as? ProcessMenuItem)?.press()
         XCTAssertEqual(first.model.goTo.text, "0x1004")
         XCTAssertEqual(hands.presented, 2)
 
@@ -751,7 +751,7 @@ final class ProcessLabPathsTests: XCTestCase {
         let kept = pane.controller.menu(at: 0)
         let titles = kept.items.map(\.title), name = try XCTUnwrap(titles.firstIndex(of: "Name This Address\u{2026}")), ways = try XCTUnwrap(titles.firstIndex(of: "Find Ways to This Address\u{2026}"))
         XCTAssertEqual(ways, name - 1)
-        XCTAssertEqual(titles[name...].dropFirst().filter { !$0.isEmpty }, ["Copy", "Paste", "Delete"])
+        XCTAssertEqual(titles[name...].dropFirst().filter { !$0.isEmpty }, ["Used By\u{2026}", "Copy", "Paste", "Delete"])
         (kept.items[ways] as? ProcessMenuItem)?.press()
         XCTAssertEqual(first.model.goTo.text, "0x2008")
         pane.controller.outline.deselectAll(nil)
