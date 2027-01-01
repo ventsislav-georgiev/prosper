@@ -95,7 +95,7 @@ struct ImageNameReader {
     private(set) var starts: [UInt64] = []
 
     init(_ reader: ImageReader, _ head: ImageHead) {
-        (self.reader, self.head, rooms, damage) = (reader, head, ImageRooms(head), head.damage)
+        (self.reader, self.head, rooms, damage) = (reader, head, ImageRooms(head), head.damage.filter { $0.part != .libraries })
     }
 
     private var work: ImageWork { reader.work }

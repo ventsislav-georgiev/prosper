@@ -122,10 +122,12 @@ public struct ImageSegment: Equatable, Sendable, PointerMapPrivate {
     public let mostAccess: PointerMapAccess
     /// Its bytes in the file say nothing. Never so in memory, where they are plain.
     public let isEncrypted: Bool
+    /// #3505: the same of the file, also for an image in memory.
+    public let isEncryptedInFile: Bool
     public let sections: [ImageSection]
 
     /// Nothing can ever be in it: the empty room before a program.
-    var isBarred: Bool { mostAccess.isEmpty && fileSize == 0 }
+    public var isBarred: Bool { mostAccess.isEmpty && fileSize == 0 }
     func contains(_ address: UInt64) -> Bool { address >= self.address && address - self.address < size }
 }
 
@@ -164,6 +166,11 @@ public struct ImageHead: Equatable, Sendable, PointerMapPrivate {
     public private(set) var slide: UInt64 = 0
     public private(set) var damage: [ImageDamage] = []
 
+    /// #3505: the libraries it asks for, in its order, and where the loader looks for those without a whole path.
+    public private(set) var libraries: [ImageLibrary] = [], searchPaths: [String] = []
+    /// What a library calls itself.
+    public private(set) var ownName: ImageLibrary?
+
     private(set) var symbols: (table: Table, strings: Table)?
     private(set) var indirect: Table?, exports: Table?, starts: Table?
     /// Where offsets of exports and function starts are counted from.
@@ -175,6 +182,7 @@ public struct ImageHead: Equatable, Sendable, PointerMapPrivate {
     public static func == (a: Self, b: Self) -> Bool {
         a.processor == b.processor && a.kind == b.kind && a.flags == b.flags && a.buildID == b.buildID && a.platforms == b.platforms
             && a.segments == b.segments && a.slide == b.slide && a.damage == b.damage
+            && a.libraries == b.libraries && a.searchPaths == b.searchPaths && a.ownName == b.ownName
     }
 
     public var isInSharedCache: Bool { flags & 0x8000_0000 != 0 }
@@ -266,8 +274,11 @@ public struct ImageHead: Equatable, Sendable, PointerMapPrivate {
             case 0x22 where size >= 48, 0x8000_0022 where size >= 48: exports = exports ?? table(at + 40)
             case 0x8000_0033 where size >= 16: exports = exports ?? table(at + 8)
             case 0x26 where size >= 16: starts = starts ?? table(at + 8)
+            case 0xC, 0xD, 0x20, 0x8000_0018, 0x8000_001F, 0x8000_0023: library(command, bytes, at, size)
+            case 0x8000_001C:
+                if hasRoom(), let path = name(bytes, at, size, after: 12) { searchPaths.append(path) }
             case 0x2C where size >= 20:
-                if part != nil, bytes.image32(at + 16) != 0, let range = table(at + 8), range.size > 0 {
+                if bytes.image32(at + 16) != 0, let range = table(at + 8), range.size > 0 {
                     locked.append(range.offset..<range.offset + range.size)     // both under 2^32
                 }
             default: break
@@ -276,6 +287,42 @@ public struct ImageHead: Equatable, Sendable, PointerMapPrivate {
         }
         try findSlide(bytes, places.map(\.at), start: start)
         try readSegments(bytes, places, locked, work)
+    }
+
+    // MARK: Libraries (#3505)
+
+    private mutating func hasRoom() -> Bool {
+        guard libraries.count + searchPaths.count < ImageLimit.libraries else {
+            note(.libraries, .overLimit)
+            return false
+        }
+        return true
+    }
+
+    private mutating func library(_ command: UInt32, _ bytes: [UInt8], _ at: Int, _ size: Int) {
+        guard size >= 24, let mark = bytes.image32(at + 12), let wanted = bytes.image32(at + 16), let lowest = bytes.image32(at + 20) else {
+            return note(.libraries, .contradiction)
+        }
+        var way = ImageLibrary.way(command), fixed = 24
+        if way != nil, mark == ImageLibrary.marker, size >= 28, let more = bytes.image32(at + 24) {
+            way?.formUnion(.init(rawValue: more & 15))
+            fixed = 28
+        }
+        guard way == nil ? ownName == nil : hasRoom() else { return }
+        let new = ImageLibrary(name: name(bytes, at, size, after: fixed) ?? "", wanted: ImageVersion(wanted), lowest: ImageVersion(lowest), way: way ?? [])
+        if way == nil { ownName = new } else { libraries.append(new) }
+    }
+
+    /// The text that stands in a command behind its numbers, which end at `fixed`. Nil: it would lie outside of the command.
+    private mutating func name(_ bytes: [UInt8], _ at: Int, _ size: Int, after fixed: Int) -> String? {
+        // `at + size` is not past the bytes: the walk has checked it.
+        guard let place = bytes.image32(at + 8), place >= fixed, place < size else {
+            note(.libraries, .outside)
+            return nil
+        }
+        let room = bytes[(at + Int(place))..<(at + size)], text = room.prefix(ImageLimit.libraryName).prefix { $0 != 0 }
+        if text.count == room.count { note(.libraries, .cutOff) } else if text.count == ImageLimit.libraryName, room.dropFirst(text.count).first != 0 { note(.libraries, .overLimit) }
+        return String(decoding: text, as: UTF8.self)
     }
 
     private mutating func platform(_ number: UInt32, _ lowest: UInt32) {
@@ -338,10 +385,10 @@ public struct ImageHead: Equatable, Sendable, PointerMapPrivate {
                 sections.append(ImageSection(number: start + index + 1, name: name, segmentName: own, address: shifted, size: long,
                                              flags: flags, first: first, step: step))
             }
-            let isLocked = part != nil && (flags & 8 != 0 || locked.contains { $0.overlaps(offset..<offset + inFile) })
+            let isLocked = flags & 8 != 0 || locked.contains { $0.overlaps(offset..<offset + inFile) }
             segments.append(ImageSegment(name: name, address: address, size: size, fileOffset: offset, fileSize: inFile,
                                          access: PointerMapAccess(rawValue: now & 7), mostAccess: PointerMapAccess(rawValue: most & 7),
-                                         isEncrypted: isLocked, sections: sections))
+                                         isEncrypted: part != nil && isLocked, isEncryptedInFile: isLocked, sections: sections))
         }
         order = segments.indices.filter { !segments[$0].isBarred && segments[$0].size > 0 }
             .sorted { (segments[$0].address, $0) < (segments[$1].address, $1) }

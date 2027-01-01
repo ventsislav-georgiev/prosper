@@ -1,0 +1,30 @@
+{
+  "entry": 3505,
+  "filter": "ProcessLabHeadTests|ImageLibrariesTests",
+  "mutants": [
+    {"name": "m1_a_name_may_begin_behind_its_command", "file": "app/Sources/ProcessMemoryCore/ImageHead.swift",
+     "old": "place >= fixed, place < size else", "new": "place >= fixed, place <= size else",
+     "expect": "killed", "filter": "ImageLibrariesTests/testANameOutsideOfItsCommandIsNotRead"},
+    {"name": "m2_no_limit_of_the_libraries", "file": "app/Sources/ProcessMemoryCore/ImageHead.swift",
+     "old": "guard libraries.count + searchPaths.count < ImageLimit.libraries else", "new": "guard libraries.count + searchPaths.count < Int.max else",
+     "expect": "killed", "filter": "ImageLibrariesTests/testThereIsALimitOfLibraries"},
+    {"name": "m3_optional_and_required_mixed_up", "file": "app/Sources/ProcessMemoryCore/ImageLibrary.swift",
+     "old": "        case 0xC: []\n        case 0x8000_0018: .optional\n", "new": "        case 0xC: .optional\n        case 0x8000_0018: []\n",
+     "expect": "killed", "filter": "ImageLibrariesTests/testEachKindOfLibraryIsRead"},
+    {"name": "m4_the_slide_is_left_out", "file": "app/Sources/ProcessMemoryCore/ImageHead.swift",
+     "old": "let address = isBarred ? linked : linked &+ slide", "new": "let address = linked",
+     "expect": "killed", "filter": "ProcessLabHeadTests/testThePartsAndTheLibrariesOfAFile"},
+    {"name": "m5_the_head_of_the_file_before_is_shown", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHead.swift",
+     "old": "guard let self, self.turn == mine else { return }", "new": "guard let self else { return }",
+     "expect": "killed", "filter": "ProcessLabHeadTests/testALateAnswerOfTheFileBeforeCountsForNothing"},
+    {"name": "m6_show_code_for_data", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHead.swift",
+     "old": "section?.isCode == true ? start : nil", "new": "start",
+     "expect": "killed", "filter": "ProcessLabHeadTests/testTheMenuAndADoubleClick"},
+    {"name": "m7_a_strangers_name_is_not_cleaned", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHead.swift",
+     "old": "\"Without a name\" : ImageReadable.shown(name) }", "new": "\"Without a name\" : name }",
+     "expect": "killed", "filter": "ProcessLabHeadTests/testNamesOfAStrangerAreCleanedAndOnOneLine"},
+    {"name": "m8_a_segment_goes_though_its_section_fits", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHead.swift",
+     "old": "guard isWhole || !inside.isEmpty else { continue }", "new": "guard isWhole else { continue }",
+     "expect": "killed", "filter": "ProcessLabHeadTests/testTheFilterKeepsTheSegmentOfASection"}
+  ]
+}

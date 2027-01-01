@@ -152,6 +152,7 @@ final class ProcessLabWindow {
         if let files { return files.show() }
         let new = makeFiles(model.session)
         new.model.onShowBytes = { [weak self] in self?.showBytes($0) }      // #3445
+        new.model.onShowCode = { [weak self] in self?.showCode($0) }      // #3505
         new.onClose = { [weak self] in self?.files = nil }
         files = new
         new.model.texts.uses = model.uses       // #3485

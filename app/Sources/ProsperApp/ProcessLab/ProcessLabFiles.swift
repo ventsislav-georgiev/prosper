@@ -12,7 +12,7 @@ final class ProcessLabFiles: ObservableObject {
     typealias Run = (@escaping @Sendable () -> Void) -> Void
     enum Stand: Equatable { case none, open, ended, closed }
     /// #3485: what is shown of the chosen file.
-    enum Page: String, CaseIterable { case names = "Names", texts = "Texts" }
+    enum Page: String, CaseIterable { case names = "Names", texts = "Texts", head = "Head" }
 
     /// The kinds of names as a person switches them.
     enum Switch: String, CaseIterable {
@@ -48,7 +48,7 @@ final class ProcessLabFiles: ObservableObject {
     static let mostCopied = 10_000
 
     let list: PlainList, locale: Locale
-    @Published private(set) var stand = Stand.none
+    @Published private(set) var stand = Stand.none { didSet { if stand != oldValue { head.ask() } } }
     /// Cleaned. Empty: no program was opened.
     @Published private(set) var program = ""
     /// Beside the program: what is done, or that it has ended.
@@ -56,10 +56,12 @@ final class ProcessLabFiles: ObservableObject {
     @Published private(set) var counts = (fits: 0, all: 0)
     /// In the names and paths of the files.
     @Published var filter = "" { didSet { if filter != oldValue { filterFiles(was: oldValue) } } }
-    @Published private(set) var chosen: ProgramModule? { didSet { texts.follow(chosen, names) } }
-    @Published var page = Page.names
+    @Published private(set) var chosen: ProgramModule? { didSet { texts.follow(chosen, names); head.follow(chosen) } }
+    @Published var page = Page.names { didSet { if page != oldValue { head.see(page == .head) } } }
     /// #3485: the texts of the chosen file, and who uses what.
     let texts: ProcessLabTextList
+    /// #3505: what the head of the chosen file says.
+    let head: ProcessLabHeadList
     @Published private(set) var chosenState = ProgramNamesState.notLoaded
     @Published var typed = "" { didSet { if typed != oldValue { askNames() } } }
     @Published private(set) var off: Set<Switch> = []
@@ -70,7 +72,9 @@ final class ProcessLabFiles: ObservableObject {
     /// #3428: set by the window that can go to an address; nil: a double click does nothing.
     var onGo: ((UInt64) -> Void)?
     /// #3445: shows the bytes at an address; nil: nobody can. #3454: apart from `onGo`, which took its place.
-    var onShowBytes: ((UInt64) -> Void)?
+    var onShowBytes: ((UInt64) -> Void)? { didSet { head.ask() } }
+    /// #3505: shows the code at an address; nil: nobody can.
+    var onShowCode: ((UInt64) -> Void)?
     /// #3443: the sheet that gives an address a name.
     var nameSheet: ((UInt64, _ wish: String) -> NSWindow?)?
     // Seams: no row asks for a real file or starts Finder.
@@ -101,6 +105,7 @@ final class ProcessLabFiles: ObservableObject {
         (self.session, self.locale, self.clock, self.now, self.run, namesOf) = (session, locale ?? session.panel.locale, clock, now, run, names)
         list = PlainList(name: "loaded files", columns: Self.columns)
         texts = ProcessLabTextList(ProcessLabUses(session: session, locale: locale, run: run, names: names))
+        head = ProcessLabHeadList(locale: self.locale, run: run)
         list.isPrivate = true
         list.treeColumn = Column.name.rawValue
         list.copying = [
@@ -113,6 +118,8 @@ final class ProcessLabFiles: ObservableObject {
         list.onTurn = { [weak self] _, _ in self?.show() }
         list.onSeen = { [weak self] in self?.see($0) }
         list.set(closed: shut)
+        list.focusField = { [weak self] in self?.filesField?.view.map { _ = $0.window?.makeFirstResponder($0) } }
+        head.files = self
         // Both are told a moment before they stand there.
         session.$state.removeDuplicates().sink { [weak self] in self?.follow($0) }.store(in: &watches)
         session.$namesTurn.dropFirst().sink { [weak self] _ in self?.comeSoon() }.store(in: &watches)
@@ -348,7 +355,7 @@ final class ProcessLabFiles: ObservableObject {
         return row
     }
 
-    private static func words(_ processor: ImageProcessor) -> String {
+    nonisolated static func words(_ processor: ImageProcessor) -> String {
         switch processor {
         case .arm64: "arm64"
         case .arm64e: "arm64e"
@@ -459,6 +466,7 @@ final class ProcessLabFiles: ObservableObject {
 
     /// Command-F: the filter of the table that has the keys, else that of the files.
     func find(from responder: NSResponder?) {
+        if let find = (responder as? PlainListTable)?.onFind { return find() }       // #3505: the files, or the page "Head"
         var view = responder as? NSView
         while let one = view, !(one is ProcessLabNamesPane || one is ProcessLabRowsPane) { view = one.superview }
         guard let field = (view == nil ? filesField : view is ProcessLabRowsPane ? texts.field : namesField)?.view else { return }

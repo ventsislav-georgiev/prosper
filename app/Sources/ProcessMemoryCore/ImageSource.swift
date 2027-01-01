@@ -40,7 +40,7 @@ public enum ImageFault: Error, Equatable, CaseIterable, Sendable {
 
 /// A part that could not be read whole. What was read of it before stays; the other parts are not touched by it.
 public struct ImageDamage: Hashable, Sendable {
-    public enum Part: CaseIterable, Sendable { case commands, segments, names, exports, stubs, starts, classes }
+    public enum Part: CaseIterable, Sendable { case commands, segments, names, exports, stubs, starts, classes, libraries }
     public enum Reason: CaseIterable, Sendable {
         /// The bytes end before the part does.
         case cutOff
@@ -89,6 +89,7 @@ public enum ImageWords {
         case .stubs: "The list of imported functions"
         case .starts: "The list of function starts"
         case .classes: "The list of classes"
+        case .libraries: "The list of its libraries"
         }
         let reason = switch damage.reason {
         case .cutOff: " ends too early."
@@ -115,6 +116,9 @@ enum ImageLimit {
     static let commands: UInt32 = 65_536
     static let segments = 1_024
     static let sections = 65_536
+    /// #3505: libraries and search paths of one file together, and bytes of each name. Few files ask for more than some hundred.
+    static let libraries = 4_096
+    static let libraryName = 1_024
     static let symbols: UInt32 = 16 << 20
     static let stubs = 1 << 20
     static let trieBytes: UInt64 = 128 << 20
