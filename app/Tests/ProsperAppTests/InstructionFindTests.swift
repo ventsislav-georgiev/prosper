@@ -42,6 +42,7 @@ final class InstructionFindTests: XCTestCase {
         for asked in ["LDR X0, [X1, #0X10]", "  ldr \t  x0,   [x1,   #0x10]  ", "ldr x0,[x1,#0x10]", "ldr x0 , [x1", "^  ldr", "0x10]  $"] { XCTAssertTrue(try fits(asked, "ldr x0, [x1, #0x10]"), asked) }
         XCTAssertFalse(try fits("ldrx0", "ldr x0, [x1]"), "a blank is none where there has to be one")
         XCTAssertTrue(try fits("x0,*x1", "mov x0, x1"))
+        for asked in ["x0,?1", "x0, ?1", "x0,??"] { XCTAssertTrue(try fits(asked, "mov x0, x1"), asked) }
     }
 
     func testEachTextAgainstAPlainSearch() {

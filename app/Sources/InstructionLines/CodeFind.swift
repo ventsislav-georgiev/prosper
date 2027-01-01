@@ -95,8 +95,9 @@ public struct CodeFindText: Sendable, PointerMapPrivate {
         var out: [UInt8] = [], isBlank = false
         for byte in text {
             if byte == 0x20 || byte == 0x09 { isBlank = true; continue }
-            let isSign = isAsked && (byte == 0x2A || byte == 0x3F)
-            if byte != 0x2C, !out.isEmpty, isBlank || out.last == 0x2C && !isSign { out.append(0x20) }
+            // Any run fits the blank too; one character does not.
+            let isRun = isAsked && byte == 0x2A
+            if byte != 0x2C, !out.isEmpty, isBlank || out.last == 0x2C && !isRun { out.append(0x20) }
             isBlank = false
             out.append((0x41...0x5A).contains(byte) ? byte | 0x20 : byte)
         }
