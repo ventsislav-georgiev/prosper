@@ -110,7 +110,7 @@ class RestoreMtimesTests(unittest.TestCase):
         built = self.build_at_c1()
         # A stamp without a file's entry means the build saw the fixed old time.
         with open(rm.stamp_path(built, "app"), "w") as f:
-            json.dump({"commit": self.c1, "mtimes": {}, "toolchain": rm.toolchain()}, f)
+            json.dump({"commit": self.c1, "mtimes": {}, "toolchain": rm.toolchain(), "holds": rm.layout.look(os.path.join(built, "app"))[1]}, f)
         write(self.up, "app/Tests/T/t.swift", "let t = 2\n")
         commit(self.up, "two")
         ci = self.clone()
@@ -138,6 +138,41 @@ class RestoreMtimesTests(unittest.TestCase):
         self.assertEqual(self.mtime(run3, "app/Sources/A/a.swift"), a2)
         self.assertGreater(self.mtime(run3, "app/Tests/T/t.swift"), a2)
 
+    def test_modules_above_a_changed_layout_are_new(self):
+        # #3548: D holds C's type by way of B's and names neither C nor its file: its object kept the old layout.
+        write(self.up, "app/Sources/C/c.swift", "public struct Inner {\n    public var x: Int\n    func f() { print(1) }\n}\n")
+        write(self.up, "app/Sources/B/b.swift", "import C\npublic struct Outer { public var inner: Inner }\n")
+        write(self.up, "app/Sources/D/d.swift", "@testable import B\nfunc use(_ o: Outer) {}\n")
+        commit(self.up, "three modules")
+        above = ("app/Sources/B/b.swift", "app/Sources/D/d.swift")
+        for what, text, is_new in (("body", "public struct Inner {\n    public var x: Int\n    func f() { print(2) }\n}\n", False),
+                                   ("member", "public struct Inner {\n    public var x: Int\n    public var y: Int\n    func f() { print(2) }\n}\n", True)):
+            with self.subTest(what=what):
+                built = self.clone("built-" + what)
+                rm.stamp(built, "app")
+                old = {f: self.mtime(built, f) for f in above + ("app/Sources/A/a.swift",)}
+                write(self.up, "app/Sources/C/c.swift", text)
+                commit(self.up, what)
+                time.sleep(0.01)
+                ci = self.clone("ci-" + what)
+                self.carry_build_tree(built, ci)
+                self.assertIsNotNone(self.restore(ci))
+                for f in above:
+                    self.assertEqual(self.mtime(ci, f) > old[f], is_new, f)
+                self.assertEqual(self.mtime(ci, "app/Sources/A/a.swift"), old["app/Sources/A/a.swift"], "not above it")
+
+    def test_stamp_without_what_the_types_hold_leaves_all_new(self):
+        built = self.build_at_c1()
+        with open(rm.stamp_path(built, "app")) as f:
+            st = json.load(f)
+        del st["holds"]
+        with open(rm.stamp_path(built, "app"), "w") as f:
+            json.dump(st, f)
+        ci = self.clone()
+        self.carry_build_tree(built, ci)
+        self.assertIsNone(self.restore(ci))
+        self.assertIn("no usable stamp", self.log[-1])
+
     def test_missing_stamp_leaves_all_new(self):
         ci = self.clone()
         before = {f: self.mtime(ci, f) for f in ("app/Sources/A/a.swift", "app/Tests/T/t.swift")}
@@ -159,7 +194,7 @@ class RestoreMtimesTests(unittest.TestCase):
         ci = self.clone()
         os.makedirs(os.path.join(ci, "app", ".build"))
         with open(rm.stamp_path(ci, "app"), "w") as f:
-            json.dump({"commit": "0123456789abcdef" * 2 + "01234567", "mtimes": {}, "toolchain": rm.toolchain()}, f)
+            json.dump({"commit": "0123456789abcdef" * 2 + "01234567", "mtimes": {}, "toolchain": rm.toolchain(), "holds": {}}, f)
         before = self.mtime(ci, "app/Sources/A/a.swift")
         self.assertIsNone(self.restore(ci))
         self.assertIn("unreachable", self.log[-1])

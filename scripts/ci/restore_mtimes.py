@@ -8,11 +8,14 @@ restored build tree recompiled every own file (run 46456458470: 604 s).
   restore  (before the build): every tracked file under app/ gets the mtime it
            had when the cached tree was built (the stamp's per-file record, else
            a fixed old time); files changed between the stamp's commit and HEAD
-           get a fresh "now", which no build record holds. No stamp, an
+           get a fresh "now", which no build record holds, and so does every file of
+           a module above one whose types hold something else now (#3548, layout.py:
+           Swift leaves some of those as they are, with the old layout). No stamp, an
            unreachable commit, another image/SDK/compiler or a Package change keeps
            the checkout's mtimes: a full own-file build, as before.
-  stamp    (after the build): records HEAD and every tracked file's mtime that
-           is not the fixed old time into app/.build, so it travels with the cache.
+  stamp    (after the build): records HEAD, what the types of each module hold, and
+           every tracked file's mtime that is not the fixed old time into app/.build,
+           so it travels with the cache.
 
 Run from the repository root (the Build step passes --root ..):
   python3 -I -B scripts/ci/restore_mtimes.py restore|stamp
@@ -24,6 +27,9 @@ import os
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # -I leaves it out
+import layout  # noqa: E402
 
 OLD_NS = 946684800 * 10**9  # 2000-01-01T00:00:00Z, the mtime of every file unchanged since the stamp
 FULL_BUILD = ("Package.swift", "Package.resolved")
@@ -67,8 +73,8 @@ def plan(root, sub, log=print):
     try:
         with open(stamp_path(root, sub)) as f:
             st = json.load(f)
-        sha, prior = st["commit"], st.get("mtimes", {})
-        if not isinstance(sha, str) or not isinstance(prior, dict):
+        sha, prior, holds = st["commit"], st.get("mtimes", {}), st["holds"]
+        if not isinstance(sha, str) or not isinstance(prior, dict) or not isinstance(holds, dict):
             raise ValueError("bad stamp")
     except (OSError, ValueError, KeyError, TypeError) as e:
         log(f"restore_mtimes: full build: no usable stamp ({e})")
@@ -91,10 +97,14 @@ def plan(root, sub, log=print):
     if pkg:
         log(f"restore_mtimes: full build: {', '.join(pkg)} changed since {sha}")
         return None
+    above, modules, _ = layout.above(os.path.join(root, sub), holds)
+    above = {os.path.relpath(p, root) for p in above}
+    if modules:
+        log(f"restore_mtimes: {', '.join(modules)} changed what their types hold: {len(above - changed)} more files above them are new")
     now = time.time_ns()  # newer than, and unequal to, every recorded mtime
     out = {}
     for f in tracked(root, sub):
-        if f in changed:
+        if f in changed or f in above:
             out[f] = now
         else:
             v = prior.get(f, OLD_NS)
@@ -126,7 +136,7 @@ def stamp(root, sub):
     path = stamp_path(root, sub)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w") as f:
-        json.dump({"commit": head, "mtimes": mt, "toolchain": toolchain()}, f, sort_keys=True)
+        json.dump({"commit": head, "mtimes": mt, "toolchain": toolchain(), "holds": layout.look(os.path.join(root, sub))[1]}, f, sort_keys=True)
     os.replace(path + ".tmp", path)
     print(f"restore_mtimes: stamped {head} ({len(mt)} recorded mtimes)")
 

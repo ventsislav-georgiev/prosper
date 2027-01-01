@@ -218,7 +218,8 @@ jobs:
         # only when its mtime equals its build record's, so a restored tree recompiled
         # every own file (run 46456458470: ~1150 files, 604 s). Files unchanged since
         # the commit stamped in app/.build get their recorded mtime back; changed ones
-        # get a new one. No stamp, an unreachable commit or a Package change leaves the
+        # get a new one, and so do all files of the modules above one whose types hold
+        # something else now (#3548). No stamp, an unreachable commit or a Package change leaves the
         # checkout's mtimes: a full build, as before.
         run: python3 -I -B scripts/ci/restore_mtimes.py restore
 
