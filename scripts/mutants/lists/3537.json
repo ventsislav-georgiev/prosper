@@ -1,0 +1,33 @@
+{
+  "entry": 3537,
+  "filter": "ProcessLabScriptTests",
+  "mutants": [
+    {"name": "m1_an_older_run_is_heard", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
+     "old": "            guard !isOver else { return nil }\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testNothingComesAfterTheEnd"},
+    {"name": "m2_an_ended_run_may_act", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
+     "old": "        stop.stop()\n        lock.withLock { mail.end = end }\n", "new": "        lock.withLock { mail.end = end }\n",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testAnOlderRunMayNeverActAgain"},
+    {"name": "m3_a_wait_where_none_can_be", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptLines.swift",
+     "old": "          if not yieldable() then\n", "new": "          if false then\n",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testAWaitWhereNoneCanBeIsASentence"},
+    {"name": "m4_a_text_that_closes_our_function_runs", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
+     "old": "            try lua.run(ProcessLabScriptLines.check(text))\n", "new": "",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testATextThatClosesOurFunctionDoesNotRun"},
+    {"name": "m5_a_round_has_no_clock", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
+     "old": "limit: task.step == nil ? nil : limits.round)", "new": "limit: nil)",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testARoundHasASecondAndTheTextHasNone"},
+    {"name": "m6_late_rounds_pile_up", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
+     "old": "(max(0, ((time.now - task.round) / step).rounded(.down)) + 1) * step", "new": "step",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testRoundsThatAreTooLateAreLeftOutAndNoneIsFasterThan20"},
+    {"name": "m7_the_real_globals_are_given", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptLines.swift",
+     "old": "create(make(box))", "new": "create(make(G))",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testTheBoxHoldsTheseNamesOnly"},
+    {"name": "m8_a_ninth_runs", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScript.swift",
+     "old": "guard taken < Self.most else", "new": "guard taken <= Self.most else",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testTheNinthIsRefused"},
+    {"name": "m9_the_app_is_told_for_each_line", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabScriptRun.swift",
+     "old": "return max(0, lastTold + Self.pause - time.now)", "new": "return 0",
+     "expect": "killed", "filter": "ProcessLabScriptTests/testTheAppIsToldTenTimesASecondAtMost"}
+  ]
+}
