@@ -109,7 +109,8 @@ private extension ControlReply {
     private func moves(_ r: AskRig, _ address: String, at host: String, line: UInt = #line) async throws {
         let block = try r.block()
         _ = await js(block.view, "location.href='\(address)',1")
-        let isThere = await until { block.shownHost == host && !block.view.isLoading }
+        // #3629: a command while a sign-in is being removed is told "busy".
+        let isThere = await until { block.shownHost == host && !block.view.isLoading && block.visits?.clearing == nil }
         XCTAssertTrue(isThere, "\(address) did not come: \(block.address)", line: line)
     }
 

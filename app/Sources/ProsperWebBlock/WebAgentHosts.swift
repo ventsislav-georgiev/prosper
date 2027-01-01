@@ -87,6 +87,32 @@ enum WebAgentHosts {
             || names.contains("samlrequest") || names.contains("user_code")
     }
 
+    /// #3629: a host that lets one customer's person into each of its products (WebLeftovers.spared), and the product an address of it asks for.
+    struct Asks: Equatable, Sendable {
+        let host: String
+        /// nil: it asks, and for which one cannot be told.
+        let client: String?
+    }
+
+    /// nil: another host, or an address in the middle of a sign-in, which names no product.
+    static func asks(_ url: URL?) -> Asks? {
+        guard let url, kind(of: url) == .signIn, let host = host(of: url), WebLeftovers.spared.contains(WebSite.of(host)) else { return nil }
+        var clients: Set<String> = [], isSAML = false
+        for part in (url.query(percentEncoded: true) ?? "").split(whereSeparator: { "&;".contains($0) }) {
+            let name = part.prefix { $0 != "=" }, value = part.dropFirst(name.count + 1)
+            switch decoded(String(name)).lowercased() {
+            case "client_id": clients.insert(value.removingPercentEncoding ?? String(value))
+            case "samlrequest": isSAML = true
+            default: break
+            }
+        }
+        let path = path(of: url) + "/"
+        // The way back from a company's own SAML page has such a path too: what the service noted of the sign-in must still be there.
+        if path.contains("/wsfed") || path.contains("/samlp/") && !path.hasSuffix("/samlp/sso/assertionconsumer/") { isSAML = true }
+        if clients.isEmpty, !isSAML { return nil }
+        return Asks(host: host, client: isSAML || clients.count > 1 ? nil : clients.first.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
     /// Until it no longer changes, at most 3 times. Byte by byte: one bad escape must not leave the rest undecoded.
     private static func decoded(_ text: String) -> String {
         var text = text

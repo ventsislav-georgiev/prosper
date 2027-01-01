@@ -314,6 +314,7 @@ extension WebBlockCommands {
         case .address(let url):
             guard let owner = owners[id] else { return .refused("the page is closed") }
             blocks.blocks[id]?.found.goesOn()   // #3622
+            blocks.blocks[id]?.visits?.personOpens(URL(string: url))   // #3267
             return await open(url, in: owner)
         }
     }

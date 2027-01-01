@@ -77,22 +77,10 @@ import WebKit
         return target.signIn.union(cookieless).contains(where: applies) && !target.sites.contains(where: applies)
     }
 
+    /// Removes the cookies and the storage of the sign-in hosts, and reads both back. Only once nothing of these hosts can come in any more.
     /// WebKit names what a page stored by the registrable domain alone, so of a sign-in host that shares it with a site the storage stays:
     /// no page and no frame of that host comes to read it.
-    private static let stored = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeCookies])
-
-    /// Removes the cookies and the storage of the sign-in hosts, and reads both back. Only once nothing of these hosts can come in any more.
     func empties(_ store: WKWebsiteDataStore) async -> Bool {
-        let cookies = store.httpCookieStore
-        // The pages WebKit keeps for Back too: one of a site can hold a living frame of a sign-in host, which no wall is asked about.
-        await store.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast)
-        for cookie in await cookies.allCookies() where isLeft(cookie.domain) { await cookies.deleteCookie(cookie) }
-        func records() async -> [WKWebsiteDataRecord] {
-            await store.dataRecords(ofTypes: Self.stored).filter { isLeft("." + $0.displayName) }
-        }
-        let old = await records()
-        if !old.isEmpty { await store.removeData(ofTypes: Self.stored, for: old) }
-        let left = await cookies.allCookies().contains { isLeft($0.domain) }, more = await records()
-        return !left && more.isEmpty
+        await store.empties(cookies: { isLeft($0.domain) }, names: { isLeft("." + $0) }).isEmpty
     }
 }

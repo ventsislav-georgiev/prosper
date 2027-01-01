@@ -314,6 +314,11 @@ tag from the now-released section and put it on the new top draft.
 - Agents can see which apps open at login and whether each login item is on. (#3658)
 - Services: login items and background items are now listed on macOS 26 too. One that you switched off, or have not
   allowed yet, in System Settings now says "Not allowed". (#3664)
+- Browser pane: when a page sends you to another site to sign in, such as Google, that site now forgets you in the
+  pane once you are back. You stay signed in at the page itself, Claude cannot open your mail or account there, and
+  the next such sign-in asks you again. (#3267)
+- Browser pane: signing in to one product of a company no longer lets Claude into its other products without your
+  password. (#3629)
 
 ## v2.215.0
 

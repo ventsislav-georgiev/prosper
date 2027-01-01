@@ -178,7 +178,8 @@ public struct WebBlockState: Equatable, Sendable {
     /// an open like any other.
     /// #2958: with `limit`, an agent's, the reload is answered as an open is: at its end, or after that time. A load that is no
     /// reload has that time too; nil: `loadLimit`.
-    func open(_ id: String, _ url: String, strict: Bool, again: Bool, within limit: Duration? = nil) async -> WebOpenState? {
+    /// #3629: `isAgents`: an agent opens it. Told here, as the block may not be there before.
+    func open(_ id: String, _ url: String, strict: Bool, again: Bool, within limit: Duration? = nil, isAgents: Bool = false) async -> WebOpenState? {
         let target = URL(string: url), address = WebAddress(target)
         guard let target, let kind = address.kind else {
             if case .refused(let reason) = address { return .refused(reason) }
@@ -256,6 +257,7 @@ public struct WebBlockState: Equatable, Sendable {
             blocks[id] = block
             onView(id)
         }
+        block.visits?.opens(target, isAgents: isAgents)
         let state = reloads ? await block.reload(within: limit ?? loadLimit, toEnd: true) ?? .loaded : await block.load(target, within: limit ?? loadLimit)
         if case .refused = state { return state }   // only a reload; the page stays
         // #2836: stopped by the person, with a page to stay on or something newer in its view.

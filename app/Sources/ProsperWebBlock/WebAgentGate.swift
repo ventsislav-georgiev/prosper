@@ -50,7 +50,7 @@ extension WebBlock {
     /// The host when the page is never for agents. The console has it from the document itself.
     var neverHost: String? {
         if crashed { return nil }
-        return addresses.first { WebAgentHosts.kind(of: $0) == .never }.flatMap(WebAgentHosts.host(of:)) ?? console()?.neverHost
+        return addresses.first { WebAgentHosts.kind(of: $0) == .never || visits?.isUnclean($0) == true }.flatMap(WebAgentHosts.host(of:)) ?? console()?.neverHost
     }
 
     /// A page of signing in, in a block in which the person signed in.
@@ -65,7 +65,10 @@ extension WebBlock {
     }
 
     /// THE ONE place that sets the mark, whatever the reason. It goes with the block's store, which is the view's and so the block's.
-    func personSignsIn() { personSignedIn = true }
+    func personSignsIn() {
+        personSignedIn = true
+        visits?.personSignsIn()   // #3267
+    }
 }
 
 extension ControlJSON {

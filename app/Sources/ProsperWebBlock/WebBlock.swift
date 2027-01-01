@@ -342,7 +342,8 @@ import WebKit
     /// The tests let the limit of a load or a reload pass here.
     var sleeps: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// What `load` or `reload` asked for, and the newest one that started since: a page may move on before its first load ends.
-    private var asked: WKNavigation?, newest: WKNavigation?
+    private(set) var asked: WKNavigation?
+    private var newest: WKNavigation?
     /// From `load` or `reload` until that starts, fails or is refused, also after a stop. view.url is already its address then, also when another
     /// page commits.
     private(set) var isAsking = false
@@ -409,6 +410,8 @@ import WebKit
     /// #3621: the person signed in here, set by `personSignsIn` alone; and a frame of a host that is never for agents came in this view. Both stay
     /// until the block goes, as its store does and as a page from the history can bring such a frame again.
     var personSignedIn = false, hasNeverFrame = false
+    /// #3267: the sign-ins of its page at other sites; nil in the block of a sign-in, which has its own clean-up.
+    let visits: WebVisits?
     /// The main frame goes back or forward: a page WebKit kept comes with its frames, and the guard is not asked about these.
     private var comesBack = false
     /// #3355: the landing is through, or this view was made after it.
@@ -430,6 +433,7 @@ import WebKit
         let configuration = Self.configuration(rules: rules, proxy: proxy, strict: strict)
         let news = WebPageNews.hears(configuration.userContentController)
         view = WebBlockView(guardian: guardian, configuration: configuration)
+        visits = hosts == nil ? WebVisits(configuration.websiteDataStore) : nil
         passkeys = signIn.map { [view] in WebPasskeys($0, in: view) }
         if signIn == nil { view.configuration.userContentController.addUserScript(WebNoPasskeyScript.userScript()) }   // #3350
         if let hosts {   // #3591
@@ -538,6 +542,7 @@ import WebKit
     func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType) {
         if inMainFrame { comesBack = type == .backForward } else if hosts?.shutsLater(url) == true { hasOutsideFrame = true }
         if !inMainFrame, WebAgentHosts.kind(of: url) == .never { hasNeverFrame = true }
+        if inMainFrame { visits?.goes(from: committed, to: url, inHistory: type == .backForward) }
     }
 
     /// The guard refused a move of the main frame by the lists. Of a reload and a step WebKit tells no start and no failure.
@@ -546,6 +551,36 @@ import WebKit
         guard type == .reload, reloading != nil else { return }
         (isAsking, isStopping, reloading) = (false, false, nil)
         settle(.refused("blocked \(WebHostLists.outside)"))
+    }
+
+    /// #3629: what the host keeps of the person could not be removed, so the guard refused the move. `mine`: the load of the app it was, if one.
+    func staysOut(of url: URL?, _ type: WKNavigationType, asked mine: WKNavigation?) {
+        blocked(url)
+        if type == .backForward { (step, isStepping) = (nil, false) }
+        guard let mine, mine === asked else { return }
+        (isAsking, isStopping, reloading) = (false, false, nil)
+        settle(.failed("blocked \(blockedHost ?? "")"))
+    }
+
+    /// The nearest step of the history with this address; nil: a redirect of one. While the guard is asked about a step, WebKit's list already
+    /// stands on it.
+    func item(at url: URL) -> WKBackForwardListItem? {
+        let list = view.backForwardList
+        if let now = list.currentItem, now.url == url { return now }
+        return list.backList.last { $0.url == url } ?? list.forwardList.first { $0.url == url }
+    }
+
+    /// #3629: a step to a page while something is removed, or before it is. The pages WebKit keeps go with it, and the step may have begun from
+    /// one of these. So the guard ended that step, and the same one is made once all is removed.
+    func stepsAnew(to item: WKBackForwardListItem, _ url: URL) {
+        (step, isStepping) = (nil, false)
+        visits?.lets(url, refused: { [weak self] in self?.staysOut(of: url, .backForward, asked: nil) }) { [weak self] in
+            // Not when anything else moved the page in that time.
+            guard let self, view.guardian.block != nil, !crashed, visits?.trail == url else { return }
+            let again = view.go(to: item)
+            takes(step: again)
+            if again != nil { visits?.made = url }
+        }
     }
 
     /// The way out of a block. A sign-in's tunnels go with it.
@@ -557,6 +592,7 @@ import WebKit
         halted = nil
         (asksPart, partMayStart) = (nil, false)
         if !again { leaves = nil }
+        if let new { visits?.trail = new.url }   // #3267
     }
 
     /// #3356: the page took the place of the load the app asked for. Where the page may be loaded anew after its move, that start
@@ -775,6 +811,7 @@ import WebKit
     /// left to stop it.
     func stop(followed: Bool = false) {
         passkeys?.end(.stopped)
+        visits?.moveEnds()
         answer(false)
         settle(Self.stopped)
         let own = reloading
@@ -941,6 +978,7 @@ import WebKit
         (hasOutsideFrame, comesBack) = (comesBack, false)
         if isHalted(navigation) { view.stopLoading() }   // too late for the page, not for what it still loads
         if hosts != nil, !endsOutside() { paged(false) }
+        visits?.comes(isUnnamed ? view.backForwardList.currentItem?.url : view.url, isEarly: isAsking)
     }
 
     func finished(_ navigation: WKNavigation?) {
@@ -955,6 +993,7 @@ import WebKit
         // Its start came before, also when a rule blocks it, so nothing waits for that any more (#2858).
         if navigation === asked, isUnnamed { (committed, isUnnamed) = (view.url, false) }
         let isCancelled = e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled
+        if !isCancelled, !isAsking { visits?.moveEnds() }
         if isCancelled, isLost, navigation === asked {   // #3356: started, and then the page took its place
             if isAsking { return }
             guard newest === navigation else { return waits(for: request == nil ? nil : newest) }
@@ -1064,6 +1103,7 @@ import WebKit
             if inMainFrame, !allowed { WebEndedViews.endPage(webView) }
             return
         }
+        let isMade = action.targetFrame?.isMainFrame == true && block?.visits?.isMade(url) == true   // #3629: before every return below
         if isAppsLoad(action), url?.absoluteString == "about:blank" { return decisionHandler(.cancel) }   // #3640: `loadsNothing`
         // #2921: before every branch below, so also for a step back, which WebKit may answer from its page cache without a request, a
         // reload, a POST and each redirect. What wants a new window would become this page.
@@ -1112,7 +1152,18 @@ import WebKit
             } else if isAppsLoad(action) {
                 block?.takesPart()
             }
-            return decisionHandler(.allow)
+            guard action.targetFrame?.isMainFrame == true, let visits = block?.visits else { return decisionHandler(.allow) }
+            // #3267: mostly at once. The block can be gone when it is later.
+            if let url, action.navigationType == .backForward, isMade ? visits.clearing != nil : visits.holds(url), let item = block?.item(at: url) {   // #3629
+                decisionHandler(.cancel)
+                block?.stepsAnew(to: item, url)
+                return
+            }
+            let asked = isAppsLoad(action) ? block?.asked : nil, type = action.navigationType
+            return visits.lets(isMade ? nil : url, refused: { [weak self] in
+                decisionHandler(.cancel)
+                self?.block?.staysOut(of: url, type, asked: asked)
+            }) { [weak self] in decisionHandler(self?.block == nil ? .cancel : .allow) }
         }
         decisionHandler(.cancel)
         let load = webView.load(action.request)

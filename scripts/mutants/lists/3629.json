@@ -1,0 +1,103 @@
+{
+ "entry": 3629,
+ "filter": "WebVisitsTests",
+ "mutants": [
+  {
+   "name": "m1_another_product_counts_as_the_same",
+   "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+   "old": "return last.client == nil || last.client != asks.client",
+   "new": "return last.client == nil",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testAnotherProductAsksAgainWhateverGoesThere"
+  },
+  {
+   "name": "m2_the_same_product_asks_again",
+   "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+   "old": "        products.append((host, client))\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testTheSameProductIsStillSignedIn"
+  },
+  {
+   "name": "m3_it_loads_when_the_removal_failed",
+   "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+   "old": "            guard isGone.value else { return false }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testWhatCannotBeRemovedKeepsTheOtherProductAway"
+  },
+  {
+   "name": "m4_an_old_step_takes_the_page",
+   "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+   "old": "!crashed, visits?.trail == url else",
+   "new": "!crashed else",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testAStepThatWaitsGivesWay"
+  },
+  {
+   "name": "m5_the_way_back_of_a_company_is_cut",
+   "file": "app/Sources/ProsperWebBlock/WebAgentHosts.swift",
+   "old": " && !path.hasSuffix(\"/samlp/sso/assertionconsumer/\")",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testTheWayBackGoesOn"
+  },
+  {
+   "name": "m6_it_answers_another_load",
+   "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+   "old": "guard let mine, mine === asked else { return }",
+   "new": "guard mine != nil else { return }",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testAFailedRemovalAnswersItsOwnLoadOnly"
+  },
+  {
+   "name": "m7_two_removals_at_once",
+   "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+   "old": "            await before?.value\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testOneRemovalAfterAnother"
+  },
+  {
+   "name": "m8_the_sites_own_page_is_no_end",
+   "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+   "old": "        visits.comes(shown)   // #3629: a sign-in page can turn into the site's own without a load\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testASignInPageThatTurnsIntoItsSiteStays"
+  },
+  {
+   "name": "m9_the_step_under_way_is_not_found",
+   "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+   "old": "        if let now = list.currentItem, now.url == url { return now }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testBackToAnotherProductAsksAgain",
+   "note": "the page never came on screen"
+  },
+  {
+   "name": "m10_the_step_made_again_is_asked_as_any_other",
+   "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+   "old": "            if again != nil { visits?.made = url }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testBackToAnAddressThatNamesNoProduct"
+  },
+  {
+   "name": "m11_each_later_step_there_passes_too",
+   "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+   "old": "        defer { made = nil }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testBackToAnAddressThatNamesNoProduct"
+  },
+  {
+   "name": "m12_only_after_the_person_signed_in",
+   "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+   "old": "return last.client == nil || last.client != asks.client",
+   "new": "return hasSignedIn && (last.client == nil || last.client != asks.client)",
+   "expect": "killed",
+   "filter": "WebVisitsTests/testASignInBegunForAnotherProductIsForgottenToo"
+  }
+ ]
+}

@@ -215,6 +215,7 @@ extension WebBlockHost {
         let before = signIns.sight(of: id)
         func check() throws { if signIns.sight(of: id).isShut || signIns.sight(of: id).answers > before.answers { throw ControlError(Self.shutWords, code: "busy") } }
         try check()
+        if gate != .free { try checkCleared(id) }   // #3267
         if gate.needsPage { try checkHost(id) }
         do {
             let reply = try await run(registry, args)
@@ -382,7 +383,12 @@ extension WebBlockHost {
         owner.runs.cancel()
         owner.running = run
         defer { owner.runs.end(run) }
-        let state = await blocks.open(owner.id, url, strict: strict, again: reload?.isShown == true, within: reload?.limit) ?? .loaded
+        if reload?.isShown != true, let block = blocks.blocks[owner.id] {   // #3267
+            await block.agentOpens()
+            guard owner.running === run else { throw ControlError.gone("the block was closed, or opened again") }
+            if let to = URL(string: url), block.visits?.isUnclean(to) == true { throw Self.never(WebAgentHosts.host(of: to) ?? "") }
+        }
+        let state = await blocks.open(owner.id, url, strict: strict, again: reload?.isShown == true, within: reload?.limit, isAgents: reload?.isShown != true) ?? .loaded
         let isMine = owner.running === run   // the end of a sign-in ends the run too
         isLost(owner, state)
         guard isMine else { throw ControlError.gone("the block was closed, or opened again") }
