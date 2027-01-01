@@ -40,6 +40,7 @@ final class ScriptJSONTests: XCTestCase {
         func dialogConfirm(json: String) async -> Bool { add("__h_dialog_confirm"); return false }
         func managedConfigCall(_ op: String, owner: ManagedConfigOwner, json: String) async -> String { add("__h_config"); return "{}" }
         func keysSetRules(extensionID: String, json: String, owner: Int) { add("__h_keys_rules") }
+        func fallbackSave(_ json: String) { add("__h_fallback_save") }
     }
 
     // MARK: - What a script sees
@@ -84,7 +85,7 @@ final class ScriptJSONTests: XCTestCase {
             "__h_snippets_set_collections": [1, 16], "__h_snippets_set_ignored": [1, 16], "__h_files_search": [1, 128],
             "__h_window_open": [1, 512], "__h_panel_open": [2, 512], "__h_panel_update": [2, 512],
             "__h_menubar_set": [2, 512], "__h_dialog_prompt": [1, 512], "__h_dialog_confirm": [1, 512],
-            "__h_config": [2, 128], "__h_keys_rules": [1, 512],
+            "__h_config": [2, 128], "__h_keys_rules": [1, 512], "__h_fallback_save": [1, 16],
         ]
         XCTAssertEqual(ScriptJSON.arguments.mapValues { [Int($0.index), $0.deepest] }, want)
         XCTAssertEqual(ScriptJSON.maxBytes, 1_048_576)
@@ -194,13 +195,14 @@ final class ScriptJSONTests: XCTestCase {
     func testNoReaderOfAScriptsJSONGoesAround() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources", isDirectory: true)
-        let own = ["ExtensionAuditLog.swift": 1, "ExtensionGrants.swift": 1, "TimerScheduler.swift": 1, "ScriptJSON.swift": 2]
+        let own = ["ExtensionAuditLog.swift": 1, "ExtensionGrants.swift": 1, "TimerScheduler.swift": 1, "ScriptJSON.swift": 2,
+                   "FallbackSearchStore.swift": 1]   // its own file
         var files = try ["ProsperExtensions", "ProsperExtensionsMac"].flatMap { folder in
             try FileManager.default.contentsOfDirectory(at: sources.appendingPathComponent(folder), includingPropertiesForKeys: nil)
         }.filter { $0.pathExtension == "swift" }
         XCTAssertGreaterThan(files.count, 20)
         files += ["Extensions/LiveExtensionHostServices", "Extensions/ExtensionKeyRules", "Extensions/ExtensionMenuBar", "Extensions/ExtensionShortcuts",
-                  "AgentWindow/XrayExtensionRefs", "Commands/CommandRouter", "ManagedConfigHost/ManagedConfigLua"]
+                  "AgentWindow/XrayExtensionRefs", "Commands/CommandRouter", "ManagedConfigHost/ManagedConfigLua", "FallbackSearchStore"]
             .map { sources.appendingPathComponent("ProsperApp/\($0).swift") }
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)

@@ -46,6 +46,6 @@ package enum ScriptJSON {
         "__h_snippets_set_collections": (1, flat), "__h_snippets_set_ignored": (1, flat), "__h_files_search": (1, anyThread),
         "__h_window_open": (1, deepest), "__h_panel_open": (2, deepest), "__h_panel_update": (2, deepest),
         "__h_menubar_set": (2, deepest), "__h_dialog_prompt": (1, deepest), "__h_dialog_confirm": (1, deepest),
-        "__h_config": (2, anyThread), "__h_keys_rules": (1, deepest),
+        "__h_config": (2, anyThread), "__h_keys_rules": (1, deepest), "__h_fallback_save": (1, flat),
     ]
 }

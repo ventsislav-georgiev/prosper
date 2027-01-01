@@ -1,4 +1,5 @@
 import Foundation
+import ProsperExtensions
 
 /// One web-search provider shown as a low-priority "fallback" row in the runner
 /// when the query has no confident local match (Alfred/Raycast "default results").
@@ -165,8 +166,7 @@ final class FallbackSearchStore {
     /// Replace the provider list from a JSON array string, for `host.fallback.save`.
     /// Invalid JSON is ignored (the store keeps its current value).
     func setProvidersJSON(_ json: String) {
-        guard let data = json.data(using: .utf8) else { return }
-        if let list = try? JSONDecoder().decode([FallbackProvider].self, from: data) {
+        if let list = try? ScriptJSON.decode([FallbackProvider].self, json) {
             providers = list
             return
         }
