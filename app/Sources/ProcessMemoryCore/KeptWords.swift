@@ -149,7 +149,8 @@ public enum KeptWords {
         let read = list.text(of: id, locale: locale).map { text in list.choice(of: id).map { "\($0.name), \(text)" } ?? text }
         let value = read ?? Self.state(state).map { String($0.dropLast()) } ?? ""
         let text = "\(name(row)), \(value), \(kind(data.kind, locale: locale))"
-        return list.note(of: id).map { text + ". " + note($0) } ?? text
+        let remarks = [row.asksWhichBits ? ForeignListWords.mark(.whichBits) : nil, list.note(of: id).map(note)].compactMap(\.self)
+        return remarks.isEmpty ? text : text + ". " + remarks.joined(separator: " ")
     }
 
     private static func rows(_ count: Int, _ locale: Locale) -> String {

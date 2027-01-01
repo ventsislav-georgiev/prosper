@@ -157,7 +157,7 @@ final class ProcessLabForeignTable: NSTableView {
 
 final class ProcessLabForeignRowsPane: NSView, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
     enum Column: String, CaseIterable {
-        case name = "Name", kind = "Type", address = "Address", why = "Why No Value"
+        case name = "Name", kind = "Type", address = "Address", why = "Remark"
         var width: (least: CGFloat, usual: CGFloat) {
             switch self {
             case .name: (170, 250)

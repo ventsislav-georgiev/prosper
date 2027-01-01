@@ -72,7 +72,7 @@ final class ProcessMemoryForeignListTests: XCTestCase {
             ("String", "<Length>-1</Length><CodePage>1</CodePage>", .text(length: nil, isWide: false, isEnded: false, hasCodePage: true), [.text]),
             ("Unicode String", "<Length>99999999999999999999</Length>", .text(length: nil, isWide: true, isEnded: false, hasCodePage: false), [.text]),
             ("Array of byte", "<ByteLength>8</ByteLength>", .bytes(length: 8), []),
-            ("Binary", "<BitStart>3</BitStart><BitLength>2</BitLength><ShowAsBinary>1</ShowAsBinary>", .bits(start: 3, length: 2), []),
+            ("Binary", "<BitStart>3</BitStart><BitLength>2</BitLength><ShowAsBinary>1</ShowAsBinary>", .bits(start: 3, length: 2), [.whichBits]),
             ("Binary", "<BitStart>3</BitStart>", .bits(start: 3, length: nil), [.bits]),
             ("Custom", "<CustomType>My own</CustomType>", .custom("My own"), [.custom]), ("Pointer", "", .address, [.address]),
             ("All", "", .every, [.every]), ("Grouped", "", .grouped, [.grouped]), ("Something", "", .unknown, [.unknown]),
@@ -82,7 +82,7 @@ final class ProcessMemoryForeignListTests: XCTestCase {
             let row = try XCTUnwrap(try rows(entry("a", more, type: type)).first)
             XCTAssertEqual(row.kind, kind, type)
             XCTAssertEqual(row.marks, marks, type)
-            XCTAssertEqual(row.content.data != nil, marks.isEmpty, type)
+            XCTAssertEqual(row.content.data != nil, marks.allSatisfy { $0 == .whichBits }, type)
         }
     }
 

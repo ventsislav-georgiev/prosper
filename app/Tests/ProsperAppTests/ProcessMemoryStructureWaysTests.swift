@@ -176,7 +176,7 @@ final class ProcessMemoryStructureWaysTests: XCTestCase {
         XCTAssertEqual(search.seen, 100)
         XCTAssertEqual(texts(search), ["+C int32", "+18 → +40 int32"])
         XCTAssertEqual(StructureWayWords.result(search, limits: limits, locale: Locale(identifier: "en_US")),
-                       "2 ways tell the groups apart. Looked at 100 ways. There may be more: the search stops at 100 ways, or at 2,000 found.")
+                       "2 ways tell the groups apart. Looked at 100 ways. There may be more: the search stops at 100 ways, at 2,000 found, or when too many pointers wait to be followed.")
         limits = StructureWayLimits()
         limits.found = 1
         var few = try self.search(limits: limits)
@@ -188,7 +188,41 @@ final class ProcessMemoryStructureWaysTests: XCTestCase {
         run(&exact, &memory)
         XCTAssertEqual(exact.found.count, 3)
         XCTAssertFalse(exact.isCut, "all there are")
-        XCTAssertEqual([StructureWayLimits().ways, StructureWayLimits().found], [200_000, 2_000])
+        XCTAssertEqual([StructureWayLimits().ways, StructureWayLimits().found, StructureWayLimits().waiting], [200_000, 2_000, 16 << 20])
+    }
+
+    /// #3495: 64 objects whose pointers lead to 1,024 numbers that look like pointers too. What the other program holds decides how many wait.
+    func testThePointersThatWaitStayWithinTheirBytes() throws {
+        var memory = Memory()
+        let objects = (0..<64).map { Self.a + UInt64($0) * 0x1000 }, slots = UInt64(0)..<32
+        for group in UInt64(0)..<2 {
+            for slot in slots {
+                let room = Self.a + 0x1000_0000 + group * 0x10_0000 + slot * 0x1000
+                memory.room(room)
+                for object in objects.indices where object % 2 == Int(group) { memory.put(room, objects[object] + slot * 8) }
+                for inner in slots { memory.put(Self.a + 0x2000_0000 + group * 0x100_0000 + slot * 0x1000 + inner * 8, room + inner * 8) }
+            }
+        }
+        func ways(_ limits: StructureWayLimits) throws -> (search: StructureWaySearch, most: Int) {
+            var search = try search(objects, objects.indices.map { $0 % 2 }, steps: 1, limits: limits), most = 0
+            run(&search, &memory) { search, _, _ in most = max(most, search.waiting) }
+            XCTAssertEqual(search.waiting, 0, "nothing is left behind")
+            return (search, most)
+        }
+        var limits = StructureWayLimits()
+        let all = try ways(limits)
+        XCTAssertEqual(all.search.found.count, 1_024)
+        XCTAssertFalse(all.search.isCut)
+        XCTAssertTrue(all.search.found.allSatisfy { $0.values.count == 64 && $0.values.allSatisfy { !$0.isEmpty } }, "from the second reading")
+        // At least one address for each object, and not much more: no values.
+        XCTAssertGreaterThan(all.most, 1_024 * 64 * 8)
+        XCTAssertLessThan(all.most, 1_024 * 1_000)
+        limits.waiting = 300_000
+        let few = try ways(limits)
+        XCTAssertGreaterThan(few.most, 0)
+        XCTAssertLessThanOrEqual(few.most, 300_000)
+        XCTAssertTrue(few.search.isCut)
+        XCTAssertTrue(StructureWayWords.result(few.search, limits: limits, locale: Locale(identifier: "en_US")).contains("too many pointers wait"))
     }
 
     func testTheSecondReadingTakesAwayWhatChanged() throws {

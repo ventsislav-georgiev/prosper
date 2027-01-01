@@ -4,7 +4,7 @@ import ProcessMemoryCore
 /// #3457: a sheet that asks which bits a row has: the first one in the byte at its address, and how many. It stays open and says
 /// what is wrong until both can be taken.
 final class KeptBitsWindow: NSWindow {
-    static let item = "Bits\u{2026}"
+    nonisolated static let item = "Bits\u{2026}"
     let first = NSTextField(string: ""), count = NSTextField(string: ""), fault = NSTextField(wrappingLabelWithString: "")
     private let save: (KeptBits) -> Void
 

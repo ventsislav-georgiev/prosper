@@ -115,6 +115,44 @@ final class ProcessLabHandBitsTests: XCTestCase {
         XCTAssertEqual(holds.items.dropFirst().first?.toolTip, ProcessLabHand.onlyNumbers)
     }
 
+    /// #3495: of single bits the others stay as they were written.
+    func testHeldBitsMayPutAByteBack() async throws {
+        let rig = LabHandRig(), still = "The list holds a value there and puts it back.", perhaps = "The list holds a value there and may put it back."
+        await rig.open()
+        let id = try row(rig, 3, 2, [0]), whole = try XCTUnwrap(rig.rows([7], at: 0x2001).first)
+        XCTAssertNil(rig.hand.heldWords(in: 0x2000...0x2004), "nothing is held")
+        rig.hand.hold([id], .still)
+        await rig.serve()
+        XCTAssertEqual(rig.hand.held, 1)
+        XCTAssertEqual(rig.hand.heldWords(in: 0x2000...0x2004), perhaps)
+        XCTAssertNil(rig.hand.heldWords(in: 0x2001...0x2004), "behind them")
+        rig.hand.hold([whole], .still)
+        await rig.serve()
+        XCTAssertEqual(rig.hand.held, 2)
+        XCTAssertEqual(rig.hand.heldWords(in: 0x2000...0x2004), still)
+        XCTAssertEqual(rig.hand.heldWords(in: 0x2000...0x2000), perhaps, "only the bits")
+    }
+
+    /// #3495: said in the cell, as a hint is not seen before a value is typed.
+    func testForeignBitsSayAtTheRowThatTheyAreToBeChecked() async throws {
+        let rig = LabHandRig(), words = "Check which bits are meant before you change them."
+        await rig.open()
+        let own = try row(rig, 3, 2, [0]), content = try XCTUnwrap(rig.kept.list[own])
+        XCTAssertEqual(rig.kept.content(own, .kind), KeptCellContent(text: "2 bits, from bit 3", hint: "2 bits, from bit 3"))
+        XCTAssertFalse(rig.kept.content(own, .value).hint.contains(words))
+        var theirs = content
+        theirs.asksWhichBits = true
+        let id = try XCTUnwrap(rig.kept.add([theirs]).first)
+        rig.end()
+        XCTAssertEqual(rig.kept.content(id, .kind).text, "Check: 2 bits, from bit 3")
+        XCTAssertTrue(rig.kept.content(id, .kind).hint.contains(words))
+        XCTAssertTrue(rig.kept.content(id, .value).hint.contains(words), "in the small panel too")
+        table(rig).bitsSheet([id]).take()
+        rig.end()
+        XCTAssertEqual(rig.kept.content(id, .kind).text, "2 bits, from bit 3")
+        XCTAssertFalse(rig.kept.content(id, .value).hint.contains(words))
+    }
+
     func testTheSheetTakesOnlyBitsThatThereAre() async throws {
         let rig = LabHandRig()
         await rig.open()

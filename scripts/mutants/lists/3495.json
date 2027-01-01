@@ -1,0 +1,27 @@
+{
+  "entry": 3495,
+  "filter": "ProcessMemoryStructureWaysTests|ProcessMemoryKeptBitsTests|ProcessLabHandBitsTests",
+  "mutants": [
+    {"name": "m1_the_waiting_pointers_have_no_limit", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "guard waiting + bytes <= limits.waiting else", "new": "guard waiting + bytes > 0 else",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testThePointersThatWaitStayWithinTheirBytes", "note": "the other program decides how much memory is taken"},
+    {"name": "m2_pointers_are_left_out_without_a_word", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
+     "old": "<= limits.waiting else { return isCut = true }", "new": "<= limits.waiting else { return }",
+     "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testThePointersThatWaitStayWithinTheirBytes", "note": "the search would look complete"},
+    {"name": "m3_held_bits_put_the_whole_byte_back", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabHand.swift",
+     "old": "there.contains { $0.way.way($0.kind) == .exactly }", "new": "there.contains { $0.way == .still }",
+     "expect": "killed", "filter": "ProcessLabHandBitsTests/testHeldBitsMayPutAByteBack", "note": "the other bits stay as written"},
+    {"name": "m4_foreign_bits_come_without_a_word", "file": "app/Sources/ProcessMemoryCore/ForeignList.swift",
+     "old": "ownPlace == nil ? nil : .whichBits", "new": "nil",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testForeignBitsAskToBeCheckedUntilSomeoneSaysWhichTheyAre", "note": "nobody would look before a write"},
+    {"name": "m5_chosen_bits_still_ask", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "            $0.asksWhichBits = false\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testForeignBitsAskToBeCheckedUntilSomeoneSaysWhichTheyAre", "note": "the remark would never go away"},
+    {"name": "m6_own_bits_ask_after_adding", "file": "app/Sources/ProcessMemoryCore/KeptMerge.swift",
+     "old": "row.data?.kind == mine.data?.kind ? mine.asksWhichBits : theirs.asksWhichBits", "new": "mine.asksWhichBits || theirs.asksWhichBits",
+     "expect": "killed", "filter": "ProcessMemoryKeptBitsTests/testAddedBitsAskOnlyWhenTheyAreTheirs", "note": "a row made here would say it"},
+    {"name": "m7_the_row_does_not_say_it", "file": "app/Sources/ProsperApp/ProcessLab/KeptTableModel.swift",
+     "old": "if row.asksWhichBits { return KeptCellContent(", "new": "if false, row.asksWhichBits { return KeptCellContent(",
+     "expect": "killed", "filter": "ProcessLabHandBitsTests/testForeignBitsSayAtTheRowThatTheyAreToBeChecked", "note": "only a hint would be left"}
+  ]
+}

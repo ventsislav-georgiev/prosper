@@ -263,6 +263,20 @@ final class KeptTableViewTests: XCTestCase {
         }
     }
 
+    /// #3495: the longest one, at the width the column has at first.
+    func testForeignBitsToBeCheckedFitTheirColumn() throws {
+        _ = ThemeStore.shared
+        let s = stage()
+        var theirs = KeptContent(name: "Flags", data: KeptData(place: .address(0x50), kind: .bits(try XCTUnwrap(KeptBits(first: 7, count: 64)))))
+        theirs.asksWhichBits = true
+        let id = try XCTUnwrap(s.rig.model.add([theirs]).first)
+        s.pane.layoutSubtreeIfNeeded()
+        let label = try s.cell(id, .kind).label
+        label.superview?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(label.stringValue, "Check: 64 bits, from bit 7")
+        XCTAssertGreaterThanOrEqual(label.frame.width, ceil(label.intrinsicContentSize.width) + 1)
+    }
+
     /// For the eye.
     func testLooks() async throws {
         guard let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] else { throw XCTSkip("no folder") }

@@ -71,13 +71,15 @@ public enum ForeignPlace: Equatable, Sendable {
     case pointer(KeptPlace, steps: [PlaceDistance])
 }
 
-/// Why a row comes without a value of its own.
+/// Why a row comes without a value of its own, or what has to be looked at in one that has it.
 public enum ForeignMark: String, CaseIterable, Sendable {
     /// Of a row in our own file.
     static let field = "marks"
 
     case holdsScript, noAddress, pointer
     case text, bytes, bits, address, custom, every, grouped, script, unknown
+    /// #3495: the row has its bits, but nobody has proven from which end the other program counts the first one.
+    case whichBits
 
     /// About the address and not about the type.
     public var isAboutPlace: Bool { self == .holdsScript || self == .noAddress || self == .pointer }
@@ -105,7 +107,7 @@ public struct ForeignRow: Equatable, Sendable {
         case .group, .number: nil
         case .text: ownKind == nil ? .text : nil
         case .bytes: ownKind == nil ? .bytes : nil
-        case .bits: ownKind == nil ? .bits : nil
+        case .bits: ownKind == nil ? .bits : ownPlace == nil ? nil : .whichBits
         case .address: .address
         case .custom: .custom
         case .every: .every
@@ -126,7 +128,7 @@ public struct ForeignRow: Equatable, Sendable {
             guard !isOver else { return nil }
             return KeptLength(bytes).map { .text(isWide ? .utf16 : .utf8, $0, isEnded: isEnded) }
         case .bytes(let length?): return KeptLength(length).map { .bytes($0) }
-        // Their first bit counts from the lowest one, as ours. NOT PROVEN with a file of that program.
+        // Their first bit counts from the lowest one, as ours. NOT PROVEN with a file of that program, so the row says it (`whichBits`).
         case .bits(let start?, let length?): return KeptBits(first: start, count: length).map { .bits($0) }
         default: return nil
         }
@@ -149,6 +151,24 @@ public struct ForeignRow: Equatable, Sendable {
         }
         if !marks.isEmpty { row.extra.fields[ForeignMark.field] = .array(marks.map { .text($0.rawValue) }) }
         return row
+    }
+}
+
+extension KeptContent {
+    /// #3495: the bits came from a list of another program and nobody has said yet that they are the right ones. It stands with the
+    /// other marks of the row, so our file carries it, and older readers keep it as a field they do not know.
+    public internal(set) var asksWhichBits: Bool {
+        get {
+            guard case .bits? = data?.kind, case .array(let marks)? = extra.fields[ForeignMark.field] else { return false }
+            return marks.contains(.text(ForeignMark.whichBits.rawValue))
+        }
+        set {
+            var marks: [KeptJSON] = []
+            if case .array(let now)? = extra.fields[ForeignMark.field] { marks = now } else if !newValue { return }
+            marks.removeAll { $0 == .text(ForeignMark.whichBits.rawValue) }
+            if newValue { marks.append(.text(ForeignMark.whichBits.rawValue)) }
+            extra.fields[ForeignMark.field] = marks.isEmpty ? nil : .array(marks)
+        }
     }
 }
 

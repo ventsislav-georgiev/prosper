@@ -24,6 +24,8 @@ public struct StructureWayLimits: Equatable, Sendable {
     /// Ways looked at.
     public var ways = 200_000
     public var found = 2_000
+    /// #3495: bytes that the pointers still to be followed take, wherever they lead: the other program decides how many there are.
+    public var waiting = 16 << 20
 
     public init() {}
 }
@@ -49,13 +51,21 @@ public struct StructureWaySearch: Sendable {
         /// Where each object was on this way, step by step. The last is where this one lies; 0: nowhere.
         let met: [[UInt64]]
     }
-    /// Numbers that look like pointers. Where nothing can be read behind them in any object, they are numbers after all.
+    /// Numbers that look like pointers. Where nothing can be read behind them in any object, they are numbers after all: kept by
+    /// place and type only, as the second reading brings the values.
     private struct Lead {
         let node: Node
         let bytes: Int
-        let asNumbers: [StructureWay]
+        let asNumbers: [Slot]
         /// Asked only to learn whether it is a pointer.
         var isLast = false
+
+        /// What it takes in memory, or a little more: what it shares with others counts for each.
+        var weight: Int {
+            let array = 32, targets = node.met.reduce(0) { $0 + array + $1.count * MemoryLayout<UInt64>.stride }
+            return MemoryLayout<Lead>.stride + array + node.pointers.count * MemoryLayout<Int128>.stride
+                + array + node.met.count * MemoryLayout<[UInt64]>.stride + targets + array + asNumbers.count * MemoryLayout<Slot>.stride
+        }
     }
     private struct Slot { let at: Int, type: ValueType, reason: StructureGuess.Reason }
     private struct Part { let object: Int, count: Int }
@@ -74,7 +84,7 @@ public struct StructureWaySearch: Sendable {
     public private(set) var gone = 0
     /// A limit was reached: there may be more.
     public private(set) var isCut = false
-    /// They count only when the search is done.
+    /// They count only when the search is done, and have no values before.
     public private(set) var found: [StructureWay] = []
     public var isDone: Bool { phase == .done }
     /// The found ways are read the second time.
@@ -83,6 +93,9 @@ public struct StructureWaySearch: Sendable {
     private let limits: StructureWayLimits, groups: [Int]
     private var phase = Phase.look
     private var level: [Lead], next: [Lead] = [], at = 0
+    /// #3495: the bytes of both. Those of a level go when all of it was looked at.
+    private var levelBytes = 0, nextBytes = 0
+    var waiting: Int { levelBytes + nextBytes }
     /// Of the last question: the leads, and the pieces of each.
     private var asked: [[Part]] = []
 
@@ -125,7 +138,7 @@ public struct StructureWaySearch: Sendable {
     private mutating func lookOn() -> [MemorySpot] {
         asked = []
         if isCut { return [] }
-        if at == level.count { (level, next, at) = (next, [], 0) }
+        if at == level.count { (level, next, at, levelBytes, nextBytes) = (next, [], 0, nextBytes, 0) }
         var spots: [MemorySpot] = [], room = MemorySearch.mostBytes
         for lead in level[at...] {
             var parts: [Part] = [], mine: [MemorySpot] = []
@@ -174,15 +187,24 @@ public struct StructureWaySearch: Sendable {
     }
 
     private mutating func arrive(_ lead: Lead, _ blocks: [[UInt8]]) {
-        if !lead.node.pointers.isEmpty, blocks.allSatisfy(\.isEmpty) { return lead.asNumbers.forEach { keep($0) } }
+        if !lead.node.pointers.isEmpty, blocks.allSatisfy(\.isEmpty) { return lead.asNumbers.forEach { keep($0, behind: lead.node.pointers.dropLast()) } }
         if lead.isLast { return }
         guard blocks.allSatisfy({ !$0.isEmpty }) else { return dropped += 1 }
         look(lead.node, blocks)
     }
 
-    private mutating func keep(_ way: StructureWay) {
+    /// Its values are those of the second reading.
+    private mutating func keep(_ slot: Slot, behind pointers: [Int128]) {
         guard found.count < limits.found else { return isCut = true }
-        found.append(way)
+        found.append(StructureWay(path: StructurePath(pointers: pointers, offset: Int128(slot.at)), type: slot.type, reason: slot.reason, values: []))
+    }
+
+    /// Without room for it the search ends, as at the other limits.
+    private mutating func wait(_ lead: Lead) {
+        let bytes = lead.weight
+        guard waiting + bytes <= limits.waiting else { return isCut = true }
+        nextBytes += bytes
+        next.append(lead)
     }
 
     private mutating func look(_ node: Node, _ blocks: [[UInt8]]) {
@@ -208,18 +230,15 @@ public struct StructureWaySearch: Sendable {
             if targets.contains(where: { $0 != 0 }) { leads.append((at, targets, from..<slots.count)) }
         }
         let different = Set(judge(slots, blocks))
-        func way(_ number: Int) -> StructureWay {
-            let slot = slots[number]
-            return StructureWay(path: StructurePath(pointers: node.pointers, offset: Int128(slot.at)), type: slot.type, reason: slot.reason,
-                                values: blocks.map { Array($0[slot.at..<slot.at + slot.type.size]) })
-        }
         let perhaps = IndexSet(leads.flatMap { $0.slots })
-        for number in slots.indices where different.contains(number) && !perhaps.contains(number) { keep(way(number)) }
-        for lead in leads { follow(node, lead.at, lead.targets, lead.slots.filter(different.contains).map(way)) }
+        for number in slots.indices where different.contains(number) && !perhaps.contains(number) { keep(slots[number], behind: node.pointers) }
+        for lead in leads { follow(node, lead.at, lead.targets, lead.slots.filter(different.contains).map { slots[$0] }) }
     }
 
-    private mutating func follow(_ node: Node, _ at: Int, _ targets: [UInt64], _ asNumbers: [StructureWay]) {
-        let isLast = node.pointers.count == settings.steps, new = Node(pointers: node.pointers + [Int128(at)], met: node.met + [targets])
+    private mutating func follow(_ node: Node, _ at: Int, _ targets: [UInt64], _ asNumbers: [Slot]) {
+        let isLast = node.pointers.count == settings.steps
+        // Nothing goes on from the last one, so the way to it is not needed.
+        let new = Node(pointers: node.pointers + [Int128(at)], met: isLast ? [targets] : node.met + [targets])
         let back = targets.indices.filter { object in targets[object] != 0 && node.met.contains { $0[object] == targets[object] } }
         // An object is not followed to where it was already. In all of them: the way without the circle says the same.
         if !back.isEmpty {
@@ -227,9 +246,9 @@ public struct StructureWaySearch: Sendable {
             return
         }
         if isLast {
-            if !asNumbers.isEmpty { next.append(Lead(node: new, bytes: 1, asNumbers: asNumbers, isLast: true)) }
+            if !asNumbers.isEmpty { wait(Lead(node: new, bytes: 1, asNumbers: asNumbers, isLast: true)) }
         } else {
-            next.append(Lead(node: new, bytes: targets.contains(0) ? 1 : settings.bytes, asNumbers: asNumbers))
+            wait(Lead(node: new, bytes: targets.contains(0) ? 1 : settings.bytes, asNumbers: asNumbers))
         }
     }
 
@@ -309,7 +328,7 @@ public struct StructureWaySearch: Sendable {
     // MARK: the second reading
 
     private mutating func readAgain() {
-        (level, next, at) = ([], [], 0)
+        (level, next, at, levelBytes, nextBytes) = ([], [], 0, 0, 0)
         let pointers = Set(found.flatMap { way in way.path.pointers.indices.map { Array(way.path.pointers[...$0]) } })
         for count in 1...max(settings.steps, 1) {
             let some = pointers.filter { $0.count == count }.map { StructurePath(pointers: Array($0.dropLast()), offset: $0.last ?? 0) }
@@ -393,7 +412,7 @@ public enum StructureWayWords {
         let count = search.found.count
         var parts = [count == 0 ? "Nothing along the pointers tells the groups apart." : count == 1 ? "1 way tells the groups apart." : "\(ways(count, locale)) tell the groups apart.",
                      "Looked at \(ways(search.seen, locale))."]
-        if search.isCut { parts.append("There may be more: the search stops at \(number(limits.ways, locale)) ways, or at \(number(limits.found, locale)) found.") }
+        if search.isCut { parts.append("There may be more: the search stops at \(number(limits.ways, locale)) ways, at \(number(limits.found, locale)) found, or when too many pointers wait to be followed.") }
         if search.dropped > 0 { parts.append("Left out, not to be read at every address: \(number(search.dropped, locale)).") }
         if search.gone > 0 { parts.append("Changed meanwhile: \(number(search.gone, locale)).") }
         return parts.joined(separator: " ")

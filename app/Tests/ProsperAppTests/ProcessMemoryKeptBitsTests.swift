@@ -201,12 +201,66 @@ final class ProcessMemoryKeptBitsTests: XCTestCase {
             (row.name, row.kind, row.place, row.show) = ("flag", .bits(start: start, length: length), .at(.address(0x10)), .binary)
             return row
         }
-        XCTAssertEqual(row(3, 2).content, KeptContent(name: "flag", data: KeptData(place: .address(0x10), kind: .bits(try bits(3, 2)))))
-        XCTAssertEqual(row(3, 2).marks, [])
+        XCTAssertEqual(row(3, 2).content.data, KeptData(place: .address(0x10), kind: .bits(try bits(3, 2))))
+        XCTAssertEqual(row(3, 2).marks, [.whichBits])
+        var nowhere = row(3, 2)
+        nowhere.place = .missing
+        XCTAssertEqual(nowhere.marks, [.noAddress], "there are no bits to look at")
         for (start, length) in [(nil, 2), (3, nil), (8, 1), (0, 0), (0, 65)] as [(Int?, Int?)] {
             XCTAssertNil(row(start, length).content.data)
             XCTAssertEqual(row(start, length).marks, [.bits])
         }
+    }
+
+    /// #3495: until the person has said which bits are meant.
+    private func foreign() throws -> KeptFile {
+        var list = ForeignList(), flag = ForeignRow(depth: 0), number = ForeignRow(depth: 0)
+        (flag.name, flag.kind, flag.place) = ("flag", .bits(start: 3, length: 2), .at(.address(0x10)))
+        (number.name, number.kind, number.place) = ("number", .number(.int32), .at(.address(0x20)))
+        list.rows = [flag, number]
+        return list.file()
+    }
+    private func asking(_ list: KeptList) -> [String] { list.shown.compactMap { list[$0.id] }.filter(\.asksWhichBits).map(\.name) }
+
+    func testForeignBitsAskToBeCheckedUntilSomeoneSaysWhichTheyAre() throws {
+        let words = "Check which bits are meant before you change them."
+        var list = KeptList()
+        let ids = try list.open(foreign())
+        let id = try XCTUnwrap(ids.first), number = try XCTUnwrap(ids.last), own = try XCTUnwrap(list.add([row("own", .bits(try bits(3, 2)), 0x30)]).first)
+        XCTAssertEqual(asking(list), ["flag"])
+        XCTAssertEqual([id, number, own].map { KeptWords.spoken($0, in: list, locale: english).contains(words) }, [true, false, false])
+        // Another name is no look at the bits.
+        try list.rename([id], to: "seen")
+        var again = KeptList()
+        try again.open(try KeptFile(reading: KeptFile(list).written()))
+        XCTAssertEqual(asking(again), ["seen"], "after saving and loading")
+        // The same bits, chosen by the person.
+        try list.setKind([id], .bits(try bits(3, 2)))
+        XCTAssertEqual(asking(list), [])
+        XCTAssertEqual(try KeptFile(reading: KeptFile(list).written()).lines.map(\.content.extra), [KeptExtra(), KeptExtra(), KeptExtra()])
+        _ = list.undo()
+        XCTAssertEqual(asking(list), ["seen"])
+        // By way of a number they are no longer those of the file.
+        try list.setKind([id], .int8)
+        try list.setKind([id], .bits(try bits(3, 2)))
+        XCTAssertEqual(asking(list), [])
+    }
+
+    func testAddedBitsAskOnlyWhenTheyAreTheirs() throws {
+        for (mine, choice, asks) in [((3, 2), .mine, false), ((3, 2), .theirs, false), ((0, 1), .mine, false), ((0, 1), .theirs, true)] as [((Int, Int), KeptMerge.Choice, Bool)] {
+            var list = KeptList()
+            try list.add([row("flag", .bits(try bits(mine.0, mine.1)), 0x10)])
+            try list.merge(try list.merged(with: try foreign()), choice)
+            XCTAssertEqual(asking(list), asks ? ["flag"] : [], "\(mine), \(choice)")
+            XCTAssertEqual(list.count, 2)
+        }
+        // One that asks already, and the other list has a number there.
+        var list = KeptList(), other = KeptList()
+        let id = try XCTUnwrap(list.open(foreign()).first)
+        try other.add([row("flag", .number(.int8), 0x10)])
+        try list.merge(try list.merged(with: KeptFile(other)), .theirs)
+        XCTAssertEqual(list[id]?.data?.kind, .number(.int8))
+        XCTAssertEqual(list[id]?.extra, KeptExtra())
     }
 
     // MARK: holding

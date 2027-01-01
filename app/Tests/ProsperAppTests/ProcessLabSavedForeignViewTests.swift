@@ -79,6 +79,20 @@ final class ProcessLabSavedForeignViewTests: XCTestCase {
         XCTAssertEqual(all(ProcessRowView.self, in: view).compactMap { $0.accessibilityLabel() }.first { $0.hasPrefix("Health") }, "Health, not chosen, level 2")
     }
 
+    /// #3495
+    func testBitsSayThatTheyAreToBeChecked() async throws {
+        _ = ThemeStore.shared
+        var list = Lists.list()
+        list.rows.insert(Lists.row("Flags", 0, .bits(start: 3, length: 2)), at: 0)
+        let (window, view, _) = await host(Lists.foreign(list))
+        defer { window.close() }
+        let pane = try XCTUnwrap(all(ProcessLabForeignRowsPane.self, in: view).first), words = "Check which bits are meant before you change them."
+        XCTAssertEqual(pane.content(0, .why), KeptCellContent(text: words, hint: words))
+        XCTAssertEqual(pane.content(0, .kind).text, "2 bits, from bit 3")
+        XCTAssertEqual(pane.content(2, .why).text, "", "a whole number")
+        XCTAssertTrue(all(KeptCell.self, in: view).contains { $0.label.stringValue == words && !$0.visibleRect.isEmpty }, "in sight")
+    }
+
     /// The text of a script is only text, and macOS is not asked about it.
     func testATextIsOnlyToLookAt() async throws {
         _ = ThemeStore.shared

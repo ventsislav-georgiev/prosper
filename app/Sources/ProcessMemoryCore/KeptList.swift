@@ -403,9 +403,13 @@ public struct KeptList: Sendable {
         try change(ids, .color) { $0.color = color }
     }
 
-    /// Groups among the chosen rows stay as they are. The value is forgotten until it is read as the new kind.
+    /// Groups among the chosen rows stay as they are. The value is forgotten until it is read as the new kind. Whoever chooses the
+    /// bits, the same ones too, has looked at them.
     public mutating func setKind(_ ids: Set<KeptID>, _ kind: KeptKind) throws(KeptRefusal) {
-        try change(ids, .kind, valuesOnly: true) { $0.data?.kind = kind }
+        try change(ids, .kind, valuesOnly: true) {
+            $0.asksWhichBits = false
+            $0.data?.kind = kind
+        }
     }
 
     public mutating func setKind(_ ids: Set<KeptID>, _ kind: ValueType) throws(KeptRefusal) { try setKind(ids, .number(kind)) }

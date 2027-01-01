@@ -566,6 +566,9 @@ enum KeptTableWords {
     /// #3434: behind the old value until the tool has answered.
     static let going = " \u{2192} \u{2026}", onItsWay = "Waiting for the answer of the program"
 
+    /// #3495: in front of bits that came from the list of another program, and how that ends.
+    static let check = "Check: ", saveBits = "Choose \(KeptBitsWindow.item) and Save when they are right."
+
     static func title(_ column: KeptColumn) -> String {
         switch column {
         case .name: "Name"
@@ -613,6 +616,8 @@ extension KeptTableModel {
             return KeptCellContent(text: clean(PlaceText.short(data.place)), hint: hint, isDim: isDim)
         case .kind:
             let kind = KeptWords.kind(data.kind, locale: locale)
+            // #3495: in the cell itself: a hint alone is not seen before a value is typed.
+            if row.asksWhichBits { return KeptCellContent(text: KeptTableWords.check + kind, hint: "\(kind)\n\(ForeignListWords.mark(.whichBits)) \(KeptTableWords.saveBits)", isDim: isDim) }
             return KeptCellContent(text: kind, hint: kind, isDim: isDim)
         case .value:
             var content = value(id, isDim: isDim)
@@ -622,6 +627,7 @@ extension KeptTableModel {
                 content.hint = KeptTableWords.onItsWay + "\n" + content.hint
             }
             if let note = list.note(of: id) { content.hint += "\n" + KeptWords.note(note) }
+            if row.asksWhichBits { content.hint += "\n" + ForeignListWords.mark(.whichBits) }
             return content
         }
     }

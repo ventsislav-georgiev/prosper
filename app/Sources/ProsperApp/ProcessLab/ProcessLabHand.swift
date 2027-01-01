@@ -116,13 +116,13 @@ final class ProcessLabHand {
     var held: Int { holds.values.filter { !$0.isOnItsWay }.count }
 
     /// #3477: what becomes of bytes written here from elsewhere; nil: no held value has one of them. One that may go up or down is put
-    /// back only when it went the other way.
+    /// back only when it went the other way, and of single bits only those.
     func heldWords(in range: ClosedRange<UInt64>) -> String? {
         let there = holds.values.filter { hold in
             hold.address <= range.upperBound && (hold.address >= range.lowerBound || range.lowerBound - hold.address < UInt64(hold.kind.size))
         }
         if there.isEmpty { return nil }
-        return there.contains { $0.way == .still } ? "The list holds a value there and puts it back." : "The list holds a value there and may put it back."
+        return there.contains { $0.way.way($0.kind) == .exactly } ? "The list holds a value there and puts it back." : "The list holds a value there and may put it back."
     }
 
     /// The program ended, was closed, or is another one. The tool lets go of all by itself.

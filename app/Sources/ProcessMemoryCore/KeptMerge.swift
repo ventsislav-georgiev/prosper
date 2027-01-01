@@ -68,6 +68,10 @@ public extension KeptList {
                 if let place = mine.data?.place { row.data?.place = place }
             }
             row.extra = both(mine.extra, meeting.extra)
+            // #3495: said of the bits that stay, by the one whose bits they are.
+            var theirs = KeptContent(data: row.data)
+            theirs.extra = meeting.extra
+            row.asksWhichBits = row.data?.kind == mine.data?.kind ? mine.asksWhichBits : theirs.asksWhichBits
             if row != mine { changed.append((meeting.row, row)) }
         }
         var frame = frame

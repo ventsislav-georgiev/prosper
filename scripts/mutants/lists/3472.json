@@ -15,7 +15,7 @@
      "old": "if search.isCut { parts.append", "new": "if search.isCut, search.seen < 0 { parts.append",
      "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testALimitEndsItAndIsTold"},
     {"name": "m5_a_pointer_counts_as_a_value", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
-     "old": "if lead.isLast { return }", "new": "if lead.isLast { return lead.asNumbers.forEach { keep($0) } }",
+     "old": "if lead.isLast { return }", "new": "if lead.isLast { return lead.asNumbers.forEach { keep($0, behind: lead.node.pointers.dropLast()) } }",
      "expect": "killed", "filter": "ProcessMemoryStructureWaysTests/testAPointerIsNoValue"},
     {"name": "m6_what_cannot_be_read_is_not_counted", "file": "app/Sources/ProcessMemoryCore/StructureWays.swift",
      "old": "else { return dropped += 1 }", "new": "else { return }",

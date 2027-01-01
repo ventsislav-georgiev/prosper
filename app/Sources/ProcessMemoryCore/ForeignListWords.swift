@@ -24,7 +24,7 @@ public enum ForeignListWords {
         return fault.line.map { "Line \(number($0)): \(why)" } ?? why
     }
 
-    /// At a row that comes without a value.
+    /// At a row that comes without a value, or with one that has to be looked at.
     public static func mark(_ mark: ForeignMark) -> String {
         switch mark {
         case .holdsScript: "Holds script, was not run."
@@ -39,6 +39,7 @@ public enum ForeignListWords {
         case .grouped: "Is several values in one."
         case .script: "Is a script, was not run."
         case .unknown: "Has a type that is not known here."
+        case .whichBits: "Check which bits are meant before you change them."
         }
     }
 
