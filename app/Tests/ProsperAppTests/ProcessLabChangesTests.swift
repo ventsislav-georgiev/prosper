@@ -129,7 +129,320 @@ final class ProcessLabChangesTests: XCTestCase {
         XCTAssertEqual(s.items.count, 1)
         let all = ProcessLabChanges(), old = LabSessionRig.bytes(1), new = LabSessionRig.bytes(2)
         all.wrote((0..<3).map { Self.write(UInt64($0) * 4, new, old) }, [.otherBytes(new), .notWritable(.nothingThere), .notConfirmed(now: new)], ProcessLabAct(.list), at: Date())
-        XCTAssertTrue(all.acts.isEmpty)
+        XCTAssertEqual(all.acts.flatMap(\.items).map(\.address), [8], "only what was not confirmed went to the memory, or may have")
+    }
+
+    // MARK: #3526: not confirmed
+
+    func testEachAnswerToAWriteIsListedOrNot() {
+        let old = LabSessionRig.bytes(1), new = LabSessionRig.bytes(2)
+        let answers: [(MemoryChanged, isConfirmed: Bool?)] = [(.written(old: old), true), (.notConfirmed(now: LabSessionRig.bytes(3)), false), (.notConfirmed(now: old), false), (.notConfirmed(now: nil), false), (.otherBytes(new), nil)]
+            + MemoryObstacle.allCases.map { (.notWritable($0), nil) }
+        for (answer, isConfirmed) in answers {
+            let all = ProcessLabChanges()
+            all.wrote([Self.write(8, new, old)], [answer], ProcessLabAct(.list), at: Date())
+            let items = all.acts.flatMap(\.items)
+            XCTAssertEqual(items.map(\.isConfirmed), isConfirmed.map { [$0] } ?? [], answer.sizes)
+            XCTAssertEqual(items.map(\.before), isConfirmed == nil ? [] : [old], answer.sizes)
+        }
+    }
+
+    func testAnUnconfirmedWriteIsMarkedAndSpoken() async {
+        let s = await stage(), ids = s.rig.rows([5, 6])
+        s.rig.unsure[0x1000] = LabSessionRig.bytes(7)
+        await change(s, ids.first, "10")
+        s.list.show(0..<1)
+        await s.rig.serve()
+        XCTAssertEqual([s.text(0, .before), s.text(0, .written), s.text(0, .now)], ["5", "\u{26A0}\u{FE0E} Not confirmed: 10", "7"])
+        XCTAssertEqual(s.list.text(0, .written).hint, "10\n" + ProcessLabChangesList.unsureHint)
+        XCTAssertEqual(s.list.text(0, .now).hint, "7\nNot the value you wrote")
+        XCTAssertTrue(s.list.spoken(0).contains(", Written Not confirmed: 10, "), s.list.spoken(0))
+        // One of two: the line of the act says it before it is opened.
+        s.rig.memory[0x1000] = LabSessionRig.bytes(5)
+        s.rig.kept.change(Set(ids), to: "11")
+        await s.rig.serve()
+        XCTAssertEqual(s.text(0, .written), "\u{26A0}\u{FE0E} 1 not confirmed")
+        XCTAssertTrue(s.list.spoken(0).contains("2 places, Written 1 not confirmed"), s.list.spoken(0))
+        s.list.open(0)
+        XCTAssertEqual(Set([s.text(1, .written), s.text(2, .written)]), ["\u{26A0}\u{FE0E} Not confirmed: 11", "11"])
+    }
+
+    func testAnUnconfirmedWriteIsPutBackOverWhatLiesThere() async {
+        for (now, after, note) in [(10, 5, "1 value put back."), (5, 5, "1 had its value from before already."), (7, 7, "1 was changed since by the program and left alone.")] as [(Int32, Int32, String)] {
+            let s = await stage(), ids = s.rig.rows([5])
+            s.rig.unsure[0x1000] = LabSessionRig.bytes(now)
+            await change(s, ids.first, "10")
+            s.rig.unsure = [:]
+            await s.back(0)
+            XCTAssertEqual(s.rig.memory[0x1000], LabSessionRig.bytes(after), note)
+            XCTAssertEqual(s.list.note, note)
+            guard now == 7 else { continue }
+            s.list.putBackAnyway()
+            await s.rig.serve()
+            XCTAssertEqual(s.rig.memory[0x1000], LabSessionRig.bytes(5), "the other button")
+        }
+    }
+
+    /// The Put Back itself is not confirmed: it says so, and is a line as well.
+    func testAPutBackThatIsNotConfirmed() async {
+        let s = await stage(), ids = s.rig.rows([5])
+        await change(s, ids.first, "10")
+        s.rig.unsure[0x1000] = .some(nil)
+        await s.back(0)
+        XCTAssertEqual(s.list.note, "1 was not put back. " + KeptWords.miss(.nothingThere))
+        XCTAssertEqual(s.items, [["5 10"], ["10 5"]])
+        XCTAssertEqual(s.changes.acts.last?.items.map(\.isConfirmed), [false])
+    }
+
+    func testTwoActsAtOnePlaceTheFirstNotConfirmed() async {
+        let s = await stage(), ids = s.rig.rows([5])
+        s.rig.unsure[0x1000] = LabSessionRig.bytes(7)
+        await change(s, ids.first, "10")
+        s.rig.unsure = [:]
+        await change(s, ids.first, "20")
+        XCTAssertEqual(s.items, [["5 10"], ["7 20"]])
+        await s.back(0, 1)
+        XCTAssertEqual(s.rig.memory[0x1000], LabSessionRig.bytes(5), "the oldest value")
+        XCTAssertEqual(s.list.note, "1 value put back.")
+    }
+
+    func testWithoutTheBytesFromBeforeThereIsNoWayBack() async {
+        let s = await stage()
+        s.changes.wrote([ProcessLabWrite(change: MemoryChange(address: 8, new: [1, 2], expected: []), kind: .number(.int16), show: .usual)], [.notConfirmed(now: nil)], ProcessLabAct(.list), at: Date())
+        XCTAssertEqual(s.text(0, .before), "Unknown")
+        XCTAssertEqual(s.list.whyNotChosen, "Select a change")
+        s.choose(0)
+        XCTAssertEqual(s.list.whyNotChosen, ProcessLabChangesList.whyUnknown)
+        s.list.putBack()
+        await s.rig.serve()
+        XCTAssertTrue(s.rig.changes.isEmpty)
+    }
+
+    // MARK: #3526: what the filter hides
+
+    /// One act at so many places; the first of them have a name.
+    private func places(_ s: Stage, _ count: Int, named: Int) async -> [UInt64] {
+        let all = (0..<count).map { UInt64(0x9000 + $0 * 4) }
+        for (n, place) in all.enumerated() {
+            s.rig.memory[place] = LabSessionRig.bytes(1)
+            if n < named { s.names.all[place] = "gold" }
+        }
+        s.rig.hand.change(results: all, .int32, isHex: false, to: "2")
+        await s.rig.serve()
+        return all
+    }
+    private func back(_ s: Stage, _ all: [UInt64]) -> Int { all.count { s.rig.memory[$0] == LabSessionRig.bytes(1) } }
+
+    func testHiddenPlacesOfAnActAreAskedFor() async {
+        let s = await stage(), all = await places(s, 12, named: 3)
+        s.list.filter = "gold"
+        s.choose(0)
+        s.list.putBack()
+        await s.rig.serve()
+        XCTAssertEqual(s.list.question, "Put back all 12 places of this change? The filter shows 3.")
+        XCTAssertEqual([s.list.asked?.shown, s.list.asked?.all], ["Only the 3 Shown", "All 12"])
+        XCTAssertEqual(back(s, all), 0, "nothing before the answer")
+        s.list.answer(false)
+        await s.rig.serve()
+        XCTAssertNil(s.list.question)
+        XCTAssertEqual(back(s, all), 0)
+        s.list.putBack()
+        s.list.answer(true, onlyShown: true)
+        await s.rig.serve()
+        XCTAssertEqual(back(s, all), 3)
+        XCTAssertEqual(back(s, Array(all.prefix(3))), 3, "those that were seen")
+        XCTAssertEqual(s.list.note, "3 values put back.")
+        s.list.chosen = Set(s.list.rows.suffix(1).map(\.id))
+        s.list.putBack()
+        s.list.answer(true)
+        await s.rig.serve()
+        XCTAssertEqual(back(s, all), 12)
+    }
+
+    func testNothingIsAskedWhenNothingIsHidden() async {
+        for (filter, named) in [("", 1), ("gold", 4), ("2", 0)] {
+            let s = await stage(), all = await places(s, 4, named: named)
+            s.list.filter = filter
+            await s.back(0)
+            XCTAssertNil(s.list.question, filter)
+            XCTAssertEqual(back(s, all), 4, filter)
+        }
+        // All hidden: the row goes, and with it the choice.
+        let s = await stage(), all = await places(s, 4, named: 0)
+        s.choose(0)
+        s.list.filter = "gold"
+        XCTAssertTrue(s.list.chosen.isEmpty)
+        s.list.putBack()
+        await s.rig.serve()
+        XCTAssertNil(s.list.question)
+        XCTAssertEqual(back(s, all), 0)
+    }
+
+    /// It asked about what was hidden and chosen then: with another filter, another choice or another change it goes away.
+    func testTheQuestionGoesWithWhatItAskedAbout() async {
+        let s = await stage(), all = await places(s, 4, named: 1), ids = s.rig.rows([5])
+        await change(s, ids.first, "2")
+        func ask() {
+            s.list.filter = "gold"
+            s.choose(0)
+            s.list.putBack()
+            XCTAssertNotNil(s.list.question)
+        }
+        for what in ["filter", "choice", "change"] {
+            ask()
+            switch what {
+            case "filter": s.list.filter = "gol"
+            case "choice": s.list.chosen = []
+            default: await change(s, ids.first, "3")
+            }
+            XCTAssertNil(s.list.question, what)
+            s.list.answer(true)
+            await s.rig.serve()
+            XCTAssertEqual(back(s, all), 0, what)
+        }
+    }
+
+    func testHiddenHeldValuesAreAskedFor() async {
+        let s = await stage(), ids = s.rig.rows([5, 6, 7])
+        s.names.all[0x1000] = "gold"
+        s.rig.kept.hold(Set(ids), .still)
+        await s.rig.serve()
+        s.list.filter = "gold"
+        s.choose(0)
+        s.list.putBack()
+        XCTAssertEqual(s.list.question, "Let all 3 held values of this change go? The filter shows 1.")
+        s.list.answer(true, onlyShown: true)
+        await s.rig.serve()
+        XCTAssertEqual(s.rig.held.values.map(\.address).sorted(), [0x1004, 0x1008])
+    }
+
+    /// What was left alone is hidden by a filter that came after it.
+    func testPutBackAnywayAsksForHiddenOnesToo() async {
+        let s = await stage(), all = await places(s, 3, named: 1)
+        for place in all { s.rig.memory[place] = LabSessionRig.bytes(9) }
+        await s.back(0)
+        XCTAssertEqual(s.list.left.count, 3)
+        s.list.filter = "gold"
+        s.list.putBackAnyway()
+        await s.rig.serve()
+        XCTAssertEqual(s.list.question, "Write all 3 values from before over those that are there now? The filter shows 1.")
+        XCTAssertEqual(back(s, all), 0)
+        s.list.answer(true, onlyShown: true)
+        await s.rig.serve()
+        XCTAssertEqual(all.map { s.rig.memory[$0] }, [LabSessionRig.bytes(1), LabSessionRig.bytes(9), LabSessionRig.bytes(9)])
+    }
+
+    // MARK: #3526: which library was there
+
+    private static func library(_ build: UInt8, _ start: UInt64 = 0x9000) -> ProcessLabGround {
+        .library(.build(UUID(uuid: (build, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))), start: start)
+    }
+
+    func testAPlaceWhereAnotherLibraryLiesNowIsLeftAlone() async {
+        let one = Self.library(1), cases: [(ProcessLabGround, ProcessLabGround, back: Bool, anyway: Bool)] = [
+            (one, one, true, true), (.none, .none, true, true), (one, Self.library(2), false, false), (one, Self.library(1, 0x8000), false, false), (one, .none, false, false), (.none, one, false, false),
+            // By the bytes alone, so not where nobody looks at them.
+            (.unknown, one, true, false), (one, .unknown, true, false)]
+        for (n, (then, now, back, anyway)) in cases.enumerated() {
+            for isAnyway in [false, true] {
+                let s = await stage()
+                s.rig.session.groundOf = { _ in { $0 == 0x9000 ? then : .none } }
+                let all = await places(s, 2, named: 0), what = "\(n) \(isAnyway)"
+                XCTAssertEqual(s.changes.acts.first?.items.map(\.ground), [then, .none], what)
+                if isAnyway {
+                    for place in all { s.rig.memory[place] = LabSessionRig.bytes(9) }
+                    await s.back(0)
+                    XCTAssertEqual(s.list.left.count, 2, what)
+                }
+                s.rig.session.groundOf = { _ in { $0 == 0x9000 ? now : .none } }
+                if isAnyway { s.list.putBackAnyway() } else { s.choose(0); s.list.putBack() }
+                await s.rig.serve()
+                let goes = isAnyway ? anyway : back
+                XCTAssertEqual(all.map { s.rig.memory[$0] == LabSessionRig.bytes(1) }, [goes, true], what + ": the other one goes on")
+                XCTAssertEqual(s.list.note, goes ? "2 values put back." : "1 value put back. 1 was left alone: what is loaded at its address now is not what was there when you wrote it.", what)
+                XCTAssertTrue(s.list.left.isEmpty, what + ": no button writes there")
+            }
+        }
+    }
+
+    /// Two libraries after one another at one address: the value from before the first is not that of the second.
+    func testPlacesOfTwoLibrariesAreNotJoined() {
+        let all = ProcessLabChanges()
+        for (n, old) in ([1, 7] as [UInt8]).enumerated() { all.wrote([Self.write(0x9000, [2], [old])], [.written(old: [old])], ProcessLabAct(.list), at: Date(), on: { _ in Self.library(UInt8(n)) }) }
+        let places = ProcessLabBack.places(all.acts.flatMap(\.items))
+        XCTAssertEqual(places.count, 2)
+        XCTAssertEqual(places.first { $0.ground == Self.library(1) }?.before, [7])
+    }
+
+    func testTheGroundComesFromTheListOfNow() async {
+        func module(_ id: UInt8, _ slide: UInt64 = 0) -> NamesRig.Module { .init(path: "/Applications/Shop.app/shop", slide: slide, isMain: true, id: id) }
+        let rig = NamesRig([module(1)]), names = rig.names(), place = ImageMaker.data + 8
+        let before = await ProcessLabGround.live(names)(place)
+        guard case .library(.build, start: ImageMaker.base) = before else { return XCTFail("no library") }
+        let same = await ProcessLabGround.live(names)
+        XCTAssertEqual(same(place), before)
+        XCTAssertEqual(same(8), .none)
+        rig.load([module(2)])
+        let other = await ProcessLabGround.live(names)(place)
+        XCTAssertNotEqual(other, before, "another build")
+        XCTAssertNotEqual(other, .unknown)
+        rig.set(fault: .unreadable)
+        let broken = await ProcessLabGround.live(names)(place), closed = await ProcessLabGround.live(nil)(place)
+        XCTAssertEqual([broken, closed], [.unknown, .unknown], "the list of before counts for nothing")
+    }
+
+    /// The program goes while its libraries are asked for: the next one gets no line of it.
+    func testAWriteWhoseProgramWentMeanwhileIsNotListed() async {
+        let s = await stage(), ids = s.rig.rows([5])
+        s.rig.session.groundOf = { session in
+            session.changes.forget()
+            return { _ in .none }
+        }
+        await change(s, ids.first, "10")
+        XCTAssertEqual(s.rig.changes.count, 1)
+        XCTAssertTrue(s.changes.acts.isEmpty)
+    }
+
+    func testTheLabAsksForTheLibraries() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/ProcessLab/ProcessLabWindow.swift")
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("session.groundOf = { await ProcessLabGround.live($0.names) }"))
+    }
+
+    // MARK: #3526: many places and a filter
+
+    private func sifted(_ s: Stage) async { for _ in 0..<1_000_000 where s.list.isSifting { await Task.yield() } }
+
+    func testALongFilterKeepsTheRowsUntilItIsDoneAndOnlyTheLastOneCounts() async {
+        let s = await stage(), all = await places(s, 9, named: 2), ids = s.rig.rows([5])
+        await change(s, ids.first, "77")
+        s.list.mostAtOnce = 3
+        s.choose(1)
+        s.list.filter = "77"
+        XCTAssertTrue(s.list.isSifting)
+        XCTAssertEqual(s.list.rows.count, 2, "those of before")
+        XCTAssertEqual(s.list.whyNotChosen, ProcessLabChangesList.filtering)
+        s.list.putBack()
+        s.list.filter = "gold"
+        await sifted(s)
+        XCTAssertEqual(s.list.rows.count, 1, "the first filter would have the other one")
+        XCTAssertEqual(s.text(0, .address), "\u{25B8} 9 places")
+        XCTAssertEqual(back(s, all), 0)
+        s.list.putBack()
+        XCTAssertEqual(s.list.question, "Put back all 9 places of this change? The filter shows 2.")
+        // One more comes: only that one is looked at.
+        s.names.all[0x1000] = "gold"
+        await change(s, ids.first, "78")
+        await sifted(s)
+        XCTAssertEqual(s.list.rows.count, 2)
+        s.list.open(1)
+        XCTAssertEqual(s.list.rows.count, 4)
+        s.list.filter = ""
+        XCTAssertFalse(s.list.isSifting)
+        XCTAssertEqual(s.list.rows.count, 12)
+        s.list.filter = "gold"
+        s.changes.forget()
+        XCTAssertFalse(s.list.isSifting)
+        XCTAssertTrue(s.list.rows.isEmpty)
     }
 
     func testManyPlacesOfOneActAreOneLineThatOpens() async {
@@ -224,6 +537,22 @@ final class ProcessLabChangesTests: XCTestCase {
         XCTAssertNotNil(all.acts.first?.items.first?.hold?.until)
     }
 
+    /// #3526
+    func testAHeldValueSaysAtHowManyAddressesItWas() async {
+        let s = await stage()
+        func hold(_ number: UInt32, at address: UInt64) {
+            if number > 1 { s.changes.letGo([number - 1], at: Date()) }
+            s.changes.holds([ProcessLabHeld(hold: MemoryHold(id: number, address: address, bytes: [1], way: .exactly), kind: .number(.uint8), show: .usual, way: .still, was: number > 1 ? number - 1 : nil)], ProcessLabAct(.list), at: Date())
+        }
+        let words = [nil, nil, "Held at 2 addresses, one after the other", "Held at 2 addresses, one after the other", "Held at 3 addresses, one after the other"]
+        for (n, address) in ([0x10, 0x10, 0x20, 0x20, 0x30] as [UInt64]).enumerated() {
+            hold(UInt32(n + 1), at: address)
+            XCTAssertEqual(s.changes.acts.count, 1)
+            XCTAssertEqual(s.list.text(0, .address).hint, (["0x" + PlaceText.hex(address), words[n]] as [String?]).compactMap { $0 }.joined(separator: "\n"))
+            XCTAssertEqual(s.list.spoken(0).contains(" addresses, one after the other"), words[n] != nil)
+        }
+    }
+
     // MARK: how much is held
 
     func testTheOldestGoFirst() {
@@ -256,6 +585,10 @@ final class ProcessLabChangesTests: XCTestCase {
         let s = await stage()
         for n in 0..<1_001 { s.changes.wrote([Self.write(UInt64(n), [2], [1])], [.written(old: [1])], ProcessLabAct(.list), at: Date()) }
         XCTAssertEqual(s.list.sum, "1,000 changes. Older changes are no longer listed.")
+        // #3526: what was there before the first change is not known of every place any more.
+        s.list.askForAll()
+        XCTAssertEqual(s.list.question, "Put 1,000 values back to what they were before the oldest changes of them that are still listed?")
+        s.list.answer(false)
     }
 
     // MARK: the way back
@@ -506,6 +839,19 @@ final class ProcessLabChangesTests: XCTestCase {
         XCTAssertTrue(s.list.question?.hasSuffix("those that the filter hides.") == true)
     }
 
+    /// #3526: it was nearly through, and past the places that fit the next one.
+    func testAnOlderFilterThatWasHalfDoneCountsForNothing() async {
+        let s = await stage(), all = await places(s, 20, named: 0)
+        s.names.all[all[9]] = "gold"
+        s.list.mostAtOnce = 1
+        s.list.filter = "zzz"
+        for _ in 0..<16 { await Task.yield() }
+        XCTAssertTrue(s.list.isSifting)
+        s.list.filter = "gold"
+        await sifted(s)
+        XCTAssertEqual(s.list.rows.count, 1)
+    }
+
     func testWrittenOutItSaysSizesOnly() {
         let all = ProcessLabChanges()
         all.wrote([Self.write(0xABCDE, [201, 202], [203, 204])], [.written(old: [203, 204])], ProcessLabAct(.list), at: Date())
@@ -662,6 +1008,18 @@ final class ProcessLabChangesTests: XCTestCase {
             try await take("3-held")
             s.list.askForAll()
             try await take("4-question")
+            s.list.answer(false)
+            // #3526
+            s.rig.unsure = [0x1000: LabSessionRig.bytes(3), 0x1008: nil]
+            s.rig.kept.change(Set(ids.prefix(3)), to: "40")
+            await s.rig.serve()
+            if let id = ids.first { await change(s, id, "41") }
+            s.list.open(1)
+            try await take("5-not-confirmed")
+            s.list.filter = "health"
+            s.choose(1)
+            s.list.putBack()
+            try await take("6-hidden")
         }
     }
 }

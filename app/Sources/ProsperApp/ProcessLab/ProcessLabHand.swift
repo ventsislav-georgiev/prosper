@@ -535,7 +535,13 @@ final class ProcessLabHand {
     private func putBack(_ places: [ProcessLabBack], _ anyway: Bool, _ report: inout ProcessLabBackReport) async {
         let mine = turn, act = ProcessLabAct(.undo)
         func miss(_ count: Int, _ why: KeptMiss) { (report.missed, report.why) = (report.missed + count, report.why ?? why) }
-        for part in Self.parts(places) {
+        for all in Self.parts(places) {
+            // #3526: each part anew, as near before its writes as its values.
+            let ground = await session.ground()
+            guard turn == mine else { return }
+            let part = all.filter { $0.ground.allows(ground($0.address), anyway: anyway) }
+            report.elsewhere += all.count - part.count
+            if part.isEmpty { continue }
             guard let values = await session.values(part.map { MemorySpot(address: $0.address, count: $0.written.count) }), turn == mine else { return }
             var todo = Array(zip(part, values)), round = 0
             while !todo.isEmpty {

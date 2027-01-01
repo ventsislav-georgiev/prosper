@@ -3,10 +3,10 @@
   "filter": "ProcessLabChangesTests",
   "mutants": [
     {"name": "m1_a_hotkey_that_puts_back_is_not_recorded", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabSession.swift",
-     "old": "            changes.wrote(list, all, act, at: now())\n", "new": "            if act.from != .hotkey { changes.wrote(list, all, act, at: now()) }\n",
+     "old": "            changes.wrote(list, all, act, at: time, on: ground)\n", "new": "            if act.from != .hotkey { changes.wrote(list, all, act, at: time, on: ground) }\n",
      "expect": "killed", "filter": "ProcessLabChangesTests/testEachWayOfWritingIsOneLineThatSaysWhereItCameFrom"},
     {"name": "m2_a_refused_write_is_recorded", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
-     "old": "guard case .written(let old) = answer else { return nil }", "new": "let old: [UInt8] = if case .written(let old) = answer { old } else { write.change.expected }",
+     "old": "case .otherBytes, .notWritable: return nil", "new": "case .otherBytes, .notWritable: return item(change.address, change.expected, change.new, write.kind, write.show)",
      "expect": "killed", "filter": "ProcessLabChangesTests/testOnlyWhatWasReallyWrittenIsListed"},
     {"name": "m3_each_hold_of_the_same_value_is_a_line", "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabChanges.swift",
      "old": "            if let was = row.was, goesOn(was, row, hold) { continue }\n", "new": "",

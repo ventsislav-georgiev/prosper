@@ -137,17 +137,20 @@ struct ProcessLabChangesView: View {
 
     private var bottom: some View {
         HStack(spacing: sz(8)) {
-            if let question = list.question {
-                words(question)
+            if let asked = list.asked {
+                words(asked.text)
                 ProcessButton(title: "Cancel") { [weak list] in list?.answer(false) }.help("Changes nothing")
-                ProcessButton(title: Self.all, isMarked: true) { [weak list] in list?.answer(true) }.help("Writes them now")
+                if let shown = asked.shown {
+                    ProcessButton(title: shown) { [weak list] in list?.answer(true, onlyShown: true) }.help("Leaves those that the filter hides as they are")
+                }
+                ProcessButton(title: asked.all, isMarked: true) { [weak list] in list?.answer(true) }.help("Writes them now")
             } else {
                 words(list.note ?? (list.acts.isEmpty ? " " : list.sum))
                 if !list.left.isEmpty {
-                    ProcessButton(title: Self.anyway, isOn: list.whyNot == nil) { [weak list] in list?.putBackAnyway() }.help("Writes the values from before over those that are there now")
+                    ProcessButton(title: Self.anyway, isOn: list.whyNot == nil && !list.isSifting) { [weak list] in list?.putBackAnyway() }.help("Writes the values from before over those that are there now")
                 }
-                ProcessButton(title: Self.putBack, isOn: list.whyNot == nil && !list.chosen.isEmpty) { [weak list] in list?.putBack() }
-                    .help(list.whyNot ?? (list.chosen.isEmpty ? "Select a change" : Self.putBackHint))
+                ProcessButton(title: Self.putBack, isOn: list.whyNotChosen == nil) { [weak list] in list?.putBack() }
+                    .help(list.whyNotChosen ?? Self.putBackHint)
                 ProcessButton(title: Self.all + "\u{2026}", isOn: list.whyNot == nil && !list.acts.isEmpty) { [weak list] in list?.askForAll() }
                     .help(list.whyNot ?? "Asks first, and says how many they are")
             }

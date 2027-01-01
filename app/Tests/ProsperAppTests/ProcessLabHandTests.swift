@@ -13,6 +13,8 @@ final class LabHandRig {
     private(set) var changes: [[MemoryChange]] = [], holds: [[MemoryHold]] = [], letGo: [[UInt32]] = []
     /// The answer to the next questions for a change or a hold.
     var refusal: MemoryNo?
+    /// #3526: written, but these lie there at once; nil: nothing can be read there any more. As MachWriter.writeHeld answers.
+    var unsure: [UInt64: [UInt8]?] = [:]
     var ofResults: String?
     var session: ProcessLabSession { lab.session }
 
@@ -78,6 +80,10 @@ final class LabHandRig {
                 if let why = obstacles[change.address] { return .notWritable(why) }
                 guard let now = memory[change.address] else { return .notWritable(.nothingThere) }
                 guard now == change.expected else { return .otherBytes(now) }
+                if let after = unsure[change.address] {
+                    memory[change.address] = after
+                    return .notConfirmed(now: after)
+                }
                 memory[change.address] = change.new
                 return .written(old: now)
             }))

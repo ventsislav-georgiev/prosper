@@ -61,7 +61,9 @@ final class ProcessLabWindow {
     private static var recents: [ProcessLabRecent] = []
     private static let declined = ProcessLabDeclined()      // #3511
     static func liveModel() -> ProcessLabModel {
-        ProcessLabModel(session: ProcessLabSession(make: ProcessLabToolCalls.maker()),
+        let session = ProcessLabSession(make: ProcessLabToolCalls.maker())
+        session.groundOf = { await ProcessLabGround.live($0.names) }      // #3526
+        return ProcessLabModel(session: session,
                         picker: ProcessLabPicker(recents: ProcessLabRecents(load: { recents }, save: { recents = $0 }), declined: declined),
                         keptHeight: Preferences.processLabKeptHeight, keepHeight: { Preferences.processLabKeptHeight = $0 },
                         saved: .live(), keys: .live)

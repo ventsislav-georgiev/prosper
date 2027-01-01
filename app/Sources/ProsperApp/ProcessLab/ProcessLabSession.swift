@@ -383,7 +383,11 @@ final class ProcessLabSession: ObservableObject {
         guard changing == .yes else { return .failure(.onlyReading) }
         switch await reply(.change(list.map(\.change))) {
         case .success(.changed(let all))? where all.count == list.count:
-            changes.wrote(list, all, act, at: now())
+            let time = now(), mine = changes.program
+            // #3526: asked after the write, so that nothing comes between it and the look at where it goes.
+            let ground = await ground()
+            guard mine == changes.program else { return nil }
+            changes.wrote(list, all, act, at: time, on: ground)
             return .success(all)
         case .failure(let no)? where no != .over: return .failure(no)
         case .success?:
@@ -391,6 +395,13 @@ final class ProcessLabSession: ObservableObject {
             return nil
         default: return nil
         }
+    }
+
+    /// #3526: what is loaded where, asked of the program. Set by the window of the lab; nil: nothing is asked, and no address is in a library.
+    var groundOf: (@MainActor (ProcessLabSession) async -> ProcessLabGround.Map)?
+    func ground() async -> ProcessLabGround.Map {
+        guard let groundOf else { return { _ in .none } }
+        return await groundOf(self)
     }
 
     /// All of them, or none.

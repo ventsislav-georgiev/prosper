@@ -38,8 +38,20 @@ final class ProcessLabChangesList: ObservableObject {
         let act: Int, item: Int?
         let isInside: Bool
     }
+    /// #3526: what is asked before values are put back, and the places it asked about: its answer means these, whatever comes later.
+    struct Question {
+        fileprivate struct Way { var places: [ProcessLabBack] = [], held: Set<UInt32> = [], anyway = false }
+        let text: String
+        /// The buttons. `shown` nil: there is no such choice.
+        let all: String, shown: String?
+        fileprivate let every: Way, some: Way, isOfChosen: Bool
+    }
+    static let unsure = "\u{26A0}\u{FE0E} ", unknown = "Unknown"
+    static let unsureHint = "It was written, but when it was read again something else was there, or it could not be read."
+    static let whyUnknown = "What was there before is not known."
     static let empty = "You changed nothing in this program yet."
     static let noMatch = "No change has these words."
+    static let filtering = "The changes are being filtered."
     static let dropped = "Older changes are no longer listed."
     /// Of a long value only this much is shown.
     static let mostShown = 256
@@ -51,12 +63,14 @@ final class ProcessLabChangesList: ObservableObject {
     @Published private(set) var rowsTurn = 0
     /// Goes up when only their texts are.
     @Published private(set) var textTurn = 0
-    @Published var filter = "" { didSet { if filter != oldValue { arrange() } } }
+    @Published var filter = "" { didSet { if filter != oldValue { filterChanged() } } }
     @Published private(set) var note: String?
     @Published private(set) var isBusy = false
-    /// Before all of them are put back: how many places that are.
-    @Published private(set) var question: String?
-    @Published var chosen: Set<Row.ID> = []
+    /// Before all of them are put back, or some that the filter hides: how many places that are. It goes when the filter, the changes or the
+    /// chosen rows it asks about are others.
+    @Published private(set) var asked: Question?
+    var question: String? { asked?.text }
+    @Published var chosen: Set<Row.ID> = [] { didSet { if chosen != oldValue, asked?.isOfChosen == true { asked = nil } } }
     /// Those that the last Put Back left alone.
     private(set) var left: [ProcessLabBack] = []
     /// Option is down.
@@ -67,6 +81,15 @@ final class ProcessLabChangesList: ObservableObject {
     let session: ProcessLabSession, locale: Locale
     private weak var hand: ProcessLabHand?
     private let clock: ProcessLabClock, place: (UInt64) -> String, name: (UInt64) -> String?
+    /// The words of the filter.
+    private var sought: [String] = []
+    /// #3526: with a filter so many places are looked at in one go. More of them go part by part, with everything else of the app in
+    /// between: 16 MB of changes are 262,144 places, and each makes five texts. The rows stay those of before until all are done.
+    var mostAtOnce = 100
+    @Published private(set) var isSifting = false
+    private var sifting: Task<Void, Never>?
+    /// Of the items up to this number: those that fit, and the last of them in each act. Items go only from the front of an act.
+    private var siftedTo = 0, fitting: Set<Int> = [], lastFitting: [Int: Int] = [:]
     private var opened: Set<Int> = [], now: [Int: [UInt8]?] = [:], seen: Range<Int> = 0..<0
     private var ticker: AnyObject?, isReading = false, isDue = false, isStale = true, program: Int
     private var watches: Set<AnyCancellable> = []
@@ -86,6 +109,7 @@ final class ProcessLabChangesList: ObservableObject {
 
     func close() {
         isVisible = false
+        forgetSifted()
         watches = []
     }
 
@@ -94,10 +118,11 @@ final class ProcessLabChangesList: ObservableObject {
     private func hear() {
         if program != session.changes.program {
             program = session.changes.program
-            (left, opened, now, note, question, isBusy, chosen) = ([], [], [:], nil, nil, false, [])
+            forgetSifted()
+            (left, opened, now, note, asked, isBusy, chosen) = ([], [], [:], nil, nil, false, [])
         }
         // Its number may be another one by now.
-        if question != nil { question = nil }
+        if asked != nil { asked = nil }
         isStale = true
         if isVisible { arrange() }
     }
@@ -107,14 +132,57 @@ final class ProcessLabChangesList: ObservableObject {
         beat()
     }
 
+    private func filterChanged() {
+        (asked, sought) = (nil, filter.split(whereSeparator: \.isWhitespace).map(String.init))
+        forgetSifted()
+        arrange()
+    }
+
+    private func forgetSifted() {
+        sifting?.cancel()
+        (sifting, siftedTo, fitting, lastFitting) = (nil, 0, [], [:])
+        if isSifting { isSifting = false }
+    }
+
+    /// false: that takes longer, and the rows are made when it is done.
+    private func isSifted(_ acts: [ProcessLabChanges.Act]) -> Bool {
+        if sought.isEmpty || acts.reduce(0, { $0 + $1.items.count }) <= mostAtOnce { return true }
+        let to = acts.compactMap { $0.items.last?.id }.max() ?? 0
+        if to <= siftedTo { return true }
+        let from = siftedTo, part = max(mostAtOnce, 1)
+        if !isSifting { isSifting = true }
+        sifting = Task { [weak self] in
+            var count = 0
+            for act in acts {
+                for item in act.items.reversed() {
+                    if item.id <= from { break }
+                    guard !Task.isCancelled, let self else { return }
+                    if matches(item) {
+                        fitting.insert(item.id)
+                        lastFitting[act.id] = max(lastFitting[act.id] ?? 0, item.id)
+                    }
+                    count += 1
+                    if count % part == 0 { await Task.yield() }
+                }
+            }
+            guard !Task.isCancelled, let self else { return }
+            (sifting, siftedTo) = (nil, to)
+            arrange()
+        }
+        return false
+    }
+
     private func arrange() {
+        // What comes meanwhile is looked at after it.
+        guard sifting == nil else { return }
+        let all = session.changes.acts
+        guard isSifted(all) else { return }
+        if isSifting { isSifting = false }
         isStale = false
-        acts = session.changes.acts
-        let words = filter.split(whereSeparator: \.isWhitespace).map(String.init)
+        acts = all
         var new: [Row] = []
         for at in acts.indices.reversed() {
             let items = acts[at].items
-            func fits(_ item: ProcessLabChanges.Item) -> Bool { words.isEmpty || has(item, words) }
             if items.count == 1, let item = items.first {
                 if fits(item) { new.append(Row(id: .item(item.id), act: at, item: 0, isInside: false)) }
             } else if opened.contains(acts[at].id) {
@@ -122,7 +190,7 @@ final class ProcessLabChangesList: ObservableObject {
                 guard !inside.isEmpty else { continue }
                 new.append(Row(id: .act(acts[at].id), act: at, item: nil, isInside: false))
                 for place in inside { new.append(Row(id: .item(items[place].id), act: at, item: place, isInside: true)) }
-            } else if items.contains(where: fits) {
+            } else if fits(acts[at]) {
                 new.append(Row(id: .act(acts[at].id), act: at, item: nil, isInside: false))
             }
         }
@@ -136,10 +204,21 @@ final class ProcessLabChangesList: ObservableObject {
         }
     }
 
-    /// Each word in its address, its name or one of its values.
-    private func has(_ item: ProcessLabChanges.Item, _ words: [String]) -> Bool {
+    /// Each word of the filter in its address, its name or one of its values.
+    private func fits(_ item: ProcessLabChanges.Item) -> Bool {
+        if sought.isEmpty { return true }
+        // A held value can be at another address by now.
+        let isHeld = item.hold.map { $0.until == nil } ?? false
+        return item.id <= siftedTo && !isHeld ? fitting.contains(item.id) : matches(item)
+    }
+    private func fits(_ act: ProcessLabChanges.Act) -> Bool {
+        // Values are held by acts of their own, of 100 at most.
+        guard let last = act.items.last, last.id <= siftedTo, last.hold == nil, let first = act.items.first else { return act.items.contains(where: fits) }
+        return lastFitting[act.id].map { $0 >= first.id } ?? false
+    }
+    private func matches(_ item: ProcessLabChanges.Item) -> Bool {
         let texts = ["0x" + PlaceText.hex(item.address), place(item.address), name(item.address) ?? "", value(item.before, item), value(item.written, item)]
-        return words.allSatisfy { word in texts.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil } }
+        return sought.allSatisfy { word in texts.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil } }
     }
 
     private func item(_ row: Row) -> ProcessLabChanges.Item? {
@@ -159,6 +238,7 @@ final class ProcessLabChangesList: ObservableObject {
     /// In place of the rows; nil: there are some.
     var instead: String? {
         if !rows.isEmpty { return nil }
+        if isSifting { return Self.filtering }
         if !acts.isEmpty { return Self.noMatch }
         return session.changes.goneWords(locale) ?? (session.state == .open ? Self.empty : ProcessLabView.none)
     }
@@ -179,16 +259,19 @@ final class ProcessLabChangesList: ObservableObject {
         case .address:
             guard let item else { return .init(text: "\(opened.contains(act.id) ? "\u{25BE}" : "\u{25B8}") \(number(act.items.count)) places", hint: "Double-click or Return shows each of them") }
             let hex = "0x" + PlaceText.hex(item.address), own = name(item.address), text = own ?? place(item.address)
-            return .init(text: (row.isInside ? "    " : "") + text, hint: text == hex ? hex : "\(text)\n\(hex)")
-        case .before: return .init(text: item.map { $0.hold == nil ? value($0.before, $0) : "" } ?? "")
+            return .init(text: (row.isInside ? "    " : "") + text, hint: (text == hex ? hex : "\(text)\n\(hex)") + (wandered(item).map { "\n" + $0 } ?? ""))
+        case .before: return .init(text: item.map { $0.hold != nil ? "" : $0.isKnown ? value($0.before, $0) : Self.unknown } ?? "")
         case .written:
             guard let item else {
+                let unsure = act.items.count { !$0.isConfirmed }
+                if unsure > 0 { return .init(text: "\(Self.unsure)\(number(unsure)) not confirmed", hint: "Double-click or Return shows each of them") }
                 let held = act.items.compactMap(\.hold)
                 guard !held.isEmpty else { return .init(text: "") }
                 // Of many, until the last of them was let go.
                 return .init(text: words(act.time, held.contains { $0.until == nil } ? nil : held.compactMap(\.until).max()))
             }
             let value = self.value(item.written, item)
+            guard item.isConfirmed else { return .init(text: "\(Self.unsure)Not confirmed: \(value)", hint: "\(value)\n\(Self.unsureHint)") }
             guard let hold = item.hold else { return .init(text: value) }
             return .init(text: words(act.time, hold.until) + " at " + value + (hold.way == .still ? "" : hold.way == .up ? ", may go up" : ", may go down"))
         case .now:
@@ -196,8 +279,14 @@ final class ProcessLabChangesList: ObservableObject {
             guard let now else { return .init(text: ProcessLabHit.unreadable, isDim: true) }
             // Of bits only its own: the program goes on with their neighbors.
             let isOther = item.hold == nil && item.kind.own(now) != item.kind.own(Array(item.written.prefix(now.count)))
-            return .init(text: value(now, item, of: item.written.count), hint: isOther ? value(now, item, of: item.written.count) + "\nChanged since you wrote it" : nil)
+            return .init(text: value(now, item, of: item.written.count), hint: isOther ? value(now, item, of: item.written.count) + (item.isConfirmed ? "\nChanged since you wrote it" : "\nNot the value you wrote") : nil)
         }
+    }
+
+    /// Of a held value that follows pointers, once it was held at more than one address.
+    private func wandered(_ item: ProcessLabChanges.Item) -> String? {
+        guard let count = item.hold?.addresses, count > 1 else { return nil }
+        return "Held at \(number(count)) addresses, one after the other"
     }
 
     private func words(_ from: Date, _ until: Date?) -> String {
@@ -223,10 +312,11 @@ final class ProcessLabChangesList: ObservableObject {
     func spoken(_ row: Int) -> String {
         var all: [String] = []
         for column in ProcessLabChangesColumn.allCases {
-            // Without the mark of an act that opens.
-            let text = self.text(row, column).text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{25BE}\u{25B8} "))
+            // Without the mark of an act that opens, and the sign before words that say the same.
+            let text = self.text(row, column).text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{25BE}\u{25B8}\u{26A0}\u{FE0E} "))
             if !text.isEmpty { all.append(column == .address ? text : "\(column.rawValue) \(text)") }
         }
+        if rows.indices.contains(row), let item = item(rows[row]), let wandered = wandered(item) { all.append(wandered) }
         return all.joined(separator: ", ")
     }
 
@@ -295,43 +385,77 @@ final class ProcessLabChangesList: ObservableObject {
         return isBusy ? "Values are being put back." : nil
     }
 
+    /// The same for the chosen rows.
+    var whyNotChosen: String? {
+        if let whyNot { return whyNot }
+        if chosen.isEmpty { return "Select a change" }
+        if isSifting { return Self.filtering }
+        let hasKnown = session.changes.acts.contains { act in
+            let isWhole = chosen.contains(.act(act.id))
+            return act.items.contains { $0.isKnown && (isWhole || chosen.contains(.item($0.id))) }
+        }
+        return hasKnown ? nil : Self.whyUnknown
+    }
+
+    private func way(_ items: [ProcessLabChanges.Item]) -> Question.Way { .init(places: ProcessLabBack.places(items), held: held(items)) }
+
+    /// #3526: asks first when the filter hides some of what would be put back.
     func putBack() {
-        let items = self.items(chosen)
-        guard whyNot == nil, !items.isEmpty else { return }
-        go(ProcessLabBack.places(items), held(items))
+        guard whyNotChosen == nil else { return }
+        let items = self.items(chosen), all = items.filter(\.canGoBack), shown = all.filter(fits)
+        guard shown.count < all.count else { return go(way(items)) }
+        let acts = session.changes.acts.count { act in chosen.contains(.act(act.id)) || act.items.contains { chosen.contains(.item($0.id)) } }
+        let held = all.allSatisfy { $0.hold != nil }, which = acts == 1 ? " of this change" : " of the chosen changes", count = number(all.count)
+        let text = held ? (all.count == 1 ? "Let the held value\(which) go" : "Let all \(count) held values\(which) go") : all.count == 1 ? "Put back the 1 place\(which)" : "Put back all \(count) places\(which)"
+        ask(text, all.count, shown.count, way(all), way(shown), isOfChosen: true)
+    }
+
+    private func ask(_ text: String, _ all: Int, _ shown: Int, _ every: Question.Way, _ some: Question.Way, isOfChosen: Bool) {
+        let filter = shown > 0 ? "The filter shows \(number(shown))." : all == 1 ? "The filter hides it." : "The filter shows none of them."
+        note = nil
+        asked = Question(text: text + "? " + filter, all: all == 1 ? "Yes" : "All \(number(all))", shown: shown > 0 ? "Only the \(number(shown)) Shown" : nil, every: every, some: some, isOfChosen: isOfChosen)
     }
 
     /// Over what the program has written since.
     func putBackAnyway() {
-        guard whyNot == nil, !left.isEmpty else { return }
-        go(left, [], anyway: true)
+        guard whyNot == nil, !isSifting, !left.isEmpty else { return }
+        let every = Question.Way(places: left, anyway: true)
+        if sought.isEmpty { return go(every) }
+        let shown = ProcessLabBack.places(left, of: session.changes.acts.flatMap(\.items).filter(fits))
+        guard shown.count < left.count else { return go(every) }
+        let text = left.count == 1 ? "Write the value from before over the one that is there now" : "Write all \(number(left.count)) values from before over those that are there now"
+        ask(text, left.count, shown.count, every, .init(places: shown, anyway: true), isOfChosen: false)
     }
 
     func askForAll() {
         guard whyNot == nil, !session.changes.acts.isEmpty else { return }
-        let items = session.changes.acts.flatMap(\.items), places = ProcessLabBack.places(items).count, held = self.held(items).count
+        let items = session.changes.acts.flatMap(\.items), places = ProcessLabBack.places(items), held = self.held(items)
         var parts: [String] = []
-        if places > 0 { parts.append(places == 1 ? "put 1 value back to what it was before your first change" : "put \(number(places)) values back to what they were before your first changes") }
-        if held > 0 { parts.append(held == 1 ? "let 1 held value go" : "let \(number(held)) held values go") }
+        // Of a place that was changed before those that are listed its first value is not known any more.
+        let isCut = session.changes.hasDropped
+        if !places.isEmpty { parts.append(places.count == 1 ? "put 1 value back to what it was before \(isCut ? "the oldest change of it that is still listed" : "your first change")" : "put \(number(places.count)) values back to what they were before \(isCut ? "the oldest changes of them that are still listed" : "your first changes")") }
+        if !held.isEmpty { parts.append(held.count == 1 ? "let 1 held value go" : "let \(number(held.count)) held values go") }
         guard !parts.isEmpty else { return note = ProcessLabBackReport().words(locale) }
         let text = parts.joined(separator: " and ")
-        question = text.prefix(1).uppercased() + text.dropFirst() + "?" + (filter.isEmpty ? "" : " This includes those that the filter hides.")
+        let way = Question.Way(places: places, held: held)
+        asked = Question(text: text.prefix(1).uppercased() + text.dropFirst() + "?" + (filter.isEmpty ? "" : " This includes those that the filter hides."), all: ProcessLabChangesView.all, shown: nil,
+                         every: way, some: way, isOfChosen: false)
     }
-    func answer(_ isYes: Bool) {
-        guard question != nil else { return }
-        question = nil
+    /// `onlyShown`: without those that the filter hid when it was asked.
+    func answer(_ isYes: Bool, onlyShown: Bool = false) {
+        guard let asked else { return }
+        self.asked = nil
         guard isYes, whyNot == nil else { return }
-        let items = session.changes.acts.flatMap(\.items)
-        go(ProcessLabBack.places(items), held(items))
+        go(onlyShown ? asked.some : asked.every)
     }
 
-    private func go(_ places: [ProcessLabBack], _ numbers: Set<UInt32>, anyway: Bool = false) {
+    private func go(_ way: Question.Way) {
         guard let hand else { return }
-        (left, note, question) = ([], nil, nil)
-        guard !places.isEmpty || !numbers.isEmpty else { return note = ProcessLabBackReport().words(locale) }
+        (left, note, asked) = ([], nil, nil)
+        guard !way.places.isEmpty || !way.held.isEmpty else { return note = ProcessLabBackReport().words(locale) }
         isBusy = true
         let mine = program
-        hand.putBack(places, lettingGo: numbers, anyway: anyway) { [weak self] report in
+        hand.putBack(way.places, lettingGo: way.held, anyway: way.anyway) { [weak self] report in
             guard let self, mine == program else { return }
             (left, note, isBusy) = (report.others, report.words(locale), false)
             beat()

@@ -157,7 +157,7 @@ final class ProcessLabChangesPane: NSView, NSTableViewDataSource, NSTableViewDel
 
     func menu(row: Int) -> NSMenu {
         if row >= 0, !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
-        let menu = NSMenu(), rows = table.selectedRowIndexes, why = rows.isEmpty ? "Select a change" : list?.whyNot
+        let menu = NSMenu(), rows = table.selectedRowIndexes, why = rows.isEmpty ? "Select a change" : list?.whyNotChosen
         menu.autoenablesItems = false
         let back = ProcessMenuItem(title: ProcessLabChangesView.putBack) { [weak self] in self?.list?.putBack() }
         (back.isEnabled, back.toolTip) = (why == nil, why ?? ProcessLabChangesView.putBackHint)
