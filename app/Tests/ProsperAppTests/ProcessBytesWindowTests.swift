@@ -509,6 +509,36 @@ final class ProcessBytesWindowTests: XCTestCase {
         XCTAssertEqual(asked, 2)
     }
 
+    /// The two wires in the windows of the programs: opened from the page, it goes with the window of its program and with the Inspector.
+    func testItGoesWithTheWindowOfTheProgramItWasOpenedFrom() async throws {
+        for isProgram in [true, false] {
+            let s = ProcessMemoryMapPageTests.stage([Self.heap, Self.stack]), answers = s.r.answers
+            s.r.answers = {
+                answers?(&$0)
+                $0.facts = { _ in ProcessDetailFacts(signing: .given(ProcessSigning(flags: 0x2000_0001, team: "ABCDE12345")), isSandboxed: .given(false), responsible: .notAsked) }
+            }
+            addTeardownBlock { @MainActor in s.r.done() }
+            let bytes = s.r.windows.bytes, desk = s.r.windows.memory
+            bytes.user = s.r.row.userID
+            bytes.present = { _ in }
+            bytes.rememberFrame = { _, _ in }
+            bytes.keepFrame = { _ in }
+            bytes.isOnTop = { false }
+            desk.use(.init(make: { _, news, _ in
+                MemoryReading(news: news) { BytesTool(bad: [], $0) }.map { ProcessMemoryAccess(reading: $0, start: {}, stop: {}) }
+            }), isOffered: true, isOn: true)
+            let (_, window) = try await ProcessFilesPageTests.opened(s.r)
+            await ProcessFilesPageTests.settle(window)
+            let table = try XCTUnwrap(ProcessFilesPageTests.views(PlainListTable.self, in: window.contentView).first), controller = try XCTUnwrap(table.delegate as? PlainListController)
+            let item = try XCTUnwrap(controller.menu(row: 0, column: 0).items.first { $0.title == ProcessDetailModel.showBytes } as? ProcessMenuItem)
+            item.press()
+            XCTAssertEqual(bytes.windows.count, 1, "\(isProgram)")
+            if isProgram { window.close() } else { s.r.windows.extLive = false }
+            XCTAssertEqual(bytes.windows.count, 0, "\(isProgram)")
+            XCTAssertEqual(desk.state, .closed, "\(isProgram)")
+        }
+    }
+
     func testAHardenedProgramIsGreyWithItsReason() async throws {
         let s = ProcessMemoryMapPageTests.stage([Self.heap]), desk = s.r.windows.memory
         addTeardownBlock { @MainActor in s.r.done() }

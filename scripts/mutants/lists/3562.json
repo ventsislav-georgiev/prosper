@@ -65,6 +65,30 @@
    "new": "",
    "filter": "ProcessBytesWindowTests/testFiveWindowsAndOneForARegion",
    "expect": "killed"
+  },
+  {
+   "name": "the-bytes-windows-do-not-hear-that-the-inspector-is-on",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "            bytes.extLive = extLive\n",
+   "new": "",
+   "filter": "ProcessBytesWindowTests/testItGoesWithTheWindowOfTheProgramItWasOpenedFrom",
+   "expect": "killed"
+  },
+  {
+   "name": "the-bytes-stay-when-the-window-of-the-program-closes",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "        bytes.close(of: id)\n",
+   "new": "",
+   "filter": "ProcessBytesWindowTests/testItGoesWithTheWindowOfTheProgramItWasOpenedFrom",
+   "expect": "killed"
+  },
+  {
+   "name": "a-copy-holds-letters-that-show-nothing",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessBytesModel.swift",
+   "old": "        view.isUnseen = { OutsideText.isUnseen($0) }\n",
+   "new": "",
+   "filter": "ProcessBytesWindowTests/testCopyIsMarkedAsSecretAndAsShown",
+   "expect": "killed"
   }
  ]
 }
