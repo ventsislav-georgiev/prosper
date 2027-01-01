@@ -304,6 +304,8 @@ final class ProcessStuckModel: ObservableObject {
 // MARK: - The windows
 
 /// One for each program. They exist only while the Process Inspector's extension is on.
+// #3241: a report and no core file: tried on macOS 27.3.1, /usr/bin/gcore answers "insufficient privilege" without root, even
+// for a plain program of the same user.
 @MainActor
 final class ProcessStuckWindows {
     static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.processStuckWindow")
