@@ -63,6 +63,8 @@ public enum ScanEvent: Equatable, Sendable {
     case newSearchIsFinal(Int)
     /// #3458: what the next search compares with, and whether it goes on until it is stopped.
     case base(ScanBase), repeats(Bool)
+    /// #3589: the types of one's own, whenever they are others; and the one chosen as the kind, by its id.
+    case ownTypes([OwnType]), ownType(UUID)
     /// One run of the repeated search is over, and it goes on.
     case repeated(Int, found: Int)
     /// The engine keeps these finished searches no more: there was no room.
@@ -130,7 +132,7 @@ public struct ScanPanel: Equatable, Sendable {
     }
 
     public private(set) var phase = Phase.noProgram
-    public private(set) var fields = ScanFields()
+    public internal(set) var fields = ScanFields()
     /// Decimal mark of what is typed, and the form of every number shown.
     public let locale: Locale
     /// Goes up when a search ends: then give the keys to `focus`, with its text selected.
@@ -147,6 +149,10 @@ public struct ScanPanel: Equatable, Sendable {
     /// Said by the window before a search ends: the time.
     public var moment: Date?
     private(set) var kept: Kept?
+    /// #3589: what can be chosen, in the order of the settings.
+    public private(set) var ownTypes: [OwnType] = []
+    /// Beside the kind: why it is another one than was chosen.
+    var kindNote: String?
     /// Enter was pressed with something missing: from now on an empty field says so.
     private(set) var isPressed = false
     /// Never goes back, also not with Undo: an answer finds the search it belongs to or none.
@@ -165,7 +171,9 @@ public struct ScanPanel: Equatable, Sendable {
     }
 
     /// What can be looked for now, in the order of the list.
-    public var rules: [RuleKind] {
+    public var rules: [RuleKind] { allRules.filter { whyNot($0) == nil } }
+    /// With those that are grey: `whyNot` says why.
+    public var allRules: [RuleKind] {
         if !fields.shape.takesNumbers { return isNext ? [.exact, .same, .changed] : [.exact] }
         // #3496: a formula is about one type of number.
         return (isNext ? [.exact, .more, .less, .between, .same, .changed, .up, .down, .upBy, .downBy]
@@ -187,13 +195,15 @@ public struct ScanPanel: Equatable, Sendable {
     public mutating func handle(_ event: ScanEvent) -> ScanOrder? {
         if let control = Self.control(of: event), !look(control).isOn { return nil }
         let order = change(event)
+        settleOwn()
         // The rule stays over a search when it still makes sense.
-        if !rules.contains(fields.rule) { fields.rule = .exact }
+        if !rules.contains(fields.rule) { fields.rule = rules.contains(.exact) ? .exact : rules.first ?? .exact }
         // A switch that is not there is never on.
         if !fields.takesNot(isNext: isNext) { fields.isNot = false }
         if !fields.takesPercent(isNext: isNext) { fields.isPercent = false }
         if !fields.hasDecimals { fields.rounding = .rounded }
         if !fields.shape.isNumber { fields.ending = "" }
+        fields.askOwn(locale)
         return order
     }
 
@@ -205,7 +215,7 @@ public struct ScanPanel: Equatable, Sendable {
         case .cancel: .cancel
         case .value: .value
         case .secondValue: .secondValue
-        case .shape, .takeOffer: .kind
+        case .shape, .ownType, .takeOffer: .kind
         case .sign: .sign
         case .rule: .rule
         case .hex: .hex
@@ -232,7 +242,7 @@ public struct ScanPanel: Equatable, Sendable {
         case .spacing: .spacing
         case .base: .base
         case .repeats: .repeats
-        case .program, .enter, .progress, .finished, .refused, .newSearchIsFinal, .repeated, .forgot: nil
+        case .program, .enter, .progress, .finished, .refused, .newSearchIsFinal, .repeated, .forgot, .ownTypes: nil
         }
     }
 
@@ -254,7 +264,14 @@ public struct ScanPanel: Equatable, Sendable {
             if fields.rule == .formula { fields.formula = text } else if fields.shape == .together { fields.table.type(line: text, locale: locale) } else { fields.value = text }
             isPressed = false
         case .secondValue(let text): (fields.secondValue, isPressed) = (text, false)
-        case .shape(let shape): fields.choose(shape, locale: locale)
+        case .shape(let shape):
+            fields.choose(shape, locale: locale)
+            kindNote = nil
+        case .ownTypes(let types): ownTypes = types
+        case .ownType(let id):
+            guard let type = ownTypes.first(where: { $0.id == id }) else { return nil }
+            fields.choose(type, locale: locale)
+            (kindNote, isPressed) = (nil, false)
         case .sign(let on): fields.withSign = on
         case .rule(let rule):
             if rules.contains(rule) { (fields.rule, isPressed) = (rule, false) }
@@ -348,7 +365,7 @@ public struct ScanPanel: Equatable, Sendable {
         guard let rule = try? fields.scanRule(isFirst: isFirst, locale: locale), let area = try? fields.area() else { return nil }
         let step = area.ending == nil ? fields.step : nil
         lastNumber += 1
-        (news, isPressed, compared.isChosenGone) = (nil, false, false)
+        (news, isPressed, compared.isChosenGone, kindNote) = (nil, false, false, nil)
         let repeats = !isFirst && repeats && still == nil
         phase = .searching(ScanSearch(number: lastNumber, isFirst: isFirst, repeats: repeats, sought: ScanSought(rule)))
         return isFirst ? .first(number: lastNumber, rule: rule, step: step, area: area)
@@ -364,7 +381,7 @@ public struct ScanPanel: Equatable, Sendable {
     }
 
     private mutating func undo() -> ScanOrder? {
-        isPressed = false
+        (isPressed, kindNote) = (false, nil)
         if let kept {
             (phase, held, fields, news) = (.between, kept.held, kept.fields, kept.news)
             (compared, repeats) = (kept.compared, kept.repeats)

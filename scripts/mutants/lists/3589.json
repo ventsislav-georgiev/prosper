@@ -1,0 +1,62 @@
+{
+ "entry": 3589,
+ "filter": "ProcessLabOwnTypeSearchTests",
+ "mutants": [
+  {
+   "name": "m1_a_type_that_goes_while_a_search_runs_is_lost",
+   "file": "app/Sources/ProcessMemoryCore/ScanPanelOwnType.swift",
+   "old": "        case .between, .searching: return\n",
+   "new": "        case .between: return\n        case .searching: break\n",
+   "filter": "ProcessLabOwnTypeSearchTests/testResultsKeepTheTypeTheyWereFoundWith",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_a_changed_formula_never_counts",
+   "file": "app/Sources/ProcessMemoryCore/ScanPanelOwnType.swift",
+   "old": "if now != own { fields.choose(now, locale: locale) }",
+   "new": "if now.type != own.type { fields.choose(now, locale: locale) }",
+   "filter": "ProcessLabOwnTypeSearchTests/testResultsKeepTheTypeTheyWereFoundWith",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_the_typed_text_is_sent_as_it_is",
+   "file": "app/Sources/ProcessMemoryCore/MemoryTool.swift",
+   "old": "(first, second, ignoresCase) = (own.first, own.second, false)",
+   "new": "(first, second, ignoresCase) = (fields.value, fields.secondValue, false)",
+   "filter": "ProcessLabOwnTypeSearchTests/testWhatIsTypedIsReadAsThePersonTypesItAndSentForEveryMac",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_a_fault_stands_under_the_other_field_too",
+   "file": "app/Sources/ProcessMemoryCore/ScanPanelOwnType.swift",
+   "old": "return refusal.field == field ? .number(refusal.reason) : nil",
+   "new": "return .number(refusal.reason)",
+   "filter": "ProcessLabOwnTypeSearchTests/testAFaultStandsUnderItsField",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_a_renamed_type_stays_chosen",
+   "file": "app/Sources/ProcessMemoryCore/ScanPanelOwnType.swift",
+   "old": "guard let now, now.name == own.name else {",
+   "new": "guard let now else {",
+   "filter": "ProcessLabOwnTypeSearchTests/testATypeThatGoesOrIsRenamedWhileChosenGivesTheUsualKindBack",
+   "expect": "killed"
+  },
+  {
+   "name": "m6_a_result_is_kept_as_the_number_in_memory",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabKinds.swift",
+   "old": "hit.more.own.map { .ownType($0.type) } ?? .number(kind)",
+   "new": ".number(kind)",
+   "filter": "ProcessLabOwnTypeSearchTests/testResultsAreShownCopiedAndKeptWithTheType",
+   "expect": "killed"
+  },
+  {
+   "name": "m7_a_result_is_changed_as_the_number_in_memory",
+   "file": "app/Sources/ProsperApp/ProcessLab/ProcessLabModel.swift",
+   "old": "kind, as: session.sought?.own, isHex:",
+   "new": "kind, as: nil, isHex:",
+   "filter": "ProcessLabOwnTypeSearchTests/testAResultIsChangedTheWayBack",
+   "expect": "killed"
+  }
+ ]
+}

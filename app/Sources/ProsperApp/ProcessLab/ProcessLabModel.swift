@@ -266,6 +266,9 @@ final class ProcessLabModel: ObservableObject {
         return chosen.isEmpty ? "Select results first." : nil
     }
 
+    /// #3589: the types of one's own that the settings have, each time they may be others.
+    func setOwnTypes(_ types: [OwnType]) { if types != session.panel.ownTypes { session.send(.ownTypes(types)) } }
+
     private func count(_ number: Int) -> String { number.formatted(.number.locale(session.panel.locale)) }
 
     @discardableResult
@@ -333,7 +336,7 @@ final class ProcessLabModel: ObservableObject {
         guard session.state == .open else { return KeptTableWords.gone }
         if let why = session.whyNotTake { return why }
         switch session.subject {
-        case .number: break
+        case .number: if let own = session.sought?.own, !own.canBeWritten { return OwnTypeWords.noWayBack }
         case .allNumbers, .together, .bits: return "Keep it first: its value can be changed in the list below."
         case .text, .bytes: return "Only numbers can be changed here."
         }
@@ -370,7 +373,7 @@ final class ProcessLabModel: ObservableObject {
 
     private func change(_ hits: [ProcessLabHit], to text: String) {
         guard whyNotChange == nil, case .number(let kind) = session.subject else { return note = whyNotChange }
-        hand.change(results: hits.map(\.at), kind, isHex: session.panel.fields.isHex, to: text)
+        hand.change(results: hits.map(\.at), kind, as: session.sought?.own, isHex: session.panel.fields.isHex, to: text)
     }
 
     // MARK: the border, and the keys

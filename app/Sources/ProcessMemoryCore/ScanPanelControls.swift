@@ -90,7 +90,16 @@ extension ScanPanel {
 
     /// #3447: why a control that the kinds with one number type have is of no use to this one. It stands there, grey.
     private func cannot(_ control: ScanControl) -> String? {
-        switch (fields.shape, control) {
+        if let own = fields.own {
+            // #3589
+            switch control {
+            case .hex where fields.rule.typedValues > 0: return OwnTypeWords.notHex
+            case .percent where fields.rule.takesPercent && isNext: return OwnTypeWords.notPercent
+            case .sign where !own.type.isDecimal: return OwnTypeWords.hasSign
+            default: return nil
+            }
+        }
+        return switch (fields.shape, control) {
         case (.allNumbers, .not), (.bits, .not), (.together, .not):
             fields.rule.takesNot && !isNext ? "The first search looks for what fits. Not works from the next search on." : nil
         case (.allNumbers, .step): "Each type is looked for at multiples of its own size."
@@ -187,12 +196,13 @@ extension ScanPanel {
             let field: RuleRefusal.Field = control == .value ? .first : .second
             return fields.fault(field, isFirst: !isNext, locale: locale).map {
                 switch $0 {
-                case .number(let why): ScanWords.refusal(why, type: fields.type, isHex: fields.isHex, locale: locale)
+                case .number(let why): ScanWords.refusal(why, type: fields.typedType, isHex: fields.isHex, locale: locale)
                 case .percent(let why): ScanWords.percent(why)
                 case .pattern(let why): ScanWords.pattern(why, fields.shape, locale: locale)
                 case .bits(let why): ScanWords.bits(why, locale: locale)
                 case .together(let why): ScanWords.together(why, place: place(of: why), locale: locale)
                 case .formula(let why): ScanWords.formula(why, in: fields.formula, locale: locale)
+                case .own(let why, let rule): OwnTypeWords.search(why, rule)
                 }
             }
         case .start: return fields.startFault.map(ScanWords.address)
@@ -243,6 +253,7 @@ extension ScanPanel {
         case .stretch: return note(at: .stretch, control)
         case .spacing: return note(at: .spacing, control)
         case .base: return baseNote
+        case .kind: return kindNote.map { ScanNote(text: $0, offer: nil) }
         default: break
         }
         guard look(control).isOn, let text = problem(control) else { return nil }

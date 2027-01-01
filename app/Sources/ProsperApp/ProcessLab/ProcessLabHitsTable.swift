@@ -205,8 +205,8 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
             let name = model.own.shown(at: hit.at), arrow = opened.each > 0 ? (opened.hits.contains(spot.hit) ? Self.down : Self.right) : ""
             return .init(text: arrow + (name ?? model.address(hit)), isDim: isOld, hint: name.map { "\($0)\n\(model.address(hit))\n\(PlaceText.hex(hit.at))" })
         case .now where model.hand.addresses.contains(hit.at): return .init(text: hit.now + KeptTableWords.going, isDim: true)
-        case .now: return .init(text: hit.now, isDim: isOld || !hit.canBeRead, isChanged: hit.hasChanged)
-        case .old: return .init(text: hit.old, isDim: isOld)
+        case .now: return .init(text: hit.now, isDim: isOld || !hit.canBeRead || hit.more.own?.whyNotNow != nil, isChanged: hit.hasChanged, hint: hit.more.own?.whyNotNow)
+        case .old: return .init(text: hit.old, isDim: isOld || hit.more.own?.whyNotOld != nil, hint: hit.more.own?.whyNotOld)
         }
     }
 
@@ -232,8 +232,11 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
             let part = hit.more.parts[index]
             return "Value \(index + 1), \(model.own.shown(at: part.at) ?? model.address(part.at)), \(part.now)" + (part.hasChanged ? ", changed" : "") + ", at the search \(part.old)"
         }
-        return "\(model.own.shown(at: hit.at) ?? model.address(hit)), " + (hit.more.words.isEmpty ? "" : hit.more.words + ", ") + hit.now + (hit.hasChanged ? ", changed" : "") + ", at the search \(hit.old)"
+        let own = hit.more.own, now = own?.whyNotNow.map(Self.inARow) ?? hit.now, old = own?.whyNotOld.map(Self.inARow) ?? hit.old
+        return "\(model.own.shown(at: hit.at) ?? model.address(hit)), " + (hit.more.words.isEmpty ? "" : hit.more.words + ", ") + now + (hit.hasChanged ? ", changed" : "") + ", at the search \(old)"
     }
+    /// A sentence amid others has no full stop.
+    private static func inARow(_ sentence: String) -> String { sentence.hasSuffix(".") ? String(sentence.dropLast()) : sentence }
 
     func numberOfRows(in tableView: NSTableView) -> Int { listed.count + opened.more }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -312,7 +315,7 @@ final class ProcessLabHitsPane: NSView, NSTableViewDataSource, NSTableViewDelega
         guard let hit = hits[row], let column = Column.allCases.firstIndex(of: .now) else { return }
         table.scrollRowToVisible(row)
         guard let cell = table.view(atColumn: column, row: row, makeIfNecessary: true) as? ProcessLabHitCell else { return }
-        let value = hit.canBeRead ? hit.now : ""
+        let value = hit.canBeRead && hit.more.own?.whyNotNow == nil ? hit.now : ""
         cell.type(value, look)
         cell.label.delegate = self
         typing = (hit, value, cell)
@@ -393,7 +396,7 @@ final class ProcessLabHitCell: NSView {
         let text = NSMutableAttributedString(string: new.isChanged ? Self.mark : "", attributes: [.font: font, .foregroundColor: look.mark, .paragraphStyle: style])
         text.append(NSAttributedString(string: new.text, attributes: [.font: font, .foregroundColor: new.isDim ? look.dim : look.text, .paragraphStyle: style]))
         label.attributedStringValue = text
-        label.toolTip = new.isChanged ? new.text + "\nChanged since the search" : new.hint ?? new.text
+        label.toolTip = (new.hint ?? new.text) + (new.isChanged ? "\nChanged since the search" : "")
     }
 
     override func layout() {

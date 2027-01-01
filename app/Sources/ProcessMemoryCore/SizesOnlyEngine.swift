@@ -132,6 +132,7 @@ extension ValueFault: SizesOnly {
         case .bits: "bits, another count"
         case .together: "several values"
         case .formula: "a formula"
+        case .own: "a type of one's own"
         }
     }
 }

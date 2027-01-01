@@ -228,17 +228,21 @@ public struct ScanTable: Equatable, Sendable {
 
 // MARK: - what the results are
 
-/// #3447: how the hits of a search for bits or several values are to be read: the rows of the tool say where, not what.
+/// #3447: how the hits of a search for bits, several values or (#3589) a type of one's own are to be read: the rows of the tool say where, not what.
 public struct ScanSought: Equatable, Sendable {
-    /// Of a run of bits; 0 for several values.
+    /// Of a run of bits; 0 for all else.
     public let bits: Int
+    public let own: OwnType?
     /// Of several values, in the order of the line, without its gaps.
     private let values: [ScanTogether.Value]
     private let all: [ScanTogether.Value]
 
     /// Nil where a rule does not say it: the hits are what they were.
     public init?(_ rule: ScanRule) {
-        if let bits = rule.bits {
+        own = rule.own?.type
+        if own != nil {
+            (bits, values, all) = (0, [], [])
+        } else if let bits = rule.bits {
             (self.bits, values, all) = (bits.count, [], [])
         } else if let together = rule.together {
             (bits, all) = (0, together.values)

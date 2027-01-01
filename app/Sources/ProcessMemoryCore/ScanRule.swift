@@ -73,6 +73,8 @@ public struct ScanRule: Equatable, Sendable {
     let together: ScanTogether?
     /// #3484: with the kind `formula` only, and always then.
     public let formula: ScanFormula?
+    /// #3589: the type of one's own that it was made from. Nothing that is looked for hangs on it.
+    public internal(set) var own: ScanOwn?
 
     /// Texts the rule does not take are not looked at.
     public init(_ kind: RuleKind, type: ValueType, text: String = "", secondText: String = "", isNot: Bool = false,

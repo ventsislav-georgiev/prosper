@@ -6,6 +6,8 @@ import SwiftUI
 struct ProcessLabItem {
     struct Option {
         let title: String, isOn: Bool, event: ScanEvent
+        /// #3589: why it is grey; and a line above it.
+        var reason: String?, beginsPart = false
     }
     enum Form {
         /// `isChosen`: a preset that holds now.
@@ -42,12 +44,12 @@ struct ProcessLabItem {
         case .secondValue: form = .field(fields.secondValue, ScanEvent.secondValue)
         case .hex: form = .tick(fields.isHex, ScanEvent.hex)
         case .rule:
-            form = .choice(panel.rules.map { Option(title: ScanWords.name($0, shape: fields.shape, isPercent: fields.isPercent), isOn: $0 == fields.rule, event: .rule($0)) })
+            form = .choice(panel.allRules.map { Option(title: ScanWords.name($0, shape: fields.shape, isPercent: fields.isPercent), isOn: $0 == fields.rule, event: .rule($0), reason: panel.whyNot($0)) })
         case .not: form = .tick(fields.isNot, ScanEvent.not)
         case .percent: form = .tick(fields.isPercent, ScanEvent.percent)
         case .ignoreCase: form = .tick(fields.ignoresCase, ScanEvent.ignoreCase)
-        case .kind: form = .choice(ValueShape.allCases.map { Option(title: ScanWords.name($0), isOn: $0 == fields.shape, event: .shape($0)) })
-        case .sign: form = .choice([true, false].map { Option(title: ScanWords.sign($0), isOn: $0 == fields.withSign, event: .sign($0)) })
+        case .kind: form = .choice(ValueShape.allCases.map { Option(title: ScanWords.name($0), isOn: fields.own == nil && $0 == fields.shape, event: .shape($0)) } + Self.ownTypes(panel))
+        case .sign: form = .choice([true, false].map { Option(title: ScanWords.sign($0), isOn: $0 == (fields.own?.type.hasSign ?? fields.withSign), event: .sign($0)) })
         case .step: form = .choice([false, true].map { Option(title: fields.shape.setsStep ? "Set by the kind" : ScanWords.step(everyByte: $0, type: fields.type), isOn: $0 == fields.everyByte, event: .everyByte($0)) })
         case .start: (form, prompt) = (.field(fields.start, ScanEvent.start), "first address")
         case .end: (form, prompt) = (.field(fields.end, ScanEvent.end), "last address")
@@ -68,6 +70,14 @@ struct ProcessLabItem {
         case .spacing: (form, prompt) = (.field(fields.table.spacing, ScanEvent.spacing), "4")
         case .base: form = .choice(panel.bases.map { Option(title: panel.title($0), isOn: $0 == panel.base, event: .base($0)) })
         case .repeats: form = .tick(panel.repeats && panel.still == nil, ScanEvent.repeats)
+        }
+    }
+
+    /// #3589: after the kinds of everybody. Results keep the version of a type that they were found with, also when the settings have it no more.
+    private static func ownTypes(_ panel: ScanPanel) -> [Option] {
+        let own = panel.fields.own, all = panel.ownTypes + (own.map { own in panel.ownTypes.contains { $0.id == own.id } ? [] : [own] } ?? [])
+        return all.enumerated().map { at, type in
+            Option(title: ScanWords.short(.ownType(type.id == own?.id ? own ?? type : type)), isOn: type.id == own?.id, event: .ownType(type.id), beginsPart: at == 0)
         }
     }
 
@@ -109,6 +119,7 @@ struct ProcessLabPanelView: View {
                 ticks([.hex, .not, .percent])
                 ticks([.ignoreCase])
                 row(.kind)
+                if let help = session.panel.ownHelp { note(help) }
                 row(.sign)
                 row(.rounding)
                 if item(.rounding).look.isThere { note(ScanWords.example(session.panel.fields.rounding, locale: session.panel.locale)) }
@@ -236,10 +247,16 @@ struct ProcessLabControl: View {
         case .table: ProcessLabTableRows(model: model, session: model.session)
         case .choice(let options):
             Picker("", selection: Binding(get: { options.firstIndex(where: \.isOn) ?? 0 }, set: { if options.indices.contains($0) { send(options[$0].event) } })) {
-                ForEach(options.indices, id: \.self) { Text(options[$0].title).tag($0) }
+                let part = options.firstIndex(where: \.beginsPart) ?? options.count
+                rows(options, 0..<part)
+                // Not in the loop: there the line would bear the number of the option below it and be shown as the chosen one.
+                if part < options.count { Divider(); rows(options, part..<options.count) }
             }
             .labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+    private func rows(_ options: [ProcessLabItem.Option], _ range: Range<Int>) -> some View {
+        ForEach(range, id: \.self) { Text(options[$0].title).tag($0).selectionDisabled(options[$0].reason != nil) }
     }
 }
 

@@ -67,6 +67,11 @@ package struct MemorySearch: Equatable, Sendable {
     /// `fields`: those `rule` was read from.
     package init(_ rule: ScanRule, step: Int?, area: ScanArea, fields: ScanFields, locale: Locale) {
         (self.rule, self.step, self.area) = (rule, step, area)
+        if let own = rule.own {
+            // #3589: what the type makes of the typed numbers, a formula too.
+            (first, second, ignoresCase) = (own.first, own.second, false)
+            return
+        }
         guard rule.kind != .formula else {
             // #3496: as it is: its decimal mark is a point everywhere, and a comma stands between two numbers.
             (first, second, ignoresCase) = (fields.formula, "", false)

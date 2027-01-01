@@ -677,10 +677,13 @@ final class ProcessLabHand {
     // MARK: results
 
     /// The places are those that the person saw when the value was typed, not what a later search finds.
-    func change(results addresses: [UInt64], _ kind: ValueType, isHex: Bool, to text: String) {
+    func change(results addresses: [UInt64], _ kind: ValueType, as own: OwnType? = nil, isHex: Bool, to text: String) {
         guard !addresses.isEmpty else { return }
         let box = ProcessLabResultValues(self, session, kept)
-        guard let ids = box.edit({ try? $0.add(addresses.map { KeptContent(data: KeptData(place: .address($0), kind: kind, isHex: isHex)) }) }) else {
+        // #3589: a value of a type of one's own goes its way back.
+        let rows = own.map { own in addresses.map { KeptContent(data: KeptData(place: .address($0), kind: .ownType(own))) } }
+            ?? addresses.map { KeptContent(data: KeptData(place: .address($0), kind: kind, isHex: isHex)) }
+        guard let ids = box.edit({ try? $0.add(rows) }) else {
             return box.say("Select fewer results: \(box.list.limits.rows.formatted(.number.locale(kept.locale))) can be changed at once.")
         }
         results = results.suffix(box.list.limits.steps) + [box]

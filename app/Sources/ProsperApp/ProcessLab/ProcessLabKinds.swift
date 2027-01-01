@@ -9,6 +9,23 @@ struct ProcessLabPart: Equatable, Sendable {
     let kind: KeptKind?
 }
 
+/// #3589: the values of a result in the words of a type of one's own.
+struct ProcessLabOwnValue: Equatable, Sendable {
+    let type: OwnType, old: String
+    /// nil: it cannot be read.
+    let now: String?
+    /// Why there is no number.
+    let whyNotOld: String?, whyNotNow: String?
+
+    init(_ type: OwnType, _ row: MemoryRow, _ locale: Locale) {
+        func said(_ bytes: [UInt8]) -> (text: String, why: String?) {
+            do throws(OwnTypeMiss) { return (try type.text(bytes, locale: locale), nil) } catch { return (KeptTableWords.noNumber, OwnTypeWords.miss(error)) }
+        }
+        let was = said(row.old), now = row.now.map(said)
+        (self.type, old, whyNotOld, self.now, whyNotNow) = (type, was.text, was.why, now?.text, now?.why)
+    }
+}
+
 /// #3447: what a result says beside its values, and what becomes of it in the kept list.
 struct ProcessLabMore: Equatable, Sendable {
     /// Of all number types at once: what it can be.
@@ -16,6 +33,7 @@ struct ProcessLabMore: Equatable, Sendable {
     /// Of a run of bits.
     var bit: Int?
     var parts: [ProcessLabPart] = []
+    var own: ProcessLabOwnValue?
 
     /// Beside the values: "4, 1, 2 bytes", "bit 3", "3 values".
     var words: String {
@@ -35,6 +53,7 @@ struct ProcessLabMore: Equatable, Sendable {
 extension ProcessLabMore {
     /// The values of `row` and what it says of them; the texts of the whole result are made of these.
     init(_ row: MemoryRow, _ sought: ScanSought?, hex: Bool, locale: Locale) {
+        own = sought?.own.map { ProcessLabOwnValue($0, row, locale) }
         switch row.detail {
         case .types(let types)?: self.types = types
         case .bit(let bit)?: self.bit = bit
@@ -58,6 +77,7 @@ extension ProcessLabMore {
 
     /// All of `bytes` in one line; nil: as before.
     func text(_ bytes: [UInt8], isOld: Bool, _ sought: ScanSought?) -> String? {
+        if let own { return isOld ? own.old : own.now }
         if let bit, let sought, sought.bits > 0 { return ScanSought.bits(bytes, from: bit, count: sought.bits) }
         return parts.isEmpty ? nil : parts.map { isOld ? $0.old : $0.now }.joined(separator: "; ")
     }
@@ -72,6 +92,7 @@ extension ProcessLabMore {
 
 // Values of another program.
 extension ProcessLabPart: SizesOnly { var sizes: String { "\(old.count) characters, now \(now.count)" } }
+extension ProcessLabOwnValue: SizesOnly { var sizes: String { "\(old.count) characters, now \(now?.count ?? 0)" } }
 extension ProcessLabMore: SizesOnly { var sizes: String { "\(parts.count) parts" } }
 
 // MARK: - into the kept list
@@ -95,7 +116,7 @@ extension ProcessLabModel {
             return KeptLine(depth: depth, content: KeptContent(data: data))
         }
         switch session.subject {
-        case .number(let kind): return [row(hit.at, .number(kind))]
+        case .number(let kind): return [row(hit.at, hit.more.own.map { .ownType($0.type) } ?? .number(kind))]
         case .allNumbers: return hit.more.type(chosen).map { [row(hit.at, .number($0))] }
         case .together:
             let rows = hit.more.parts.compactMap { part in part.kind.map { row(part.at, $0, depth: 1) } }

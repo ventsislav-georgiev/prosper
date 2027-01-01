@@ -67,6 +67,8 @@ enum ValueFault: Error, Equatable {
     case bits(BitsFault), together(TogetherFault)
     /// #3496
     case formula(FormulaMistake)
+    /// #3589: with the rule it was asked for.
+    case own(OwnTypeSearchFault, RuleKind)
 
     var isEmpty: Bool {
         switch self {
@@ -74,7 +76,7 @@ enum ValueFault: Error, Equatable {
         case .pattern(let why): why == .empty
         case .together(let why): why.reason == .empty
         case .formula(let why): why.reason == .empty
-        case .bits: false
+        case .bits, .own: false
         }
     }
 }
@@ -113,17 +115,20 @@ public struct ScanFields: Equatable, Sendable {
     public internal(set) var table = ScanTable()
     /// #3496: a formula, as typed; `value` keeps what was typed for the other rules, and the other way round.
     public internal(set) var formula = ""
+    /// #3589: a type of one's own; `shape` is that of its number in memory then.
+    var ownKind: ScanOwnKind?
+    var ownAsked: ScanOwnAsked?
 
     public init() {}
 
-    public var type: ValueType { shape.type(withSign: withSign) }
+    public var type: ValueType { own?.type ?? shape.type(withSign: withSign) }
     public var step: Int { everyByte ? 1 : type.size }
     /// What stands in the first field.
     public var typed: String { rule == .formula ? formula : shape == .together ? table.line : value }
     /// Whether the formula asks for the value before. No other word of a formula has these letters in it, so this holds for each one
     /// that can be read, and while one is typed.
     var asksBefore: Bool { rule == .formula && formula.lowercased().contains("before") }
-    public var hasHex: Bool { shape.isNumber && !type.isDecimal && !isPercent && rule != .formula }   // a formula says 0xFF itself
+    public var hasHex: Bool { shape.isNumber && !type.isDecimal && !isPercent && rule != .formula && ownKind == nil }   // a formula says 0xFF itself
 
     /// Whether the switch stands beside this rule. A first search for all that is not a text would hold nearly every byte.
     func takesNot(isNext: Bool) -> Bool { rule.takesNot && (shape.isNumber || isNext) }
@@ -135,8 +140,8 @@ public struct ScanFields: Equatable, Sendable {
         default: typed
         }
     }
-    var hasDecimals: Bool { type.isDecimal || shape == .allNumbers }
-    func takesPercent(isNext: Bool) -> Bool { rule.takesPercent && shape.takesNumbers && isNext }
+    var hasDecimals: Bool { typedType.isDecimal || shape == .allNumbers }
+    func takesPercent(isNext: Bool) -> Bool { rule.takesPercent && shape.takesNumbers && isNext && ownKind == nil }
     /// Whether the chosen rounding counts now.
     var takesRounding: Bool { hasDecimals && rule.takesRounding && !isPercent }
 
@@ -144,6 +149,7 @@ public struct ScanFields: Equatable, Sendable {
 
     /// The rule as the engine takes it. `ScanRule` and `TypedValue` do the reading.
     func scanRule(isFirst: Bool, locale: Locale) throws -> ScanRule {
+        if let own { return try ownAnswer(own, locale).get() }
         if rule == .formula { return try ScanRule(formula: formula, for: .number(type), isFirst: isFirst) }
         return switch shape {
         case .text: try ScanRule(rule, searchText: value, ignoresCase: ignoresCase, isNot: isNot)
@@ -162,6 +168,7 @@ public struct ScanFields: Equatable, Sendable {
 
     /// The same as `refusal`, for whatever the fields hold now.
     func fault(_ field: RuleRefusal.Field, isFirst: Bool, locale: Locale) -> ValueFault? {
+        if let own { return ownFault(own, field, locale: locale) }
         if rule == .formula, field == .first {
             do throws(FormulaMistake) { _ = try ScanRule(formula: formula, for: .number(type), isFirst: isFirst); return nil } catch { return .formula(error) }
         }
@@ -212,7 +219,7 @@ public struct ScanFields: Equatable, Sendable {
             } catch { return error.reason }
         }
         do {
-            _ = try TypedValue(isHex ? Self.hexed(text) : text, as: type ?? self.type, locale: locale)
+            _ = try TypedValue(isHex ? Self.hexed(text) : text, as: type ?? typedType, locale: locale)
             return nil
         } catch { return error }
     }
@@ -220,7 +227,7 @@ public struct ScanFields: Equatable, Sendable {
     /// The kind that takes what was typed here: the smallest first, and of two the one with the sign as chosen. One
     /// that takes the other value too goes before it, or two offers could send a person back and forth.
     func offer(_ field: RuleRefusal.Field, locale: Locale) -> ValueType? {
-        guard shape.isNumber, !isPercent else { return nil }
+        guard shape.isNumber, !isPercent, ownKind == nil else { return nil }
         let kinds: [ValueType]
         switch refusal(field, locale: locale) {
         case .notWhole: kinds = [.float, .double]
@@ -237,7 +244,7 @@ public struct ScanFields: Equatable, Sendable {
 
     mutating func choose(_ type: ValueType, locale: Locale) {
         if type.isDecimal { setHex(false, locale: locale) } else { withSign = type.hasSign }
-        shape = type.shape
+        (shape, ownKind) = (type.shape, nil)
     }
 
     /// Going to a text or to bytes, and back, leaves every letter as it stands: "FF" typed as hex is "FF".
@@ -245,13 +252,14 @@ public struct ScanFields: Equatable, Sendable {
         if self.shape.isNumber, shape.isNumber { return choose(shape.type(withSign: withSign), locale: locale) }
         if shape == .allNumbers || shape == .bits { setHex(false, locale: locale) }
         if shape == .together, let kind = tableKind { table.begin(kind, isHex ? Self.hexed(value) : value, locale: locale) }
-        isHex = false
+        (isHex, ownKind) = (false, nil)
         self.shape = shape
     }
 
     /// The kind that a line of the table has for what is typed now; nil: it does not go there.
     private var tableKind: ScanTableKind? {
-        guard !value.isEmpty else { return nil }
+        // A value that a type of one's own shows is another one in memory.
+        guard !value.isEmpty, ownKind == nil else { return nil }
         return switch shape {
         case .whole1: .whole1
         case .whole2: .whole2
