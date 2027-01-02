@@ -94,6 +94,9 @@ extension WebBlock {
     /// The host of the page on screen.
     var shownHost: String? { crashed ? nil : shown.flatMap(WebAgentHosts.host(of:)) }
 
+    /// #3691: a page and its window have one list, and one question about it.
+    var foundHere: WebFoundSignIns { opener?.found ?? found }
+
     /// A sign-in of the person that was kept (#2914) starts as one that was just made.
     func startsSignedIn(on hosts: [String]) {
         for host in hosts {
@@ -118,8 +121,8 @@ extension WebBlockCommands {
     /// Before an agent's press or text. Returns when it may go; on a host the person signed in to that is after their Allow, and then
     /// all that was asked before is asked anew. `end`: when the call is over, for web.steps.
     func asksPerson(_ page: WebPage, for action: WebAction, until end: ContinuousClock.Instant?) async throws {
-        guard let block = blocks.blocks[page.owner.id], let host = block.shownHost, let answer = block.found.answer(for: host) else { return }
-        let found = block.found, document = page.input.documents
+        guard let block = blocks.block(page.owner.id), let host = block.shownHost, let answer = block.foundHere.answer(for: host) else { return }
+        let found = block.foundHere, document = page.input.documents
         if answer == .none {
             var limit = clock() + min(Self.answerTime, Self.callTime - action.time)
             if let end { limit = min(limit, end - .milliseconds(500)) }   // before web.steps ends the step itself
@@ -209,14 +212,15 @@ final class WebSecretNews: NSObject, WKScriptMessageHandler {
     @MainActor static func hears(_ controller: WKUserContentController, for block: WebBlock) {
         controller.addUserScript(script)
         controller.add(WebSecretNews(block), contentWorld: WebPageNews.world, name: name)
+        WebTypedNews.hears(controller)   // #3691
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let block, message.webView === block.view, block.view.input.personIsIn else { return }
+        guard let block = [block, block?.window].compactMap(\.self).first(where: { $0.view === message.webView }), block.view.input.personIsIn else { return }   // #3691: its window too
         // A secret in a frame is one of the page around it: that is where an agent presses.
         let frame = message.frameInfo, own = frame.isMainFrame ? WebAgentHosts.plain(frame.securityOrigin.host) : nil
         guard let host = own ?? block.shownHost else { return }
         block.personSignsIn()   // on any host: a page there that gives rights to another program is theirs from now on
-        block.found.typed(on: host, now: block.shownHost)
+        block.foundHere.typed(on: host, now: block.shownHost)
     }
 }

@@ -21,12 +21,12 @@ extension WebBlockCommands {
                     continue
                 }
                 // Nothing waits from the last look at the block to here, so the page is not the person's.
-                guard let path = self.pictures.keep(shot.png, for: page.owner.id) else {
+                guard let path = self.pictures.keep(shot.png, for: page.owner.opener?.id ?? page.owner.id) else {
                     throw ControlError("the picture could not be saved in the temporary folder", code: "unavailable")
                 }
                 var out: [String: ControlJSON] = ["path": .string(path), "width": .number(Double(shot.width)), "height": .number(Double(shot.height)),
                                                   "scale": .number(shot.scale), "marked": .number(Double(shot.marked)), "covered": .number(Double(covered)),
-                                                  "address": .string(seen.address)]
+                                                  "address": .string(page.owner.opener == nil ? seen.address : WebAddress.origin(URL(string: seen.address)))]
                 if let number = seen.number { out["snapshot"] = .string("s\(number)") }
                 return .object(out)
             }

@@ -445,13 +445,13 @@ extension WebBlockCommands {
 
     /// Some milliseconds, so no command waits for it.
     func checkCleared(_ id: String) throws {
-        if blocks.blocks[id]?.visits?.clearing != nil { throw Self.clears }
+        if blocks.block(id)?.visits?.clearing != nil { throw Self.clears }
     }
 
     /// #3675: right before an agent presses, types or chooses on a third site's page: the login of the visit goes first. Reading leaves it, or an
     /// agent that looks again and again would break the sign-in. What was asked before the wait is asked anew.
     func clearsFirst(_ page: WebPage) async throws {
-        guard let block = blocks.blocks[page.owner.id], let visits = block.visits, visits.isOutside || visits.clearing != nil else { return }
+        guard let block = blocks.block(page.owner.id), let visits = block.visits, visits.isOutside || visits.clearing != nil else { return }
         let documents = page.input.documents
         if visits.isOutside {
             if block.view.isLoading { block.stop() }   // its answer could bring the login again

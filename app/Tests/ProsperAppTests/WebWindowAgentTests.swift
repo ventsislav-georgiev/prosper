@@ -79,15 +79,16 @@ private extension ControlReply {
 
     // MARK: the rig
 
-    private nonisolated static func page(_ path: String) -> String {
+    private nonisolated static func page(_ path: String, at site: String) -> String {
         """
         <!doctype html><title>links</title><style>button,input,select{display:block;width:300px;height:40px}</style>
         <button id=l aria-label=Sign onclick="sign()">x</button><button id=b aria-label=Plain onclick="CLICKS++">x</button><input id=i aria-label=Name>
         <select id=s aria-label=List><option>one<option>two</select><p id=p></p>
-        <script>var W=null,CLICKS=0;function sign(){W=window.open('\(there)\(path)','w','width=500,height=600')}</script>
+        <script>var W=null,CLICKS=0;function sign(){W=window.open('\(site)\(path)','w','width=500,height=600')}</script>
         """
     }
     private nonisolated static func answer(_ q: WebTestServer.Request) -> WebTestServer.Reply? {
+        if q.path == "/form" { return .init(type: "text/html", body: form) }
         guard ["/login", "/close"].contains(q.path) else { return nil }
         return .init(type: "text/html", body: """
             <!doctype html><title>code 1234</title><button aria-label=Allow onclick="PRESSED++">x</button>
@@ -96,10 +97,10 @@ private extension ControlReply {
     }
 
     /// The session's block shows the page, whose button opens `path` of the other site. `persons`: the person opened it and has not shared it.
-    private func opened(_ path: String = "/login?code=77#part", persons: Bool = false, line: UInt = #line) async throws -> WindowRig {
+    private func opened(_ path: String = "/login?code=77#part", at there: String = there, persons: Bool = false, line: UInt = #line) async throws -> WindowRig {
         let site = WebTestSite(), proxy = try server { q, done in if let own = Self.answer(q) { done(own) } else { site.answer(q, done) } }
         let r = WindowRig(blocks: blocks(proxy.proxy), server: proxy)
-        site.page("/page", Self.page(path))
+        site.page("/page", Self.page(path, at: there))
         site.page("/two", "<!doctype html><title>two</title>")
         addTeardownBlock { @MainActor in r.blocks.closeAll() }
         if persons {
@@ -137,7 +138,7 @@ private extension ControlReply {
     private func assertUnknown(_ reply: ControlReply, _ note: String = "", line: UInt = #line) {
         assertRefused(reply, "gone", "your session has no such web block: web.list names those it has, web.open makes one", note, line: line)
     }
-    private static func conflict(_ id: String) -> String { "a window of this page is open, block \(id): web.close it, or wait until the person is done in it" }
+    private static func conflict(_ id: String) -> String { "a window of this page is open, block \(id): use it or web.close it" }
     /// A button of the person that the page itself never gets.
     private func presses(_ r: WindowRig, _ view: WebBlockView, _ type: NSEvent.EventType = .otherMouseDown) throws {
         view.input.noted(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 5, y: 5), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -241,9 +242,9 @@ private extension ControlReply {
         let r = try await opened(), (window, id, seen, _) = try await pair(r)
         let other = await WebReader(window.view).snapshot(max: 50)
         let theirs = try XCTUnwrap(try other.get().nodes.first { $0.label == "Allow" }?.ref)
-        for ref in [seen.ref("Plain"), theirs] {
+        for ref in [seen.ref("Plain"), theirs] {   // no agent was told of theirs
             let reply = try await r.send("web.click", ["ref": ref], block: id)
-            XCTAssertEqual(reply.code, "unavailable", "\(reply)")
+            XCTAssertEqual(reply.code, "conflict", "\(reply)")
         }
         let pressed = await js(window.view, "PRESSED")
         XCTAssertEqual(pressed, "0")
@@ -443,19 +444,336 @@ private extension ControlReply {
         XCTAssertFalse(r.blocks.ids.contains(id))
     }
 
-    // MARK: until #3691
+    // MARK: #3691: the window itself
 
-    func testNothingReadsTheWindowOrActsInIt() async throws {
-        let r = try await opened(), (window, id, _, _) = try await pair(r)
-        let words = "\(id) is a window of block \(r.id), and no agent reads or uses one yet: the person goes on in it, or web.close it"
-        for (command, args) in [("web.snapshot", [:]), ("web.screenshot", [:]), ("web.console", [:]), ("web.wait", ["text": "Allow", "timeout": 1]), ("web.click", ["ref": "s1:e1"]),
-                                ("web.type", ["key": "enter"]), ("web.choose", ["ref": "s1:e1", "value": "1"]), ("web.steps", ["steps": [["click": "s1:e1"]]]),
-                                ("web.point", ["ref": "s1:e1", "note": "here"])] as [(String, [String: Any])] {
-            assertRefused(try await r.send(command, args, block: id), "unavailable", words, command)
+    /// Of the site of the page, `internet`.
+    private nonisolated static let own = "http://login.example.test"
+    private nonisolated static let form = """
+        <!doctype html><title>code 1234</title><style>button,input,select,div{display:block;width:300px;height:24px;margin:0}</style>
+        <button aria-label=Allow onclick="PRESSED++">x</button><input id=u aria-label=User><input id=p type=password aria-label=Code><div id=e contenteditable aria-label=Editor></div>
+        <input id=g type=range min=0 max=10 value=5 aria-label=Slider><input id=f aria-label=Free value="free words"><select id=s aria-label=List><option>one<option>two</select><div id=more></div>
+        <script>var PRESSED=0;console.log('line from before')</script>
+        """
+    private static func persons(_ site: String) -> String {
+        "the person presses in this window while it is on \(site), which is not the site of its page; you can read it: say what to press and they do it"
+    }
+
+    private func reader(_ r: WindowRig, _ id: String, _ window: WebBlock) throws -> WebReader { try XCTUnwrap(r.commands.windowOwners[id]).reader(of: window.view) }
+
+    /// All that presses, types or chooses, with good refs.
+    private func acts(_ seen: ControlReply, line: UInt = #line) -> [(String, [String: Any])] {
+        [("web.click", ["ref": seen.ref("Allow", line: line)]), ("web.type", ["ref": seen.ref("Free", line: line), "text": "a"]), ("web.type", ["key": "tab"]),
+         ("web.choose", ["ref": seen.ref("List", line: line), "options": ["two"]]), ("web.steps", ["steps": [["click": seen.ref("Allow", line: line)]]])]
+    }
+    private func state(_ window: WebBlock) async -> String { await js(window.view, "PRESSED+f.value+s.value") }
+
+    /// The person's text, as AutoFill and the emoji panel bring it.
+    private func types(_ r: WindowRig, _ window: WebBlock, _ field: String, _ text: String, line: UInt = #line) async throws {
+        try await focuses(r, window, field, line: line)
+        try XCTUnwrap(window.view as? any NSTextInputClient, line: line).insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        let isIn = await until { await self.js(window.view, "\(field).value??\(field).textContent") == text }
+        XCTAssertTrue(isIn, "the text did not come into \(field)", line: line)
+        r.window.makeFirstResponder(nil)
+        r.window.personAsks = false
+    }
+    private func focuses(_ r: WindowRig, _ window: WebBlock, _ field: String, line: UInt = #line) async throws {
+        r.window.personAsks = true
+        XCTAssertTrue(r.window.makeFirstResponder(window.view), line: line)
+        _ = await js(window.view, "(\(field).focus(),1)")
+    }
+    private func node(_ reply: ControlReply, _ name: String, line: UInt = #line) -> [String: ControlJSON] {
+        guard case .array(let all)? = reply["nodes"] else { XCTFail("no nodes in \(reply)", line: line); return [:] }
+        for case .object(let node) in all where node["label"] == .string(name) { return node }
+        XCTFail("no node \(name) in \(reply)", line: line)
+        return [:]
+    }
+
+    // Its life: a command runs in it meanwhile.
+
+    func testTheWindowGoesWhileACommandRunsInIt() async throws {
+        for ofPage in [false, true] {
+            let r = try await opened("/form"), (_, id, _, _) = try await pair(r)
+            let wait = Task { try await r.send("web.wait", ["text": "later", "timeout": 30], block: id) }
+            let runs = await until { r.commands.windowOwners[id]?.running != nil }
+            XCTAssertTrue(runs)
+            if ofPage {
+                let closed = try await r.send("web.close")
+                XCTAssertEqual(closed["closed"], .bool(true), "\(closed)")
+                let over = try await wait.value
+                XCTAssertEqual(over.code, "gone", "\(over)")
+                XCTAssertTrue(r.commands.windowOwners.isEmpty)
+            } else {
+                try r.block().closesWindow()
+                assertRefused(try await wait.value, "gone", "the window closed; go on with block \(r.id)")
+            }
         }
+    }
+
+    /// As many sign-ins end: the button that was pressed closes the window.
+    func testAClickThatClosesTheWindow() async throws {
+        let r = try await opened("/form"), (window, id, _, _) = try await pair(r)
+        _ = await js(window.view, "(document.querySelector('button').onclick=()=>window.close(),1)")
+        let seen = try await r.send("web.snapshot", block: id), reply = try await r.send("web.click", ["ref": seen.ref("Allow")], block: id)
+        assertRefused(reply, "gone", "the window closed; go on with block \(r.id)")
+        XCTAssertTrue(try r.block().window == nil)
+    }
+
+    func testAWindowThatHangsAnswersInTime() async throws {
+        let r = try await opened("/form"), (window, id, _, _) = try await pair(r)
+        try reader(r, id, window).limit = .milliseconds(300)
+        _ = await js(window.view, "(setTimeout(()=>{for(;;);},0),1)")
+        let reply = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(reply.code, "unresponsive", "\(reply)")
+        let closed = try await r.send("web.close", block: id)
+        XCTAssertEqual(closed["closed"], .bool(true), "\(closed)")
+    }
+
+    func testThePersonComesWhileACommandRunsInTheWindow() async throws {
+        let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r), seen = try await r.send("web.snapshot", block: id)
+        let wait = Task { try await r.send("web.wait", ["text": "later", "timeout": 30], block: id) }
+        let runs = await until { r.commands.windowOwners[id]?.running != nil }
+        XCTAssertTrue(runs)
+        try presses(r, window.view)
+        let taken = try await wait.value
+        XCTAssertEqual(taken["taken"], .bool(true), "\(taken)")
+        XCTAssertTrue(taken["address"] == nil && taken["changes"] == nil, "\(taken)")
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        // Between the look for the element and the press.
+        let again = try await r.send("web.snapshot", block: id)
+        try reader(r, id, window).pause = { [weak self] in try? self?.presses(r, window.view) }
+        let click = try await r.send("web.click", ["ref": again.ref("Allow")], block: id)
+        XCTAssertEqual(click.code, "busy", "\(click) \(seen)")
+        let now = await state(window)
+        XCTAssertEqual(now, "0free wordsone")
+    }
+
+    // Rule 1: nobody was there.
+
+    func testAWindowNobodyTouchedIsUsedAsAPage() async throws {
+        let r = try await opened("/form"), (window, id, below, _) = try await pair(r), seen = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(seen["address"], .string(Self.there), "the path is told: \(seen)")
+        XCTAssertEqual(seen["title"], .string("code 1234"))
+        XCTAssertEqual(node(seen, "Free")["value"], .string("free words"))
+        for (command, args) in acts(seen) {
+            let reply = try await r.send(command, args, block: id)
+            XCTAssertEqual(reply["done"], .bool(true), "\(command) \(reply)")
+        }
+        let now = await state(window)
+        XCTAssertEqual(now.replacingOccurrences(of: "a", with: ""), "2free wordstwo")
+        let text = try await r.send("web.type", ["ref": seen.ref("User"), "text": "agents own"], block: id)
+        XCTAssertEqual(text["done"], .bool(true), "\(text)")
+        let after = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(node(after, "User")["value"], .string("agents own"))
+        let console = try await r.send("web.console", block: id)
+        XCTAssertTrue("\(console)".contains("line from before"), "\(console)")
+        XCTAssertEqual(console["address"], .string(Self.there))
+        let met = try await r.send("web.wait", ["text": "agents own", "timeout": 5], block: id)
+        XCTAssertEqual(met["met"], .bool(true), "\(met)")
+        let picture = try await r.send("web.screenshot", block: id)
+        XCTAssertEqual(picture["covered"], .number(0), "\(picture)")
+        XCTAssertEqual(picture["address"], .string(Self.there))
+        let point = try await r.send("web.point", ["ref": after.ref("Allow"), "note": "here"], block: id)
+        XCTAssertEqual(point["done"], .bool(true), "\(point)")
+        for (command, args) in [("web.open", ["url": Self.internet]), ("web.reload", [:])] as [(String, [String: Any])] {
+            assertRefused(try await r.send(command, args, block: id), "invalid", "a window goes where its page takes it: use the block that opened it", command)
+        }
+        // No ref is good in the other of the two.
+        for (ref, block) in [(below.ref("Plain"), id), (after.ref("Allow"), r.id)] {
+            let reply = try await r.send("web.click", ["ref": ref], block: block)
+            XCTAssertEqual(reply.code, "conflict", "\(reply)")
+        }
+    }
+
+    // Rule 2: the person was there.
+
+    func testNothingUntilGiveBack() async throws {
+        let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r), seen = try await r.send("web.snapshot", block: id)
+        try presses(r, window.view)
+        let all = acts(seen) + [("web.snapshot", [:]), ("web.screenshot", [:]), ("web.console", [:]), ("web.wait", ["text": "Allow", "timeout": 1]),
+                                ("web.choose", ["ref": seen.ref("List")]), ("web.point", ["ref": seen.ref("Allow"), "note": "here"])]
         // Each command that is for a page is one of these.
         XCTAssertEqual(WebBlockCommands.gates.filter { $0.value.needsPage && $0.key != "web.reload" }.count, 9)
-        let pressed = await js(window.view, "PRESSED")
-        XCTAssertEqual(pressed, "0")
+        XCTAssertEqual(Set(all.map(\.0)).count, 9)
+        for (command, args) in all {
+            let reply = try await r.send(command, args, block: id)
+            XCTAssertEqual(reply.code, "busy", "\(command) \(reply)")
+            XCTAssertTrue(reply.error?.hasPrefix(WebBlockCommands.takenWords) == true, command)
+        }
+        let given = Task { try await r.send("web.wait", ["given": true, "timeout": 30], block: id) }
+        let runs = await until { r.commands.windowOwners[id]?.running != nil }
+        XCTAssertTrue(runs)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        let met = try await given.value
+        XCTAssertEqual(met["met"], .bool(true), "\(met)")
+        let now = await state(window)
+        XCTAssertEqual(now, "0free wordsone")
+    }
+
+    func testAfterGiveBackItIsPressedOnTheSiteOfItsPageAlone() async throws {
+        for site in [Self.own, Self.there] {
+            let r = try await opened("/form", at: site), (window, id, _, _) = try await pair(r), old = try await r.send("web.snapshot", block: id)
+            let before = try await r.send("web.console", block: id)
+            XCTAssertTrue("\(before)".contains("line from before"), "\(before)")
+            try presses(r, window.view)
+            _ = await js(window.view, "(console.log('line of the person'),1)")
+            XCTAssertTrue(r.commands.giveBack(r.id))
+            // Lines of the old turn are dropped by the page only once it heard of the new one.
+            let isNew = await until {
+                _ = await self.js(window.view, "(console.log('line from after'),1)")
+                return "\(String(describing: try? await r.send("web.console", block: id)))".contains("line from after")
+            }
+            XCTAssertTrue(isNew, site)
+            let lines = "\(try await r.send("web.console", block: id))"
+            XCTAssertFalse(lines.contains("line from before") || lines.contains("line of the person"), "\(site) \(lines)")
+            let stale = try await r.send("web.click", ["ref": old.ref("Allow")], block: id)
+            XCTAssertEqual(stale.code, site == Self.own ? "conflict" : "invalid", "\(stale)")
+            let seen = try await r.send("web.snapshot", block: id)
+            XCTAssertEqual(node(seen, "Free")["value"], .string("free words"), site)
+            let picture = try await r.send("web.screenshot", block: id)
+            XCTAssertTrue(picture["path"] != nil, "\(picture)")
+            let choices = try await r.send("web.choose", ["ref": seen.ref("List")], block: id)
+            XCTAssertTrue(choices["options"] != nil, "\(choices)")
+            for (command, args) in acts(seen) {
+                let reply = try await r.send(command, args, block: id)
+                if site == Self.own { XCTAssertEqual(reply["done"], .bool(true), "\(command) \(reply)") } else { assertRefused(reply, "invalid", Self.persons(site), command) }
+            }
+            let now = await state(window)
+            XCTAssertEqual(now.replacingOccurrences(of: "a", with: ""), site == Self.own ? "2free wordstwo" : "0free wordsone")
+            // The page says what is true of its window.
+            let page = try await r.send("web.snapshot"), plain = try await r.send("web.click", ["ref": page.ref("Plain")])
+            assertRefused(plain, "conflict", site == Self.own ? Self.conflict(id) : "a window of this page is open, block \(id): web.close it, or wait until the person is done in it")
+        }
+    }
+
+    /// The window is on its way to another site, and the old page still there: nobody knows which of them gets the press.
+    func testTheSiteIsAskedRightBeforeThePress() async throws {
+        let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r)
+        try presses(r, window.view)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        let seen = try await r.send("web.snapshot", block: id)
+        try reader(r, id, window).pause = { [weak view = window.view] in
+            _ = await self.js(view, "(location.href='\(Self.there)/never',1)")
+            _ = await self.until { view?.url?.host() == "www.login.test" }
+        }
+        let reply = try await r.send("web.click", ["ref": seen.ref("Allow")], block: id)
+        XCTAssertEqual(reply.code, "invalid", "\(reply)")
+        XCTAssertTrue(reply.error?.hasPrefix("the person presses in this window") == true, "\(reply)")
+        let now = await js(window.view, "PRESSED")
+        XCTAssertEqual(now, "0")
+    }
+
+    // Rule 3: the person signed in earlier in this block.
+
+    func testSignedInEarlierItIsReadAndNotPressedElsewhere() async throws {
+        for site in [Self.own, Self.there] {
+            let r = try await opened("/form", at: site)
+            try r.block().personSignsIn()
+            let (window, id, _, _) = try await pair(r), seen = try await r.send("web.snapshot", block: id)
+            XCTAssertFalse(window.view.input.personWasHere)
+            XCTAssertEqual(node(seen, "Free")["value"], .string("free words"), site)
+            for (command, args) in acts(seen) {
+                let reply = try await r.send(command, args, block: id)
+                if site == Self.own { XCTAssertEqual(reply["done"], .bool(true), "\(command) \(reply)") } else { assertRefused(reply, "invalid", Self.persons(site), command) }
+            }
+        }
+    }
+
+    /// Rule 6: a host the person said no to, on the page or in the window.
+    func testTheWindowAsksWhatAPageAsks() async throws {
+        let r = try await opened("/form"), found = try r.block().found
+        found.adds("www.login.test")
+        found.answers(false, on: "www.login.test")
+        let (window, id, _, _) = try await pair(r), seen = try await r.send("web.snapshot", block: id)
+        assertRefused(try await r.send("web.click", ["ref": seen.ref("Allow")], block: id), "refused", "the person does not let you press or type on www.login.test: ask them to do it")
+        found.answers(true, on: "www.login.test")
+        let reply = try await r.send("web.click", ["ref": seen.ref("Allow")], block: id)
+        XCTAssertEqual(reply["done"], .bool(true), "\(reply)")
+        let now = await js(window.view, "PRESSED")
+        XCTAssertEqual(now, "1")
+    }
+
+    // Rule 4: what the person typed.
+
+    func testWhatThePersonTypedIsNeverReadAgain() async throws {
+        let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r), view = window.view, secrets = ["ann-typed", "hunter-typed", "edit-typed"]
+        for (field, text) in zip(["u", "p", "e"], secrets) { try await types(r, window, field, text) }
+        try await focuses(r, window, "g")
+        view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: r.window.windowNumber,
+                                                          context: nil, characters: "\u{F703}", charactersIgnoringModifiers: "\u{F703}", isARepeat: false, keyCode: 124)))
+        let isMoved = await until { await self.js(view, "g.value") == "6" }
+        XCTAssertTrue(isMoved)
+        r.window.makeFirstResponder(nil)
+        r.window.personAsks = false
+        XCTAssertTrue(try r.block().personSignedIn, "a password typed in the window is a sign-in")
+        // Shown in clear, and copied in two ways.
+        _ = await js(view, "(p.type='text',(c=>(c.id='c1',c.setAttribute('aria-label','Copy1'),more.before(c)))(u.cloneNode()),more.insertAdjacentHTML('beforebegin','<input id=c2 aria-label=Copy2>'),c2.value=p.value,1)")
+        let copied = await js(view, "p.type+c1.value+c2.value")
+        XCTAssertEqual(copied, "textann-typedhunter-typed", "there is nothing to hide")
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        func assertSecret(_ note: String, line: UInt = #line) async throws -> ControlReply {
+            let seen = try await r.send("web.snapshot", block: id), all = "\(seen)"
+            for secret in secrets { XCTAssertFalse(all.contains(secret), "\(note): \(secret) in \(all)", line: line) }
+            for name in ["User", "Code", "Editor", "Slider", "Copy1", "Copy2"] {
+                let node = node(seen, name, line: line)
+                XCTAssertEqual(node["filled"], .bool(true), "\(note) \(name)", line: line)
+                XCTAssertTrue(node["value"] == nil, "\(note) \(name)", line: line)
+            }
+            XCTAssertEqual(self.node(seen, "Free", line: line)["value"], .string("free words"), note, line: line)
+            return seen
+        }
+        _ = try await assertSecret("after Give Back")
+        _ = await js(view, "(history.pushState(0,'','/form2'),1)")
+        let seen = try await assertSecret("after a move in the page")
+        let picture = try await r.send("web.screenshot", ["marks": false], block: id)
+        XCTAssertEqual(picture["covered"], .number(6), "\(picture)")
+        let slider = try await r.send("web.choose", ["ref": seen.ref("Slider")], block: id)
+        XCTAssertEqual(slider.result, .object(["filled": .bool(true)]), "\(slider)")
+        for secret in secrets {
+            let wait = try await r.send("web.wait", ["text": secret, "timeout": 1], block: id)
+            XCTAssertEqual(wait["met"], .bool(false), "\(secret) \(wait)")
+        }
+        _ = await js(view, "(u.focus(),u.select(),1)")
+        let selection = await (try reader(r, id, window)).selection()
+        XCTAssertEqual(try selection.get(), .secret)
+        // What an agent types is not the person's, in this window too.
+        let typed = try await r.send("web.type", ["ref": seen.ref("Free"), "text": "agents own", "replace": true], block: id)
+        XCTAssertEqual(typed["done"], .bool(true), "\(typed)")
+        let after = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(node(after, "Free")["value"], .string("agents own"), "\(after)")
+        XCTAssertEqual(node(after, "User")["filled"], .bool(true))
+    }
+
+    /// Where our script never ran nobody knows what was typed.
+    func testADocumentNobodyListenedInTellsNoField() async throws {
+        let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r)
+        _ = try await window.view.evaluateJavaScript("delete globalThis[Symbol.for('typed')]", in: nil, contentWorld: WebReader.world.world)
+        let before = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(node(before, "Free")["value"], .string("free words"), "nobody was there")
+        try presses(r, window.view)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        let after = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(node(after, "Free")["filled"], .bool(true), "\(after)")
+    }
+
+    /// Rule 5: a password field as in a page, and a page that has a window reads its own fields as ever.
+    func testAPasswordFieldAndThePageBelowAreAsInAPage() async throws {
+        let r = try await opened("/form"), (_, id, _, _) = try await pair(r), seen = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(node(seen, "Code")["filled"], .bool(false))
+        let typed = try await r.send("web.type", ["ref": seen.ref("Code"), "text": "made-up"], block: id)
+        XCTAssertEqual(typed["done"], .bool(true), "\(typed)")
+        let after = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(node(after, "Code")["filled"], .bool(true))
+        XCTAssertFalse("\(after)".contains("made-up"))
+        let view = try r.view()
+        r.window.personAsks = true
+        XCTAssertTrue(r.window.makeFirstResponder(view))
+        _ = await js(view, "(i.focus(),1)")
+        try XCTUnwrap(view as? any NSTextInputClient).insertText("below", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let isIn = await until { await self.js(view, "i.value") == "below" }
+        XCTAssertTrue(isIn)
+        r.window.makeFirstResponder(nil)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        let page = try await r.send("web.snapshot")
+        XCTAssertEqual(node(page, "Name")["value"], .string("below"), "\(page)")
     }
 }

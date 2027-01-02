@@ -112,6 +112,10 @@ enum WebStroke {
     private var personPressed: ContinuousClock.Instant?
     /// #3622: the person pressed, typed or edited here, and neither gave the page back nor has an agent acted since.
     private(set) var personIsIn = false
+    /// #3691: the person pressed, typed or edited here at any time; Give Back does not change it.
+    private(set) var personWasHere = false
+    /// #3691: an agent acted here since the person last did.
+    private(set) var isAgents = false
 
     /// #3672: what agents did that can change this page, counted when it begins: every event and choice (`begin`), every look for an element,
     /// which may scroll (`locate`), and every address. Reading is none of it, and neither is what is refused while the person has the page.
@@ -337,9 +341,9 @@ enum WebStroke {
         if view.guardian.block?.refusesAgent == true { return .gone }   // #3621
         if isBusy { return .busy }
         (running, sent, startDocuments, startEvents) = (true, 0, documents, events)
-        personIsIn = false
+        (personIsIn, isAgents) = (false, true)
         agentBegins()
-        view.guardian.block?.found.goesOn()   // #3622
+        view.guardian.block?.foundHere.goesOn()   // #3622
         guards.begin(view)
         raiseNet()
         return nil
@@ -743,6 +747,7 @@ enum WebStroke {
     /// On a page that is there, in a block an agent may use. True: the page was free.
     @discardableResult func takesOver() -> Bool {
         pressTakes = false
+        (personWasHere, isAgents) = (true, false)
         guard let block = view?.guardian.block, block.hasPage else { return false }
         personIsIn = true
         block.personUsed()   // #3621: also on a page no agent may use yet

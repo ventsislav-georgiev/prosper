@@ -494,8 +494,15 @@ package enum WebReaderScript {
           || inside || field(attr(el, 'title')) || field(attr(el, 'placeholder'));
       };
 
+      // #3691: in a window the person used: a field they typed in, a copy of one, and every field of a document nobody listened in (WebTypedNews).
+      const book = keepsTyped ? globalThis[Symbol.for('typed')] : null;
+      const isTyped = el => {
+        const name = tag(el), isText = name === 'input' || name === 'textarea';
+        if (!keepsTyped || !(name in values || isEditor(el))) return false;
+        return !book?.documents.has(owner(el)) || book.has(el) || (name !== 'select' && book.holds(isText ? values[name](el) : textOf(el)));
+      };
       // A field whose value is never read out: only whether it has one.
-      const isSecret = (el, t) => t === 'password' || passwords.has(el) || isMasked(el)
+      const isSecret = (el, t) => t === 'password' || passwords.has(el) || isMasked(el) || isTyped(el)
         || attr(el, 'autocomplete').toLowerCase().split(/\s+/).some(k => k === 'one-time-code' || k.startsWith('cc-') || k.endsWith('-password'));
 
       const active = () => {
@@ -527,7 +534,8 @@ package enum WebReaderScript {
         } else if (!(name in values) && !isSecret(el, t)) {
           o.value = field(attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow')) || undefined;
         }
-        if (t === 'checkbox' || t === 'radio') o.checked = get(HTMLInputElement, 'checked')(el) && !get(HTMLInputElement, 'indeterminate')(el);
+        if ((t === 'checkbox' || t === 'radio') && isTyped(el)) o.filled = true;
+        else if (t === 'checkbox' || t === 'radio') o.checked = get(HTMLInputElement, 'checked')(el) && !get(HTMLInputElement, 'indeterminate')(el);
         else if (has(el, 'aria-checked')) o.checked = attr(el, 'aria-checked') === 'true';
         if (matches(el, ':disabled') || attr(el, 'aria-disabled') === 'true') o.disabled = true;
         if (has(el, 'aria-expanded')) o.expanded = attr(el, 'aria-expanded') === 'true';
@@ -1370,7 +1378,7 @@ package enum WebReaderScript {
             if (name in documents || name === 'object' || name === 'embed') cover(el, outward(el, [rect(el)]));
             else if (isUnseen(el)) { hasUnseen = true; cover(el, outward(el, [rect(el)])); }
             else if (name in values) {
-              if (!['checkbox', 'radio'].includes(t) && values[name](el) !== '' && isSecret(el, t)) cover(el, outward(el, [rect(el)]));
+              if ((!['checkbox', 'radio'].includes(t) || isTyped(el)) && values[name](el) !== '' && isSecret(el, t)) cover(el, outward(el, [rect(el)]));
               continue;
             } else if (isKeptEditor(el) && (first(el) || root)) cover(el, outward(el, [rect(el), textRect(el)]));
             for (let c = first(el); c; c = next(c)) {

@@ -332,7 +332,7 @@ import WebKit
     /// server that never answers leaves the old page up under it.
     private var committed: URL? {
         didSet {
-            found.moved(to: committed.flatMap(WebAgentHosts.host(of:)))
+            foundHere.moved(to: committed.flatMap(WebAgentHosts.host(of:)))
             turned()
         }
     }
@@ -472,7 +472,7 @@ import WebKit
         visits = opener.visits.map { WebVisits(windowOf: $0, from: opener.committed) }
         let guardian = WebBlockGuard(kind: opener.kind, isWindows: true), lines = WebConsole()
         view = WebBlockView(guardian: guardian, configuration: configuration)
-        lines.view = { [weak view] in view }
+        (lines.view, lines.isFree) = ({ [weak view] in view }, { [weak self] in self?.isAgentsNow == true })
         console = { lines }
         taking = { [weak opener] in opener?.taking() }   // who has the page has its window
         guardian.block = self

@@ -19,6 +19,7 @@ extension WebBlockCommands {
                 guard case .object(var out) = try JSONDecoder().decode(ControlJSON.self, from: JSONEncoder().encode(shown)) else {
                     throw Self.failed(.failed)
                 }
+                if page.owner.opener != nil { out["address"] = .string(WebAddress.origin(URL(string: shown.address))) }   // #3691: its path can be a code
                 out["hidden"] = .bool(!page.isOnScreen)
                 if self.blocks.isIncomplete(page.owner.id) { out["incomplete"] = .bool(true) }
                 return .object(out)
@@ -204,7 +205,7 @@ extension WebBlockCommands {
         let news = await settled(page)
         // Nothing waits from here on, so what is looked at now holds for the whole answer.
         try checkRun(page)
-        guard let state = blocks.state(of: page.owner.id) else { throw ControlError.gone("the block was closed") }
+        guard let state = blocks.state(of: page.owner.id) else { throw Self.closed(page.owner) }
         var out: [String: ControlJSON] = ["address": .string(state.address), "loading": .bool(state.isLoading)]
         func none(_ why: String) { (out["changes"], out["reason"]) = (.null, .string(why)) }
         if isTaken(page) {
@@ -216,7 +217,7 @@ extension WebBlockCommands {
             return out
         }
         // #3621: what was asked for was sent, so this is no error; but nothing of this page is told.
-        if let host = blocks.blocks[page.owner.id]?.neverHost {
+        if let host = blocks.block(page.owner.id)?.neverHost {
             none(Self.never(host).message)
             return out
         }

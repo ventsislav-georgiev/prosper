@@ -417,7 +417,8 @@ import ProsperBlockCore
                 said.append(line.trimmingCharacters(in: .whitespaces))
             }
         }
-        XCTAssertEqual(said.sorted(), ["if WebWindow.isOn, block?.hosts == nil { return opensWindow(action, with: configuration, in: webView) }", "static var isOn = false"])
+        XCTAssertEqual(said.sorted(), ["guard WebWindow.isOn else { return }",   // #3691: what a person types is heard only where windows are
+                                       "if WebWindow.isOn, block?.hosts == nil { return opensWindow(action, with: configuration, in: webView) }", "static var isOn = false"])
     }
 
     // MARK: its end

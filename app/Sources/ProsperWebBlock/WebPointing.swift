@@ -65,13 +65,13 @@ extension WebBlockCommands {
 
     /// The person dismisses it; with `number` only that one, so a late click does not end a newer one.
     public func endPointing(_ id: String, _ number: Int? = nil) {
-        guard let owner = owners[id], let told = owner.pointed?.told, number == nil || number == told.number else { return }
+        guard let owner = owners[id] ?? windowOwners[id], let told = owner.pointed?.told, number == nil || number == told.number else { return }
         owner.pointed = nil
     }
 
     private func pointed(_ id: String) -> WebPointed? {
-        guard let owner = owners[id], let pointed = owner.pointed else { return nil }
-        if let block = blocks.blocks[id], !block.crashed, let input = pointed.input, block.view.input === input, input.documents == pointed.documents { return pointed }
+        guard let owner = owners[id] ?? windowOwners[id], let pointed = owner.pointed else { return nil }
+        if let block = blocks.block(id), !block.crashed, let input = pointed.input, block.view.input === input, input.documents == pointed.documents { return pointed }
         owner.pointed = nil
         return nil
     }

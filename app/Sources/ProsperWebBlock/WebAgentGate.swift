@@ -33,13 +33,15 @@ extension WebBlockCommands {
 
     /// Is the page of the block for an agent at all?
     func checkHost(_ id: String) throws {
-        if let host = blocks.blocks[id]?.neverHost { throw Self.never(host) }
+        if let host = blocks.block(id)?.neverHost { throw Self.never(host) }
     }
 
     /// May an agent press, type or choose on it? WebInput asks the same right before each event.
     func checkActs(_ page: WebPage) throws {
         try checkHost(page.owner.id)
-        if blocks.blocks[page.owner.id]?.isPersonsSignIn == true { throw Self.personSigns }
+        guard let block = blocks.block(page.owner.id) else { return }
+        if block.isPersonsSignIn { throw Self.personSigns }
+        if block.isPersonsWindow { throw Self.personPresses(block.windowsSite) }   // #3691
     }
 }
 
@@ -54,9 +56,9 @@ extension WebBlock {
     }
 
     /// A page of signing in, in a block in which the person signed in.
-    var isPersonsSignIn: Bool { personSignedIn && addresses.contains { WebAgentHosts.kind(of: $0, isMarked: true) == .signIn } }
+    var isPersonsSignIn: Bool { (personSignedIn || opener?.personSignedIn == true) && addresses.contains { WebAgentHosts.kind(of: $0, isMarked: true) == .signIn } }
 
-    var refusesAgent: Bool { neverHost != nil || isPersonsSignIn || addresses.contains(where: found.isClosed) }   // #3622
+    var refusesAgent: Bool { neverHost != nil || isPersonsSignIn || isPersonsWindow || addresses.contains(where: foundHere.isClosed) }   // #3622, #3691
 
     /// The person pressed, typed or pasted on the page, or gave their passkey to it. Never the agent, and never the page's word alone.
     func personUsed() {

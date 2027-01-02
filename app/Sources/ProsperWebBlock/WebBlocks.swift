@@ -280,13 +280,16 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2821: the blocks and the opens that run.
     package var ids: Set<String> { Set(blocks.keys).union(opening.keys) }
 
-    public func view(for id: String) -> NSView? { blocks[id]?.view }
+    /// #3691: the block `id`, or the open window of that id.
+    func block(_ id: String) -> WebBlock? { blocks[id] ?? blocks.values.lazy.compactMap(\.window).first { $0.name?.id == id } }
+
+    public func view(for id: String) -> NSView? { block(id)?.view }
 
     /// #2820: clicks, text and keys for the block.
     package func input(for id: String) -> WebInput? { blocks[id]?.view.input }
 
     public func state(of id: String) -> WebBlockState? {
-        guard let block = blocks[id] else { return nil }
+        guard let block = block(id) else { return nil }
         return WebBlockState(address: block.address, title: block.view.title ?? "",
                              blockedHost: block.blockedHost, isLoading: block.view.isLoading, isCrashed: block.crashed,
                              isStrict: block.isStrict)

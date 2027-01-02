@@ -466,7 +466,8 @@ package struct WebTaken: Equatable, Sendable {
                 }
             }
             calls += 1
-            view.callAsyncJavaScript(WebReaderScript.source, arguments: arguments, in: nil, in: world.world) { result in
+            let all = arguments.merging(["keepsTyped": (view as? WebBlockView)?.keepsTyped == true]) { $1 }   // #3691
+            view.callAsyncJavaScript(WebReaderScript.source, arguments: all, in: nil, in: world.world) { result in
                 clock.cancel()
                 // The script catches its own errors, so one from WebKit means the page or its process went away.
                 guard case .success(let value) = result else { return once.answer(.failure(.stale)) }

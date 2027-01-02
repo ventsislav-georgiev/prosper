@@ -162,6 +162,9 @@ struct WebConsoleLine: Equatable {
         documentTurn = turn
     }
 
+    /// #3691: nothing from before is told any more.
+    func drops() { clear() }
+
     func scriptsRun() { runsScripts = true }
 
     /// The process ended or the block did.
@@ -400,10 +403,10 @@ extension WebBlockCommands {
     func console(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         let since = args.number("since")
         if let since, !(0...9e15).contains(since) || since != since.rounded() { throw ControlError("since is a whole number, next of your last web.console", code: "invalid") }
-        let owner = try own(registry, args), view = try consolePage(owner)
-        await owner.console.asks(within: .milliseconds(200))
-        guard try own(registry, args) === owner, try consolePage(owner) === view else { throw ControlError.gone("the block was closed, or opened again") }
-        var out = owner.console.answer(since: since.map { Int($0) }, errors: args.bool("errors") == true)
+        let owner = try own(registry, args), view = try consolePage(owner), lines = blocks.block(owner.id)?.console() ?? owner.console
+        await lines.asks(within: .milliseconds(200))
+        guard try own(registry, args) === owner, try consolePage(owner) === view else { throw owner.opener == nil ? ControlError.gone("the block was closed, or opened again") : Self.closed(owner) }
+        var out = lines.answer(since: since.map { Int($0) }, errors: args.bool("errors") == true)
         out["address"] = .string(blocks.state(of: owner.id)?.address ?? "")
         return .object(out)
     }

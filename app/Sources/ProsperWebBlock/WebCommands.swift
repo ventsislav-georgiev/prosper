@@ -53,6 +53,8 @@ extension WebBlockHost {
     private var given: Set<String> = []
     /// #3263: the block that opened it, by the id of each window, also of one that closed. They go with that block.
     private(set) var windows: [String: String] = [:]
+    /// #3691: what a command works on in each of these, as `owners` for a block.
+    private(set) var windowOwners: [String: WebOwner] = [:]
     /// #2865: the ids that were hidden when they closed: the open that ran still has a line for the log to come.
     private var closedHidden: Set<String> = []
     /// The sessions whose new blocks are strict because the person said so. Not in a block, or a close would get around it.
@@ -88,9 +90,10 @@ extension WebBlockHost {
         }
         blocks.console = { [weak self] in self?.owners[$0]?.console }
         blocks.namesWindow = { [weak self] opener in
-            guard let self, owners[opener] != nil else { return nil }
+            guard let self, let owner = owners[opener] else { return nil }
             let id = freshID()
             windows[id] = opener
+            windowOwners[id] = WebOwner(window: id, of: owner)
             return id
         }
         blocks.noted = { [weak self] id, notice in
@@ -218,11 +221,11 @@ extension WebBlockHost {
         guard let gate = Self.gates[name] else { throw ControlError("\(name) is not among the commands a page may get, so nothing was done", code: "invalid") }
         if gate == .opens { try Self.checkAddress(args.string("url").flatMap { URL(string: $0) }) }
         if let reply = try onWindow(name, gate, registry, args) { return reply }   // #3263
-        guard name != "web.close", let id = args.string("block"), let owner = owners[id], !owner.isHidden, owner.session == (try? session(registry)) else {
+        guard name != "web.close", let id = args.string("block"), let owner = owners[id] ?? windowOwners[id], !owner.isHidden, owner.session == (try? session(registry)) else {
             return try await run(registry, args)
         }
-        let before = signIns.sight(of: id)
-        func check() throws { if signIns.sight(of: id).isShut || signIns.sight(of: id).answers > before.answers { throw ControlError(Self.shutWords, code: "busy") } }
+        let sight = { [signIns, of = owner.opener?.id ?? id] in signIns.sight(of: of) }, before = sight()
+        func check() throws { if sight().isShut || sight().answers > before.answers { throw ControlError(Self.shutWords, code: "busy") } }
         try check()
         if gate != .free { try checkCleared(id) }   // #3267
         if gate.needsPage { try checkHost(id) }
@@ -432,6 +435,11 @@ extension WebBlockHost {
         owner.isShut = { [weak signIns, id = owner.id] in signIns?.sight(of: id).isShut == true }
         owner.isNever = { [weak self, id = owner.id] in self?.blocks.blocks[id]?.neverHost != nil }
         owner.begins { [weak self] in self?.tookOver($0) }
+        let turned = owner.taking.changed
+        owner.taking.changed = { [weak self, id = owner.id] in
+            turned()
+            self?.blocks.blocks[id]?.window?.console()?.turns()   // #3691
+        }
         owner.console.view = { [weak self, id = owner.id] in self?.blocks.view(for: id) as? WebBlockView }
         owners[owner.id] = owner
     }
@@ -502,6 +510,8 @@ extension WebBlockHost {
             if owner.isHidden { closedHidden.insert(owner.id) }
             owners[owner.id] = nil
             windows = windows.filter { $0.value != owner.id }
+            windowOwners(of: owner.id).forEach { $0.runs.cancel() }
+            windowOwners = windowOwners.filter { windows[$0.key] != nil }
             owner.runs.cancel()
             owner.moving = nil
             pictures.drop(owner.id)
@@ -555,6 +565,7 @@ extension WebBlockHost {
     func own(_ registry: ControlRegistry, _ args: [String: ControlJSON],
                      or none: String = "your session has no such web block: web.list names those it has, web.open makes one") throws -> WebOwner {
         let session = try session(registry)
+        if let window = try windowOwner(args.string("block") ?? "", for: session) { return window }   // #3691
         guard let owner = owners[args.string("block") ?? ""], !owner.isHidden, owner.session == session else {
             throw ControlError.gone(none)
         }
@@ -581,7 +592,7 @@ extension WebBlockHost {
     /// The view of a block that has a page.
     func pageView(of owner: WebOwner) throws -> WebBlockView {
         guard let state = blocks.state(of: owner.id), let view = blocks.view(for: owner.id) as? WebBlockView else {
-            throw ControlError.gone("the block has no page, its last one did not load: use web.open with this block")
+            throw owner.opener == nil ? ControlError.gone("the block has no page, its last one did not load: use web.open with this block") : Self.closed(owner)
         }
         if state.isCrashed { throw ControlError.gone("the page crashed: use web.open with this block") }
         return view
@@ -597,7 +608,7 @@ extension WebBlockHost {
     func checkThere(_ page: WebPage) throws {
         try checkRun(page)
         if blocks.state(of: page.owner.id)?.isCrashed == true { throw ControlError.gone("the page crashed: use web.open with this block") }
-        guard blocks.view(for: page.owner.id) === page.view else { throw ControlError.gone("the block was closed") }
+        guard blocks.view(for: page.owner.id) === page.view else { throw Self.closed(page.owner) }
     }
 
     func checkRun(_ page: WebPage) throws { try page.owner.runs.check(page.run) }
@@ -634,7 +645,10 @@ extension WebBlockHost {
     /// #2836: the person opened it. Until it is shared it is not there for an agent.
     let isPersons: Bool
     var isShared = false
-    var isHidden: Bool { isPersons && !isShared }
+    var isHidden: Bool { isWindow ? opener?.isHidden ?? true : isPersons && !isShared }
+    /// #3691: of a window: the block that opened it, which says who shares it and who has it.
+    private(set) weak var opener: WebOwner?
+    private let isWindow: Bool
     /// The whole address the last open asked for: for the person's eyes and to open it again, never for an agent.
     var asked = ""
     /// An address of the person loads.
@@ -644,7 +658,7 @@ extension WebBlockHost {
     /// #2878: what the person asked about, the newest last. Nowhere but here.
     private(set) var picks: [WebPick] = []
     /// #2950: whether the person has the page.
-    let taking = BlockTaking()
+    let taking: BlockTaking
     /// #2968: what its page wrote to the console.
     let console = WebConsole()
     /// #3355: a sign-in runs in it that no agent may see.
@@ -662,7 +676,11 @@ extension WebBlockHost {
     /// The picks from before the person took the page over, and those whose element is no ref any more because they gave it back.
     private var earlier: Set<String> = [], spent: Set<String> = []
 
-    init(id: String, session: String, isPersons: Bool = false) { (self.id, self.session, self.isPersons) = (id, session, isPersons) }
+    init(id: String, session: String, isPersons: Bool = false) { (self.id, self.session, self.isPersons, taking, isWindow) = (id, session, isPersons, BlockTaking(), false) }
+    init(window id: String, of opener: WebOwner) {
+        (self.id, session, isPersons, taking, isWindow) = (id, opener.session, false, opener.taking, true)
+        self.opener = opener
+    }
 
     /// Two asks can wait in a busy session, so a new pick does not end the one before; the 9th ends the 1st.
     func offers(_ pick: WebPick) {

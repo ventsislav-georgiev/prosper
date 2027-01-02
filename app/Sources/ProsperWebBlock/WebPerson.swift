@@ -184,9 +184,11 @@ extension WebBlockCommands {
             owner.endsSharing()
             pictures.drop(id)
             blocks.blocks[id]?.found.drops()   // #3622
+            windowsUnshared(id)   // #3691
         }
         owner.isShared = on
         owner.console.sharingChanged(to: on)
+        blocks.blocks[id]?.window?.console()?.turns()   // #3691
         if !on, run?.isOpen == true { blocks.stop(id) }
     }
 
@@ -198,7 +200,7 @@ extension WebBlockCommands {
     /// #2796: the host may close block `id` to save memory: an agent opened it, it has a page, nothing runs on it, and the person
     /// never took it: they may have signed in there. A press that became a selection counts as taken here.
     public func isSpare(_ id: String) -> Bool {
-        guard let owner = owners[id], !owner.isPersons, owner.taking.count == 0, owner.running == nil, owner.moving == nil, !signIns.holds(id) else { return false }
+        guard let owner = owners[id], !owner.isPersons, owner.taking.count == 0, owner.running == nil, owner.moving == nil, !signIns.holds(id), window(of: id) == nil else { return false }
         return blocks.state(of: id)?.isCrashed == false
     }
 
@@ -412,6 +414,7 @@ extension WebBlockCommands {
     @discardableResult public func giveBack(_ id: String, as number: Int? = nil) -> Bool {
         guard let owner = owners[id], owner.taking.giveBack(as: number) else { return false }
         owner.forgetsRefs()
+        windowsGivenBack(id)   // #3691
         inputs(of: id).forEach { $0.handedBack() }
         return true
     }
