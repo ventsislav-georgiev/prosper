@@ -82,6 +82,7 @@ private extension ControlReply {
         let server = try server { r, done in
             if r.path == "/never", r.method == "GET" { return }
             if r.path == "/loop" { return done(.init(status: "302 Found", headers: ["Location: /loop"])) }
+            if r.path == "/once", r.head.contains("been=1") { return done(.init(status: "302 Found", headers: ["Location: \(r.query("then"))"])) }   // #3693: the second time
             let set = r.query("c").split(separator: "|").map { "Set-Cookie: \($0)" }, to = r.query("to")
             if !to.isEmpty { return done(.init(status: "302 Found", headers: set + ["Location: \(to)"])) }
             done(.init(type: "text/html", body: "<!doctype html><title>\(r.path)</title><p>page", headers: set))
@@ -980,17 +981,24 @@ private extension ControlReply {
     @MainActor private final class Steps {
         let store = WKWebsiteDataStore.nonPersistent(), visits: WebVisits
         var page: URL
+        /// What was asked for last answers with a redirect, so the next address is where that leads.
+        private var isRedirected = false
         init(at page: String) throws {
             visits = WebVisits(store)
             self.page = try XCTUnwrap(URL(string: page))
         }
 
-        /// False: it was stopped. `cookie`: what its page sets.
-        func goes(_ address: String, isPost: Bool = false, cookie: String? = nil) async throws -> Bool {
+        /// False: it was stopped. `cookie`: what its page sets. `inHistory`: a step, and each redirect of one. `redirects`: no page of it comes.
+        func goes(_ address: String, isPost: Bool = false, cookie: String? = nil, inHistory: Bool = false, redirects: Bool = false) async throws -> Bool {
             let url = try XCTUnwrap(URL(string: address)), visits = visits
-            guard visits.goes(from: page, to: url, inHistory: false, isPost: isPost) else { return false }
+            guard visits.goes(from: page, to: url, inHistory: inHistory, isPost: isPost, isThere: isRedirected) else { return false }
             await withCheckedContinuation { done in visits.lets(url, refused: { done.resume() }) { done.resume() } }
             if let cookie, let host = url.host() { try await sets(cookie, host) }
+            isRedirected = redirects
+            if redirects {
+                visits.starts()
+                return true
+            }
             visits.comes(url)
             page = url
             return true
@@ -1042,6 +1050,198 @@ private extension ControlReply {
                 XCTAssertEqual(left, ["mine"], note)
                 XCTAssertFalse(visits.isOn, note)
             }
+        }
+    }
+
+    // MARK: a step back to signing in (#3693)
+
+    /// `two`: the sign-in page has two pages, so the company's page is two steps from the first. Ends at the company's page.
+    private func atThirdAfterTwo(_ r: VisitRig, _ first: String, _ second: String, line: UInt = #line) async throws {
+        r.blocks.closeAll()
+        r.id = "w-none"
+        try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]), line: line)
+        try await moves(r, to: first, line: line)
+        try r.personPresses()
+        try await moves(r, to: second, line: line)
+        try await moves(r, to: Self.address(Self.third, "/company", set: ["company=1"]), line: line)
+    }
+
+    /// The person signs in again after a step back, and comes to their company's page a second time. The service's answer there can be a redirect of
+    /// the company too, which brings no page.
+    func testAStepBackToSigningInLeavesTheCompanysPageOpen() async throws {
+        let r = try rig()
+        for way in ["a page", "a redirect"] {
+            try await atThird(r, Self.asksA)
+            let block = try r.block(), list = block.view.backForwardList, signIn = try XCTUnwrap(list.backItem?.url.absoluteString)
+            XCTAssertTrue(r.commands.back(r.id))
+            await arrives(block, signIn)
+            XCTAssertTrue(try r.visits().isBlind, way)
+            if way == "a redirect" {
+                let again = Self.B + "/again"
+                try await moves(r, to: Self.address(Self.third, "/through", to: again), end: again)
+                XCTAssertEqual(sent(r, "/again"), "Cookie: in=1", way)
+            }
+            try await moves(r, to: Self.third + "/company2")
+            XCTAssertTrue(r.commands.notice(of: r.id) == nil, way)
+            XCTAssertTrue(try r.visits().isOutside && !r.visits().isBlind, way)
+            try await assertCookies(r, ["mine=1", "in=1", "company=1"], way)
+            try await moves(r, to: Self.address(Self.B, "/acs", to: Self.home + "/back"), end: Self.home + "/back")
+            XCTAssertEqual(sent(r, "/acs"), "Cookie: in=1", way)
+            try await rests(r)
+            try await assertCookies(r, ["mine=1"], way)
+        }
+    }
+
+    /// Two pages back at once are as one. Forward to the company's page is open too. Two steps of one page each, or one forward to another page of
+    /// signing in, begin at a sign-in page: no way out is left, and the sign-in is stopped.
+    func testAStepOfTwoPagesAndForward() async throws {
+        let r = try rig(), first = Self.address(Self.B, "/one", set: ["in=1; Domain=okta-emea.com"]), second = Self.B + "/two", company = Self.address(Self.third, "/company", set: ["company=1"])
+        for (way, steps, isOpen) in [("two at once", [-2], true), ("back and forward", [-1, 1], true), ("two at once and forward", [-2, 2], true),
+                                     ("one and one", [-1, -1], false), ("two at once, forward by one", [-2, 1], false)] {
+            try await atThirdAfterTwo(r, first, second)
+            let block = try r.block(), pages = [first, second, company]
+            var at = 2
+            for step in steps {
+                at += step
+                let item = try XCTUnwrap(block.view.backForwardList.item(at: step), way)
+                XCTAssertEqual(item.url.absoluteString, pages[at], way)
+                block.view.go(to: item)
+                await arrives(block, pages[at])
+            }
+            if isOpen {
+                try await moves(r, to: Self.third + "/company2")
+                XCTAssertTrue(r.commands.notice(of: r.id) == nil, way)
+                try await assertCookies(r, ["mine=1", "in=1", "company=1"], way)
+                try await moves(r, to: Self.home + "/back")
+                try await rests(r)
+                try await assertCookies(r, ["mine=1"], way)
+            } else {
+                _ = await js(block.view, "location.href='\(Self.third)/x',1")
+                try await assertStopped(r, "www.third.test", left: ["mine=1"], way)
+            }
+        }
+    }
+
+    /// X is the product the person did not choose, and its page was on screen at the step. Who else can have a page where that step leads asks the
+    /// service for X. All but the last address go on, and the last is stopped. That is the agent's callback itself where the step left X alone.
+    func testAStepBackLeavesNoWayToAnotherProduct() async throws {
+        typealias Step = (to: String, inHistory: Bool, redirects: Bool)
+        let google = "https://accounts.google.com", start: Step = (google + "/authorize?" + Self.asksA, false, false), agents = "http://www.agents.test"
+        let tenant = "https://agents.auth0.com/login", beside = "https://other.auth0.com/login", forX = google + "/o/saml2/initsso?spid=x"
+        let seen: Step = (Self.other + "/public", false, false), x: Step = (Self.other + "/x", false, false)
+        let mixed = "https://console.anthropic.com"
+        let ways: [(String, [Step])] = [
+            ("the agent's tenant", [start, (agents + "/page", false, false), (tenant, false, false), seen, (tenant, true, false), (forX, false, false), x]),
+            ("the step itself redirects", [start, (agents + "/page", false, false), (tenant, false, false), seen, (tenant, true, true), (forX, true, true), x]),
+            ("another tenant", [start, (agents + "/page", false, false), (tenant, false, false), seen, (tenant, true, false), (beside, false, false), x]),
+            ("what was there before the page they stepped from", [start, (tenant, false, false), seen, (agents + "/page", false, false), (tenant, true, false), x]),
+            ("the agent's callback, no step", [start, (agents + "/callback", false, true), (forX, false, true), x]),
+            ("the agent's callback", [start, seen, (start.to, true, false), (agents + "/callback", false, true)]),
+            ("a redirect of the tenant", [start, (agents + "/page", false, false), (tenant, false, false), seen, (tenant, true, false), (tenant + "/go", false, true), (forX, false, true), x]),
+            ("by way of where it began", [start, seen, (start.to, true, false), (Self.home + "/go", false, true), (forX, false, true), x]),
+            ("a sign-in page of no site of the visit", [start, seen, (tenant, true, false), (tenant + "/more", false, false), x]),
+            ("no sign-in page", [start, (agents + "/page", false, false), seen, (agents + "/page", true, false), (forX, false, false), x]),
+        ]
+        for (way, all) in ways {
+            let steps = try Steps(at: Self.home + "/home")
+            for (n, step) in all.enumerated() {
+                let isLet = try await steps.goes(step.to, inHistory: step.inHistory, redirects: step.redirects)
+                XCTAssertEqual(isLet, n < all.count - 1, "\(way), \(n): \(step.to)")
+                if n == 0 { steps.visits.personSignsIn() }
+            }
+            XCTAssertFalse(steps.visits.isOn, way)
+        }
+        // Before anybody signed in: a page of the service that is none of signing in, then its sign-in page.
+        let steps = try Steps(at: Self.home + "/home")
+        for (n, step) in [(mixed + "/oauth", false, false), seen, (mixed + "/own", true, false), (mixed + "/oauth", false, false), (mixed + "/oauth/two", false, false), x].enumerated() {
+            let isLet = try await steps.goes(step.0, inHistory: step.1)
+            XCTAssertEqual(isLet, n < 5, "its own page, \(n)")
+            if n == 0 || n == 3 { XCTAssertTrue(steps.visits.isOn, "its own page, \(n)") }
+            if n == 3 { steps.visits.personSignsIn() }
+        }
+    }
+
+    /// As WebKit itself does it: the page the person steps to answers with a redirect this time, to another host of signing in.
+    func testARedirectOfAStepIsNoWayOut() async throws {
+        let r = try rig(), again = Self.B + "/again"
+        try await opens(r, Self.home + "/home")
+        try await moves(r, to: Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=1; Domain=okta-emea.com"]))
+        try r.personPresses()
+        try await moves(r, to: Self.address(Self.beside, "/once?then=" + again, set: ["been=1"]))
+        try await moves(r, to: Self.other + "/public")
+        let block = try r.block()
+        // Or WebKit shows the page it kept, and asks for nothing.
+        await block.view.configuration.websiteDataStore.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeDiskCache], modifiedSince: .distantPast)
+        XCTAssertTrue(r.commands.back(r.id))
+        await arrives(block, again)
+        XCTAssertEqual(r.server.saw("/once"), 2)
+        XCTAssertEqual(sent(r, "/again"), "Cookie: in=1")
+        XCTAssertTrue(try r.visits().isBlind)
+        _ = await js(block.view, "location.href='\(Self.other)/x',1")
+        try await assertStopped(r, "www.other.test", left: [], "")
+    }
+
+    /// The page of an older move comes while the step is on its way. The step's redirect is still none of the person's.
+    func testAnOlderPageThatComesDuringAStepIsNoWayOut() async throws {
+        func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
+        let google = "https://accounts.google.com", tenant = "https://agents.auth0.com/login", agents = "http://www.agents.test/page"
+        let steps = try Steps(at: Self.home + "/home"), visits = steps.visits
+        for address in [google + "/authorize?" + Self.asksA, tenant, agents] {
+            let isLet = try await steps.goes(address)
+            XCTAssertTrue(isLet, address)
+            visits.personSignsIn()
+        }
+        let seen = try url(Self.other + "/public"), forX = try url(google + "/o/saml2/initsso?spid=x")
+        XCTAssertTrue(visits.goes(from: steps.page, to: seen, inHistory: false))
+        XCTAssertTrue(visits.goes(from: steps.page, to: try url(tenant), inHistory: true))
+        visits.comes(seen)
+        XCTAssertTrue(visits.goes(from: seen, to: forX, inHistory: true, isThere: true))
+        XCTAssertFalse(visits.goes(from: seen, to: try url(Self.other + "/x"), inHistory: true, isThere: true))
+    }
+
+    /// The same when the older move fails meanwhile: Back pressed twice, and the first step's connection breaks.
+    func testAnOlderMoveThatFailsDuringAStepIsNoWayOut() async throws {
+        func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
+        let google = "https://accounts.google.com", tenant = "https://agents.auth0.com/login", agents = "http://www.agents.test/page"
+        for isStarted in [false, true] {
+            let steps = try Steps(at: Self.home + "/home"), visits = steps.visits
+            for address in [google + "/authorize?" + Self.asksA, tenant, agents, Self.other + "/public"] {
+                let isLet = try await steps.goes(address)
+                XCTAssertTrue(isLet, address)
+                visits.personSignsIn()
+            }
+            let forX = try url(google + "/o/saml2/initsso?spid=x")
+            XCTAssertTrue(visits.goes(from: steps.page, to: try url(agents), inHistory: true))
+            visits.starts()
+            XCTAssertTrue(visits.goes(from: steps.page, to: try url(tenant), inHistory: true))
+            if isStarted { visits.starts() }
+            visits.moveFails()
+            if isStarted { XCTAssertNil(visits.trail, "its own failure ends it") } else {
+                XCTAssertEqual(visits.trail, try url(tenant))
+                visits.starts()
+                XCTAssertTrue(visits.goes(from: steps.page, to: forX, inHistory: true, isThere: true))
+                XCTAssertFalse(visits.goes(from: steps.page, to: try url(Self.other + "/x"), inHistory: true, isThere: true))
+            }
+        }
+    }
+
+    /// After a step whose page came, or whose load ended, the next is one of its own. An address without a host ends the way out like any other.
+    func testEachStepIsJudgedByItself() async throws {
+        let google = "https://accounts.google.com/authorize?" + Self.asksA, company = Self.third + "/company", next = Self.other + "/next"
+        for way in ["came", "ended", "blank"] {
+            let steps = try Steps(at: Self.home + "/home")
+            for (address, inHistory) in [(google, false), (company, false), (google, true), (company, false), (next, false), (google, true)] {
+                if inHistory, steps.page.absoluteString == next, way == "ended" {
+                    XCTAssertTrue(steps.visits.goes(from: steps.page, to: URL(string: company), inHistory: true))
+                    steps.visits.moveEnds()
+                }
+                let isLet = try await steps.goes(address, inHistory: inHistory)
+                XCTAssertTrue(isLet, address)
+                steps.visits.personSignsIn()
+            }
+            if way == "blank" { XCTAssertTrue(steps.visits.goes(from: steps.page, to: URL(string: "about:blank"), inHistory: false)) }
+            let isLet = try await steps.goes(next)
+            XCTAssertEqual(isLet, way != "blank", way)
         }
     }
 

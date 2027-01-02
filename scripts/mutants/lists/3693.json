@@ -1,0 +1,118 @@
+{
+  "entry": 3693,
+  "filter": "WebVisitsTests",
+  "mutants": [
+    {
+      "name": "m1_any_host_keeps_the_way_out",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "if let host, host == stepped.host || WebSite.of(host) == stepped.from { return }",
+      "new": "if host != nil || stepped.host.isEmpty { return }",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackLeavesNoWayToAnotherProduct"
+    },
+    {
+      "name": "m2_any_host_of_the_sign_in_site_keeps_it",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "if let host, host == stepped.host ||",
+      "new": "if let host, WebSite.of(host) == WebSite.of(stepped.host) ||",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackLeavesNoWayToAnotherProduct"
+    },
+    {
+      "name": "m3_a_redirect_to_another_host_keeps_it",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "} else { visit?.goesOn(to: host, inHistory: inHistory) }",
+      "new": "} else if !follows { visit?.goesOn(to: host, inHistory: inHistory) }",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackLeavesNoWayToAnotherProduct"
+    },
+    {
+      "name": "m4_a_redirect_of_a_step_is_a_step",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "if inHistory, !isStepping {",
+      "new": "if inHistory {",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackLeavesNoWayToAnotherProduct"
+    },
+    {
+      "name": "m5_a_step_to_signing_in_leaves_all_ways_out",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "            outs = []\n            guard isSignIn, sites.contains(WebSite.of(host)), let third else { return }\n            stepped = (host, third)\n            outs = [third]\n",
+      "new": "            guard isSignIn, sites.contains(WebSite.of(host)), let third else { return outs = [] }\n            stepped = (host, third)\n",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackLeavesNoWayToAnotherProduct"
+    },
+    {
+      "name": "m6_a_step_to_signing_in_leaves_none",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "            outs = [third]\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackToSigningInLeavesTheCompanysPageOpen"
+    },
+    {
+      "name": "m7_a_step_to_any_page_of_the_service_leaves_one",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "guard isSignIn, sites.contains(WebSite.of(host)), let third",
+      "new": "guard sites.contains(WebSite.of(host)), let third",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackLeavesNoWayToAnotherProduct"
+    },
+    {
+      "name": "m8_an_older_page_ends_the_step",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "if let trail, WebAgentHosts.host(of: trail) == url.flatMap(WebAgentHosts.host(of:)) { isStepping = false }",
+      "new": "isStepping = false",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAnOlderPageThatComesDuringAStepIsNoWayOut"
+    },
+    {
+      "name": "m9_a_sign_in_page_of_no_site_of_the_visit_counts",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": " isSignIn, sites.contains(WebSite.of(host)), let third",
+      "new": " isSignIn, let third",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackLeavesNoWayToAnotherProduct"
+    },
+    {
+      "name": "m10_the_companys_own_redirect_ends_it",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": " || WebSite.of(host) == stepped.from",
+      "new": "",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAStepBackToSigningInLeavesTheCompanysPageOpen"
+    },
+    {
+      "name": "m11_an_address_without_a_host_ends_nothing",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "            visit?.goesOn(to: nil, inHistory: inHistory)\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testEachStepIsJudgedByItself"
+    },
+    {
+      "name": "m12_an_ended_step_goes_on",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "(trail, runs, agents, made, isStepping) = (nil, false, nil, nil, false)",
+      "new": "(trail, runs, agents, made) = (nil, false, nil, nil)",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testEachStepIsJudgedByItself"
+    },
+    {
+      "name": "m13_a_step_that_came_goes_on",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "== url.flatMap(WebAgentHosts.host(of:)) { isStepping = false }",
+      "new": "== url.flatMap(WebAgentHosts.host(of:)) {}",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testEachStepIsJudgedByItself"
+    },
+    {
+      "name": "m14_an_older_failure_ends_the_step",
+      "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+      "old": "func moveFails() { if runs { moveEnds() } }",
+      "new": "func moveFails() { moveEnds() }",
+      "expect": "killed",
+      "filter": "WebVisitsTests/testAnOlderMoveThatFailsDuringAStepIsNoWayOut"
+    }
+  ]
+}

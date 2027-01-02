@@ -89,7 +89,7 @@
      "new": "        let isOwn = visit?.sites.contains(site) == true\n        if visit?.letsOut(to: url, at: host) == false {\n            drops()\n            if isOwn { return true }\n",
      "expect": "killed", "filter": "WebVisitsTests/testAnotherSiteOfTheVisitIsNotOpenWhileItIsBlind"},
     {"name": "m29_a_step_back_leaves_the_ways_out", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
-     "old": "        if inHistory { visit?.outs = [] }   // after the question above: this step can be to one of them\n", "new": "",
+     "old": "        if inHistory, !isStepping { visit?.steps(to: host, isSignIn: kind == .signIn) } else { visit?.goesOn(to: host, inHistory: inHistory) }\n", "new": "",
      "expect": "killed", "filter": "WebVisitsTests/testWhatWasThereBeforeAStepBackIsNoWayOut"},
     {"name": "m30_what_an_agent_opened_is_stopped_while_it_is_blind", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
      "old": "{ return isSignIn || isOpened(site) }", "new": "{ return isSignIn }",

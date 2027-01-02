@@ -349,6 +349,8 @@ tag from the now-released section and put it on the new top draft.
   changing jobs of the whole Mac are greyed out from the start and say why, instead of being refused after you
   confirm. The reason is also right now for a job that runs a program of macOS, and for a connection that another
   program used last. (#3688)
+- Browser pane: when you go back from your company's page to the sign-in page and sign in again, the sign-in now goes
+  on to your company's page instead of being stopped. (#3693)
 
 ## v2.215.0
 

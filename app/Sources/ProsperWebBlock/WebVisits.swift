@@ -23,6 +23,8 @@ import WebKit
         /// #3684: those of `shown` that are ways out while it is blind (`letsOut`): since the last step back or forward. Such a step can bring the
         /// agent's page again after the person was at another product, which that page could then ask the service for.
         var outs: Set<String> = []
+        /// #3693: the host of the sign-in page the person stepped to, and the site they stepped from, for as long as no other host is asked for.
+        private var stepped: (host: String, from: String)?
         /// By host, for which product its sign-in page was asked last before the person signed in, or else first.
         private var products: [String: [String]] = [:]
         /// The site it began with, and the hosts whose sign-in pages were asked for.
@@ -51,7 +53,27 @@ import WebKit
         /// product. Its note, its sites and its mark stay, so more goes, never less.
         func startsOver(from home: String?, on page: URL?, isToBegin: Bool) {
             (self.home, self.isToBegin, hasPage, isOut, third) = (home, isToBegin, false, false, nil)
-            (shown, outs, hops, products, start) = ([], [], nil, [:], page.flatMap(WebAgentHosts.host(of:)))
+            (shown, outs, stepped, hops, products, start) = ([], [], nil, nil, [:], page.flatMap(WebAgentHosts.host(of:)))
+        }
+
+        /// #3693: a step to another page of the history. From a company's page back to signing in, that page alone stays a way out. Any other step
+        /// leaves none.
+        func steps(to host: String, isSignIn: Bool) {
+            stepped = nil
+            outs = []
+            guard isSignIn, sites.contains(WebSite.of(host)), let third else { return }
+            stepped = (host, third)
+            outs = [third]
+        }
+
+        /// #3693: anything else the main frame asks for, a redirect too. The very host and not its site: below some of the sign-in sites anybody can
+        /// have a host, and its page could ask another one for the product the person stepped from. nil: an address without a host.
+        func goesOn(to host: String?, inHistory: Bool) {
+            if let stepped {
+                if let host, host == stepped.host || WebSite.of(host) == stepped.from { return }
+            } else if !inHistory { return }
+            stepped = nil
+            outs = []
         }
 
         /// Nobody signed in yet, and the person is at a third site, or back on the page it began from: that is one too where many share a service.
@@ -154,6 +176,9 @@ import WebKit
     /// after its start can a move redirect.
     private var runs = false
 
+    /// #3693: a step in the history was asked for, and its page has not come. WebKit calls a redirect of a step a step too, and that one is none.
+    private var isStepping = false
+
     func starts() { runs = trail != nil }
 
     /// A load of the app: of what the guard was just asked about, or a move of its own, whose address WebKit may still spell in another way.
@@ -180,7 +205,10 @@ import WebKit
     }
 
     /// Nothing is on its way any more.
-    func moveEnds() { (trail, runs, agents, made) = (nil, false, nil, nil) }
+    func moveEnds() { (trail, runs, agents, made, isStepping) = (nil, false, nil, nil, false) }
+
+    /// #3693: a load failed. One asked for last that has not started cannot be it: an older one failed, and the step on its way stays a step.
+    func moveFails() { if runs { moveEnds() } }
 
     /// #3629: the address of a step that was made again after the removal, until the guard is next asked about the main frame. That one passes:
     /// for an address that names no product each question would remove again, without end.
@@ -211,7 +239,10 @@ import WebKit
             if let visit { visit.sites.insert(site) } else { visit = Visit(from: site == agents ? nil : home, to: site, isUsed: hasSignedIn, on: page) }
             return true
         }
-        guard let url, let host = WebAgentHosts.host(of: url) else { return true }
+        guard let url, let host = WebAgentHosts.host(of: url) else {
+            visit?.goesOn(to: nil, inHistory: inHistory)
+            return true
+        }
         let site = WebSite.of(host), kind = WebAgentHosts.kind(of: url)
         var begins = false
         if kind == .signIn, let visit, visit.isToBegin && visit.blind == nil || visit.isLeft(page) {
@@ -229,7 +260,9 @@ import WebKit
             ends()
             if kind == .signIn { self.visit = Visit(from: visit.third ?? visit.home, to: site, isUsed: true, on: page) }
         }
-        if inHistory { visit?.outs = [] }   // after the question above: this step can be to one of them
+        // After the question above: this step can be to one of the ways out. Before its site is one of the visit's.
+        if inHistory, !isStepping { visit?.steps(to: host, isSignIn: kind == .signIn) } else { visit?.goesOn(to: host, inHistory: inHistory) }
+        if inHistory { isStepping = true }
         guard kind == .signIn else {
             guard let visit else { return true }
             if !visit.sites.contains(site) { visit.isOut = true }
@@ -290,6 +323,8 @@ import WebKit
     /// A page is on screen. `isEarly`: that of an older move, while a load of the app has not started.
     func comes(_ url: URL?, isEarly: Bool = false) {
         if !isEarly {
+            // Not with the page of an older move, which can still come while the step is on its way.
+            if let trail, WebAgentHosts.host(of: trail) == url.flatMap(WebAgentHosts.host(of:)) { isStepping = false }
             (trail, runs, agents) = (nil, false, nil)
             visit?.hasPage = true
         }

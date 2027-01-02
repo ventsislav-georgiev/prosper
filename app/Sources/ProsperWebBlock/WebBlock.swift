@@ -1043,7 +1043,7 @@ import WebKit
         // Its start came before, also when a rule blocks it, so nothing waits for that any more (#2858).
         if navigation === asked, isUnnamed { (committed, isUnnamed) = (view.url, false) }
         let isCancelled = e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled
-        if !isCancelled, !isAsking { visits?.moveEnds() }
+        if !isCancelled, !isAsking { visits?.moveFails() }
         if isCancelled, isLost, navigation === asked {   // #3356: started, and then the page took its place
             if isAsking { return }
             guard newest === navigation else { return waits(for: request == nil ? nil : newest) }
