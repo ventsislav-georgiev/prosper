@@ -99,6 +99,8 @@ public struct WebBlockState: Equatable, Sendable {
     var taking: @MainActor (String) -> BlockTaking? = { _ in nil }
     /// #2968: from the same: where the lines of the block's page go; nil: nowhere, and the page is not listened to.
     var console: @MainActor (String) -> WebConsole? = { _ in nil }
+    /// #3263: from the same: an id for the new window of a block.
+    var namesWindow: @MainActor (String) -> String? = { _ in nil }
     /// #3224: to the same: what the block's page asked for and did not get; nil: a page of another site is there.
     var noted: @MainActor (String, WebNotice?) -> Void = { _, _ in }
     /// #3355: a page of the sign-in block came (false) or has loaded (true). For the one WebBlockCommands.
@@ -249,6 +251,7 @@ public struct WebBlockState: Equatable, Sendable {
             }
             block.taking = { [weak self] in self?.taking(id) }
             block.console = { [weak self] in self?.console(id) }
+            block.namesWindow = { [weak self] in self?.namesWindow(id) }
             block.noted = { [weak self] in self?.noted(id, $0) }
             block.paged = { [weak self] in self?.paged(id, $0) }
             block.turned = { [weak self] in self?.onPages() }

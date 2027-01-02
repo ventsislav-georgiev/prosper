@@ -21,7 +21,7 @@
      "old": "        old.view.removeFromSuperview()\n", "new": "        old.view.removeFromSuperview()\n        closesPort()\n",
      "expect": "killed", "filter": "WebSignInWindowTests/testItsEndLeavesTheOpenersPortStoreAndProcess"},
     {"name": "m7_a_second_window", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
-     "old": "        if block.window != nil { return refuses(\"one is open already\") }\n", "new": "",
+     "old": "        if let one = block.window { return refuses(\"one is open already\" + (one.name.map { \", block \\($0.id)\" } ?? \"\")) }\n", "new": "",
      "expect": "killed", "filter": "WebSignInWindowTests/testOnePressOneWindowAndOneAtATime"},
     {"name": "m8_the_press_is_not_used_up", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
      "old": "        guard press == .persons || press == .agents && block.taking()?.isOn != true else { return nil }\n", "new": "        guard press != .phones, block.taking()?.isOn != true || press == .persons else { return nil }\n",

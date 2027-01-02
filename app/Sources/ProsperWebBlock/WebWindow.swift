@@ -124,7 +124,7 @@ extension WebBlockGuard {
             return nil
         }
         if block.opener != nil { return refuses("a window cannot open another") }
-        if block.window != nil { return refuses("one is open already") }
+        if let one = block.window { return refuses("one is open already" + (one.name.map { ", block \($0.id)" } ?? "")) }
         // Many sign-ins open an empty one first and give it an address later.
         if let url = action.request.url, !["", "about:blank"].contains(url.absoluteString) {
             guard !WebAddress.isPageMade(url), url.scheme?.lowercased() != "javascript" else { return refuses("it has no address of its own") }
@@ -136,6 +136,7 @@ extension WebBlockGuard {
         // As for a window that is loaded in the page (#3653).
         if block.isMoving, !(press == .persons && block.isStopping && !block.isLeaving) { return nil }
         let window = WebBlock(windowOf: block, configuration)
+        window.name = block.namesWindow().map { WebWindowName(id: $0, wanted: action.request.url) }   // #3263
         block.window = window
         return window.view
     }

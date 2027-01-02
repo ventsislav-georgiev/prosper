@@ -51,6 +51,8 @@ extension WebBlockHost {
     private(set) var owners: [String: WebOwner] = [:]
     /// Every id since the app started: an agent may still hold an old one.
     private var given: Set<String> = []
+    /// #3263: the block that opened it, by the id of each window, also of one that closed. They go with that block.
+    private(set) var windows: [String: String] = [:]
     /// #2865: the ids that were hidden when they closed: the open that ran still has a line for the log to come.
     private var closedHidden: Set<String> = []
     /// The sessions whose new blocks are strict because the person said so. Not in a block, or a close would get around it.
@@ -85,6 +87,12 @@ extension WebBlockHost {
             return owners[id]?.isHidden ?? closedHidden.contains(id)
         }
         blocks.console = { [weak self] in self?.owners[$0]?.console }
+        blocks.namesWindow = { [weak self] opener in
+            guard let self, owners[opener] != nil else { return nil }
+            let id = freshID()
+            windows[id] = opener
+            return id
+        }
         blocks.noted = { [weak self] id, notice in
             guard let owner = self?.owners[id] else { return }
             if let notice { owner.noticed.came(notice) } else { owner.noticed.goes() }
@@ -209,6 +217,7 @@ extension WebBlockHost {
                        _ run: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) async throws -> ControlJSON) async throws -> ControlJSON {
         guard let gate = Self.gates[name] else { throw ControlError("\(name) is not among the commands a page may get, so nothing was done", code: "invalid") }
         if gate == .opens { try Self.checkAddress(args.string("url").flatMap { URL(string: $0) }) }
+        if let reply = try onWindow(name, gate, registry, args) { return reply }   // #3263
         guard name != "web.close", let id = args.string("block"), let owner = owners[id], !owner.isHidden, owner.session == (try? session(registry)) else {
             return try await run(registry, args)
         }
@@ -383,6 +392,7 @@ extension WebBlockHost {
         owner.runs.cancel()
         owner.running = run
         defer { owner.runs.end(run) }
+        blocks.blocks[owner.id]?.closesWindow()   // #3263: first, so what its sign-in left is removed before the load
         if reload?.isShown != true, let block = blocks.blocks[owner.id] {   // #3267
             await block.agentOpens()
             guard owner.running === run else { throw ControlError.gone("the block was closed, or opened again") }
@@ -491,6 +501,7 @@ extension WebBlockHost {
         for owner in id.map({ [owners[$0]].compactMap(\.self) }) ?? Array(owners.values) {
             if owner.isHidden { closedHidden.insert(owner.id) }
             owners[owner.id] = nil
+            windows = windows.filter { $0.value != owner.id }
             owner.runs.cancel()
             owner.moving = nil
             pictures.drop(owner.id)
@@ -501,7 +512,7 @@ extension WebBlockHost {
 
     private func list(_ registry: ControlRegistry) throws -> ControlJSON {
         let session = try session(registry), own = owners.values.filter { $0.session == session && !$0.isHidden }.sorted { $0.number < $1.number }
-        return .object(["blocks": .array(own.map { owner in
+        return .object(["blocks": .array(own.flatMap { owner in
             // No state: the first load has not begun yet, or the last one failed.
             let now = blocks.state(of: owner.id), address = now?.address ?? ""
             let state = now?.isCrashed == true ? "crashed" : owner.moving == nil && now == nil && owner.running == nil ? "failed" : "open"
@@ -512,7 +523,9 @@ extension WebBlockHost {
             if owner.taking.isOn { (row["taken"], row["title"]) = (.bool(true), .string("")) }
             if blocks.blocks[owner.id]?.neverHost != nil { row["title"] = .string("") }   // #3621
             if signIns.sight(of: owner.id).isShut { (row["address"], row["title"], row["loading"]) = (.string(""), .string(""), .bool(true)) }   // #3355
-            return .object(row)
+            guard let window = window(of: owner.id) else { return [ControlJSON.object(row)] }   // #3263
+            row["window"] = .string(window.id)
+            return [.object(row), self.row(ofWindow: window, of: owner)]
         })])
     }
 
@@ -529,7 +542,7 @@ extension WebBlockHost {
 
     /// The calling session. #3046: the registry has found it from the caller's process (`provesSession`). That keeps sessions apart;
     /// it is no wall against a program of this user.
-    private func session(_ registry: ControlRegistry) throws -> String {
+    func session(_ registry: ControlRegistry) throws -> String {
         let name = (registry.from ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, host?.isLive(session: name) == true else {
             throw ControlError("only a live agent session has a web block: run this inside one", code: "invalid")
@@ -640,6 +653,8 @@ extension WebBlockHost {
     var isNever: @MainActor () -> Bool = { false }
     /// #3224: here and not in the block, which is gone when its first page was a file.
     var noticed = WebNoticed()
+    /// #3263: the window an agent was told of last.
+    var toldWindow: String?
     /// #2840: what an agent points at on the page. Its element stays known to the reader as long as this is here.
     var pointed: WebPointed? {
         didSet { if let oldValue { oldValue.reader.releases(oldValue.told.number) } }

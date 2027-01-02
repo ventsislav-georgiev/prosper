@@ -427,6 +427,9 @@ import WebKit
     /// #3261: the window its page opened, at most one. Ended by `closesWindow` alone. In the block of a window: the opener, and its host then.
     var window: WebBlock?
     private(set) weak var opener: WebBlock?
+    /// #3263: of a window, for agents; nil: no command knows it. `namesWindow` gives the id, from WebBlocks.
+    var name: WebWindowName?
+    var namesWindow: @MainActor () -> String? = { nil }
     let openersHost: String?
     /// The main frame goes back or forward: a page WebKit kept comes with its frames, and the guard is not asked about these.
     private var comesBack = false

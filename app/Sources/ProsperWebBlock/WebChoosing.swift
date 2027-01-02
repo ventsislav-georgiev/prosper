@@ -42,6 +42,7 @@ extension WebBlockCommands {
     func choose(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         if let choice = try Self.choosing(args) { return try await one(.choose(choice), registry, args) }
         return try await onPage(registry, args) { page in
+            try self.checkNoWindow(page)   // #3263
             let answer = await page.reader.choices(args.string("ref") ?? "")
             try self.check(page)
             try self.checkTaken(page)
@@ -77,6 +78,7 @@ extension WebBlockCommands {
     func choose(_ choice: WebChoice, _ page: WebPage) async throws -> WebStop? {
         _ = try await locate(choice.ref, page)
         try checkTaken(page)
+        try checkNoWindow(page)   // #3263
         var answer: Result<WebChoiceAnswer, WebReadFailure>?
         let input = page.input, reader = page.reader, document = input.documents, wasLoading = isLoading(page)
         let result = await input.change { answer = await reader.choose(choice, mark: $0) }

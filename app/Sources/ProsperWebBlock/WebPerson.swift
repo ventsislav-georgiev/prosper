@@ -403,7 +403,7 @@ extension WebBlockCommands {
     /// goes up with each of these. nil: nobody took it, there is no such block or no agent may use it, or the press that took it is
     /// still held and may become a selection, which takes nothing over.
     public func taking(of id: String) -> Int? {
-        guard let taking = owners[id]?.taking, taking.isOn, blocks.input(for: id)?.mayStillSelect != true else { return nil }
+        guard let taking = owners[id]?.taking, taking.isOn, !inputs(of: id).contains(where: \.mayStillSelect) else { return nil }
         return taking.count
     }
 
@@ -412,7 +412,7 @@ extension WebBlockCommands {
     @discardableResult public func giveBack(_ id: String, as number: Int? = nil) -> Bool {
         guard let owner = owners[id], owner.taking.giveBack(as: number) else { return false }
         owner.forgetsRefs()
-        blocks.input(for: id)?.handedBack()
+        inputs(of: id).forEach { $0.handedBack() }
         return true
     }
 

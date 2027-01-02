@@ -78,6 +78,7 @@ extension WebBlockCommands {
         case .button, .link, .text, .password, .toggle, .other: break
         }
         try checkTaken(page)
+        try checkNoWindow(page)   // it can have come while the element was looked for
         return try stopped(await page.input.click(at: point), page)
     }
 
@@ -119,13 +120,14 @@ extension WebBlockCommands {
     func checkFree(_ page: WebPage) throws {
         if page.view.realWindow == nil { throw ControlError("the page is in no window now, so it takes no clicks or keys", code: "unavailable") }
         try checkTaken(page)
+        try checkNoWindow(page)   // #3263
         if page.input.isBusy { throw ControlError.busy("the person uses the page") }
     }
 
     /// #2950: right before something is sent: the waits before it can be longer than the 3 s in which the input itself
     /// would be busy, and the person may have taken the page and given it back meanwhile.
     private func takenStop(_ page: WebPage) throws -> ControlJSON? {
-        guard let sent = page.run.sent else { try checkTaken(page); return nil }
+        guard let sent = page.run.sent else { try checkTaken(page); try checkNoWindow(page); return nil }
         return isTaken(page) ? Self.interrupted(sent) : nil
     }
 
@@ -164,6 +166,7 @@ extension WebBlockCommands {
         try checkTaken(page)   // before the question too: a page given back has no ref of this command any more
         if try await hasFocus(ref, page) { return nil }
         try checkTaken(page)
+        try checkNoWindow(page)
         let result = await page.input.click(at: point)
         if let stop = try stopped(result, page) { return stop }
         let end = ContinuousClock.now + .seconds(1)
@@ -219,6 +222,7 @@ extension WebBlockCommands {
         }
         try check(page)
         if let why = page.view.guardian.block?.refusedWindow { out["window"] = .string(why) }
+        if let window = opened(page.owner) { out["opened"] = window }   // #3263
         switch news {
         case .untold: break
         case .newPage:
