@@ -40,7 +40,7 @@
      "old": "return text(rules + Self.rules(for: .internet))", "new": "return text(rules)",
      "expect": "killed", "filter": "WebHostListsTests/testTheRuleListIsTheOneThatHeldInTheTrial", "note": "part 3: this Mac"},
     {"name": "m13_one_list_is_enough", "file": "app/Sources/ProsperWebBlock/WebRules.swift",
-     "old": "guard let until, let after else { return nil }", "new": "guard let until = until ?? after, let after = after ?? until else { return nil }",
+     "old": "guard let until, let after else { return nil }", "new": "guard let one = until ?? after, let until = Optional(until ?? one), let after = Optional(after ?? one) else { return nil }",
      "expect": "killed", "filter": "WebHostListsTests/testWhenOneListDoesNotCompileNothingLoads", "note": "part 3: nothing loads"},
     {"name": "m14_the_port_is_not_told_of_the_landing", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        await port?.narrow(to: hosts.names)\n", "new": "",
