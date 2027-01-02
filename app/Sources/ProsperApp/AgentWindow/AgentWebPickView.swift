@@ -367,7 +367,7 @@ extension AgentWebPages {
     /// The page is in front of its pane. While it loads its place is kept.
     private func isFront(_ id: String) -> Bool {
         guard let key = key(of: id), let tab = front(key), tab.id == id else { return false }
-        return tab.phase == .page || tab.phase == .loading
+        return (tab.phase == .page || tab.phase == .loading) && tab.window == nil   // #3265: its window lies over it
     }
 
     /// The bar's button: starts the mode, or ends it as Escape.

@@ -129,10 +129,14 @@ struct AgentWebPane: View {
                 ZStack {
                     AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab?.phase == .page ? tab?.id : nil, kept: kept,
                                      picks: tab.flatMap { t in pages.asks[t.id]?.picks.map { (id: t.id, mode: $0) } },
-                                     points: tab.flatMap { t in t.pointing.map { (id: t.id, told: $0) } })
+                                     points: tab.flatMap { t in t.window == nil ? t.pointing.map { (id: t.id, told: $0) } : nil })
                     if let tab {
                         switch tab.phase {
-                        case .page: EmptyView()
+                        case .page:
+                            if tab.isEmptied {   // #3265
+                                Text(AgentWebWindow.emptied).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).multilineTextAlignment(.center).padding(sz(16))
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(ZStack { Neon.bgTop; Neon.card }).modifier(AgentPaneProbe(kind: "webEmptied"))
+                            }
                         case .loading: Text("Loading").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
                         case .failed: gone("The page did not load", tab)
                         case .crashed: gone("The page crashed", tab)
@@ -144,7 +148,9 @@ struct AgentWebPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .top) {
-                    if !kept, let tab, tab.phase == .page, let question = tab.question {   // #3622
+                    if !kept, let tab, tab.phase == .page, let window = tab.window {   // #3265: over all of the page, its question too
+                        AgentWebWindowLine(window: window, back: { pages.windowBack(of: tab.id) }, close: { pages.closeWindow(of: tab.id) })
+                    } else if !kept, let tab, tab.phase == .page, let question = tab.question {   // #3622
                         AgentWebQuestionBar(sentence: AgentWebQuestions.sentence(question), appears: { [questions = pages.questions] in questions.appears(question.number, $0) },
                                             answer: { pages.answer(question, $0, of: tab.id) }).id(question.number)
                     }
@@ -285,7 +291,8 @@ struct AgentWebLine: View {
 
     static var least: CGFloat { sz(160) }
     /// The address gives the lock its place: with it the line was wider than the narrowest pane, and #2952's icon has to fit too.
-    private var least: CGFloat { tab?.isStrict == true ? Self.least - sz(24) : Self.least }
+    /// #3265: what the line says of a window never goes, and the address that counts then is the window's.
+    private var least: CGFloat { tab?.windowWords != nil ? sz(40) : tab?.isStrict == true ? Self.least - sz(24) : Self.least }
 
     /// Each has less than the one before.
     private enum Room: Int { case both, one, all, noNote, noBlocked, noShare, strictOnly }
@@ -317,7 +324,12 @@ struct AgentWebLine: View {
                     rest(tab, .noBlocked)
                     rest(tab, .noShare)
                     rest(tab, .strictOnly)
-                    if tab.isTaken { back(tab, words: false) } else { Color.clear.frame(width: 0, height: 0) }
+                    if tab.windowWords != nil {
+                        HStack(spacing: sz(8)) {
+                            windowWords(tab)
+                            if tab.isTaken { back(tab, words: false) }
+                        }
+                    } else if tab.isTaken { back(tab, words: false) } else { Color.clear.frame(width: 0, height: 0) }
                 }
                 .layoutPriority(1)
                 button("text.bubble", AgentWebAsk.help, on: tab.phase == .page) { pages.ask(tab.id) }   // #2879: never gives way
@@ -335,8 +347,14 @@ struct AgentWebLine: View {
         if tab?.isStrict == true { Image(systemName: "lock.fill").help("Strict").accessibilityLabel("Strict") }
     }
 
+    /// #3265: a page can draw a window with an address in itself, and then this is not there.
+    @ViewBuilder private func windowWords(_ tab: AgentWebPages.Tab) -> some View {
+        if let words = tab.windowWords { Text(words).foregroundStyle(Neon.textPrimary).lineLimit(1).modifier(AgentPaneProbe(kind: "webWindowWords")) }
+    }
+
     @ViewBuilder private func rest(_ tab: AgentWebPages.Tab, _ room: Room) -> some View {
         HStack(spacing: sz(8)) {
+            windowWords(tab)
             if room != .strictOnly, tab.field == nil, tab.isLoading { Text("Loading").lineLimit(1) }
             if room.rawValue < Room.noBlocked.rawValue, let blocked = tab.blocked {
                 Text(verbatim: blocked).foregroundStyle(Neon.magenta).lineLimit(1).truncationMode(.middle).frame(maxWidth: sz(180)).help(blocked)
@@ -437,6 +455,7 @@ struct AgentWebPageHost: NSViewRepresentable {
         view.show(tabs.compactMap { tab in pages.engine?.view(for: tab.id).map { (tab.id, $0) } }, front: kept ? nil : front)
         view.pick(kept ? nil : picks, of: pages)
         view.point(kept || front == nil || picks != nil ? nil : points, of: pages)
+        view.windows(tabs.compactMap { tab in tab.window.flatMap { _ in pages.engine?.windowView(of: tab.id).map { (tab.id, $0) } } }, front: kept ? nil : front, of: pages)
     }
 
     static func dismantleNSView(_ view: AgentWebPageView, coordinator: ()) { view.end() }
@@ -481,7 +500,7 @@ final class AgentWebPageView: NSView {
     /// The page that had the keyboard when the holder took it, and what had it right after.
     private weak var lent: NSView?, after: NSResponder?
 
-    private var isPane: (NSView) -> Bool { { !($0 is AgentWebPickView || $0 is AgentWebPointView) } }
+    private var isPane: (NSView) -> Bool { { !($0 is AgentWebPickView || $0 is AgentWebPointView || $0 is AgentWebWindowView) } }
     /// The person sees this pane, as far as macOS tells.
     private var isOnScreen: Bool { window.map { !$0.isMiniaturized && Self.onScreen($0) } == true && !isHiddenOrHasHiddenAncestor }
 
@@ -504,7 +523,7 @@ final class AgentWebPageView: NSView {
             if view.isHidden != (page.id != front) { view.isHidden = page.id != front }
             if view.superview === self { continue }
             if !bounds.isEmpty { view.frame = bounds }
-            if let over = over ?? pointer { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
+            if let over = subviews.first(where: { !isPane($0) }) { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
             if view === lent {
                 if let window, let after, window.firstResponder === after, !view.isHidden { AgentWebKeys.back(to: view) }
                 (lent, after) = (nil, nil)
@@ -551,6 +570,22 @@ final class AgentWebPageView: NSView {
         let new = AgentWebPointView(id: points.id, told: points.told, pages: pages)
         new.frame = bounds
         addSubview(new)
+    }
+
+    /// #3265: the sheets of the tabs whose page has a window; after `show`, `pick` and `point`, so nothing lies over the one in front.
+    func windows(_ new: [(id: String, view: NSView)], front: String?, of pages: AgentWebPages) {
+        let old = subviews.compactMap { $0 as? AgentWebWindowView }
+        for sheet in old where !new.contains(where: { $0.id == sheet.id }) { sheet.goes() }
+        for (id, view) in new {
+            let sheet = old.first { $0.id == id } ?? AgentWebWindowView(id: id)
+            sheet.ended = { [weak pages] in pages?.refresh() }
+            if sheet.superview == nil {
+                sheet.frame = bounds
+                addSubview(sheet)
+            }
+            sheet.shows(view, over: pages.engine?.view(for: id).flatMap { $0.superview === self ? $0 : nil })
+            if sheet.isHidden != (id != front) { sheet.isHidden = id != front }
+        }
     }
 
     /// The pane is not drawn any more; the pages live on, in the holder or in no window. Another pane may have them already.

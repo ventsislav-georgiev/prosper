@@ -45,6 +45,16 @@ import XCTest
     func setStrict(_ on: Bool, for id: String) {}
     func close(_ id: String) { closed.append(id); (views[id], states[id]) = (nil, nil) }
     func closeAll() { all += 1; (views, states) = ([:], [:]) }
+    // #3265.
+    var windows: [String: AgentWebWindow] = [:], windowViews: [String: NSView] = [:], didWindow: [String] = []
+    func window(of id: String) -> AgentWebWindow? { windows[id] }
+    func windowView(of id: String) -> NSView? { windowViews[id] }
+    func windowBack(of id: String) { didWindow.append("back \(id)") }
+    func closeWindow(of id: String) {
+        didWindow.append("close \(id)")
+        windows[id] = nil
+        windowViews.removeValue(forKey: id)?.removeFromSuperview()
+    }
     // The person's calls are AgentWebAddressTests', on the engine itself.
     func openForPerson(beside session: String, address: String) async -> WebPersonAnswer { .over }
     func go(_ id: String, to address: String) async -> WebPersonAnswer { .over }

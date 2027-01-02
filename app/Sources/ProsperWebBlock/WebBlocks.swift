@@ -284,6 +284,9 @@ public struct WebBlockState: Equatable, Sendable {
     func block(_ id: String) -> WebBlock? { blocks[id] ?? blocks.values.lazy.compactMap(\.window).first { $0.name?.id == id } }
 
     public func view(for id: String) -> NSView? { block(id)?.view }
+    /// #3265: the window the page of block `id` opened, for the person: its block, the host of its opener, and whether it waits for a click.
+    package func window(of id: String) -> (block: WebBlock, opener: String, awaitsClick: Bool)? { blocks[id]?.window.map { ($0, $0.openersHost ?? "", $0.view.handover.awaitsClick) } }
+    package func closeWindow(of id: String) { blocks[id]?.closesWindow() }
 
     /// #2820: clicks, text and keys for the block.
     package func input(for id: String) -> WebInput? { blocks[id]?.view.input }

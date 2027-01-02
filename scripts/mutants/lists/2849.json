@@ -15,7 +15,7 @@
      "old": "            return !keysStay && !typingName && newSession == nil && webKeys?.give() == true", "new": "            return !keysStay && !typingName && newSession == nil && webKeys?.pageHasKeys == true",
      "expect": "killed", "filter": "AgentWebKeysTests/testTheFirstClickGivesTheKeyboardAndTheNextOneIsThePages", "note": "the person clicks a page and types into nothing"},
     {"name": "m5_a_page_that_goes_keeps_the_keyboard", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebKeys.swift",
-     "old": "            if tab.phase == .page, tab.id == mine.front { return }", "new": "            if tab.phase == .page { return }",
+     "old": "            if tab.phase == .page, tab.id == mine.front { return changed(tab, held) }", "new": "            if tab.phase == .page { return changed(tab, held) }",
      "expect": "killed", "filter": "AgentWebKeysTests/testAPageThatGoesKeepsNoKeyboard", "note": "AppKit would give it to the next key view when the page is hidden"},
     {"name": "m6_claudes_escape_ends_a_recording", "file": "app/Sources/ProsperApp/ShortcutRecorderView.swift",
      "old": "guard recording, !WebInput.isAgents(event) else", "new": "guard recording else",

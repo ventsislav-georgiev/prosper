@@ -57,6 +57,11 @@ import ProsperWebBlock
     func answer(_ number: Int, _ isYes: Bool, of id: String)
     func refusedHost(of id: String) -> String?
     func allow(_ host: String, in id: String)
+    /// #3265: the window its page opened (AgentWebWindow.swift).
+    func window(of id: String) -> AgentWebWindow?
+    func windowView(of id: String) -> NSView?
+    func windowBack(of id: String)
+    func closeWindow(of id: String)
     /// #3520: the person acts on it from their iPhone (WebDeviceAct.swift).
     func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, saw: WebDeviceStood?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed
 }
@@ -69,6 +74,10 @@ extension AgentWebEngine {
     func answer(_ number: Int, _ isYes: Bool, of id: String) {}
     func refusedHost(of id: String) -> String? { nil }
     func allow(_ host: String, in id: String) {}
+    func window(of id: String) -> AgentWebWindow? { nil }
+    func windowView(of id: String) -> NSView? { nil }
+    func windowBack(of id: String) {}
+    func closeWindow(of id: String) {}
     func act(_ act: WebDeviceAct, on id: String, device: String, document: Int?, saw: WebDeviceStood?, fits: @escaping @MainActor () -> Bool) async -> WebDeviceActed { .noPage }
 }
 
@@ -132,6 +141,17 @@ extension AgentWebEngine {
     func answer(_ number: Int, _ isYes: Bool, of id: String) { commands.answer(number, isYes, of: id) }
     func refusedHost(of id: String) -> String? { commands.refusedHost(of: id) }
     func allow(_ host: String, in id: String) { commands.allow(host, in: id) }
+    /// #3265: who wanted the window. The block does not know it yet, so nothing is claimed; once it does, it is read here and nowhere else.
+    var opening: @MainActor (WebBlock) -> AgentWebWindow.Opening = { _ in .init() }
+    func window(of id: String) -> AgentWebWindow? {
+        blocks.window(of: id).map { now in
+            AgentWebWindow(view: ObjectIdentifier(now.block.view), address: now.block.address, isLoading: now.block.view.isLoading, canGoBack: now.block.view.canGoBack,
+                           opener: now.opener, opening: opening(now.block), awaitsClick: now.awaitsClick)
+        }
+    }
+    func windowView(of id: String) -> NSView? { blocks.window(of: id)?.block.view }
+    func windowBack(of id: String) { blocks.window(of: id)?.block.view.goBack() }
+    func closeWindow(of id: String) { blocks.closeWindow(of: id) }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -192,6 +212,10 @@ extension AgentWebEngine {
         /// #3622: what the person is asked about it, and the host of its page when they said no there.
         var question: WebQuestion?
         var refusedHost: String?
+        /// #3265: the window its page opened; when the last one ended, until another page is on its way; and that it crashed.
+        var window: AgentWebWindow?
+        var windowEnded: ContinuousClock.Instant?
+        var windowCrashed = false
 
         /// The person opened it and has not shared it; not known counts as not shared.
         var isUnshared: Bool { field != nil && sharing != .shared }
@@ -675,6 +699,7 @@ extension AgentWebEngine {
 
     func step(_ id: String, back: Bool) {
         guard let engine, let field = pageField(id) else { return }
+        closeWindow(of: id)   // #3265
         say(nil, in: field)
         if back { engine.back(id) } else { engine.forward(id) }
         refresh()
@@ -690,6 +715,7 @@ extension AgentWebEngine {
     private func tab(of id: String) -> Tab? { key(of: id).flatMap { pages[$0]?.tabs.first { $0.id == id } } }
 
     private func move(_ id: String, _ stays: @escaping @MainActor () -> Bool, _ run: @escaping @MainActor (any AgentWebEngine) async -> WebPersonAnswer) {
+        closeWindow(of: id)   // #3265
         guard let engine, let was = tab(of: id) else { return }
         let asked = WebAddress.origin(URL(string: engine.fullAddress(of: id) ?? ""))   // `refresh` asks it for a page of the person only
         change(id) {
@@ -922,12 +948,13 @@ extension AgentWebEngine {
 
     /// The engine tells of no change, so the pane asks while it is on screen (AgentWebPageView), and every command at its end.
     func refresh() {
-        var now = pages, resent = false, took = false, news: WebNotice?, asked: WebQuestion?
+        var now = pages, resent = false, took = false, news: WebNotice?, asked: WebQuestion?, ofWindow: String?
         for key in now.keys {
             for i in now[key]?.tabs.indices ?? 0..<0 {
                 guard let id = now[key]?.tabs[i].id else { continue }
                 let loaded = now[key]?.tabs[i].state?.isLoading == true
                 now[key]?.tabs[i].state = engine?.state(of: id)
+                if let said = now[key]?.tabs[i].sees(engine?.window(of: id), at: clock()) { ofWindow = said }   // #3265
                 now[key]?.tabs[i].opensStrict = engine?.opensStrict(id)
                 now[key]?.tabs[i].sharing = engine?.sharing(of: id)
                 let theirs = has(id)
@@ -965,6 +992,7 @@ extension AgentWebEngine {
         if took { RecorderView.announce(AgentWebPane.takenSpoken) }
         if let news { RecorderView.announce(AgentWebPane.text(of: news)) }
         if let asked { RecorderView.announce(AgentWebQuestions.sentence(asked)) }
+        if let ofWindow { RecorderView.announce(ofWindow) }
     }
 
     /// #2954: the ring around it is on screen: said once, also when the person comes back to its tab.
