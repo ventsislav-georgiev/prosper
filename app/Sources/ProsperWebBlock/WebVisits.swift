@@ -28,7 +28,7 @@ import WebKit
         /// By host, for which product its sign-in page was asked last before the person signed in, or else first.
         private var products: [String: [String]] = [:]
         /// The site it began with, and the hosts whose sign-in pages were asked for.
-        private let first: String
+        let first: String
         private(set) var hosts: Set<String> = []
         /// The host of the sign-in page asked for last, since one was asked for from outside. It can be for any product, whatever its address says,
         /// and that one's page would then come with the login. So only the way out tells (`letsOut`).
@@ -291,7 +291,7 @@ import WebKit
             ends()
             if kind == .signIn {
                 self.visit = visit.blind != nil && !visit.isForeign(host, from: askers) ? visit.goesOnBlind(to: site, at: host, on: page)
-                    : Visit(from: visit.third ?? visit.home, to: site, isUsed: true, on: page)
+                    : Visit(from: visit.third ?? visit.home, to: site, isUsed: true, on: page, first: visit.first)   // or the service's own pages would be an end
             }
         }
         // After the question above: this step can be to one of the ways out. Before its site is one of the visit's.

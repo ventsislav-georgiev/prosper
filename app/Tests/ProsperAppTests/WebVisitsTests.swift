@@ -1165,6 +1165,19 @@ private extension ControlReply {
         }
     }
 
+    /// WebKit spells an address its own way, and the typed load must not be taken for a move of the old page.
+    func testATypedAddressComesHoweverItIsSpelled() async throws {
+        let r = try rig()
+        for (typed, comes) in [(Self.other, Self.other + "/"), ("http://WWW.Other.test:80/a b", Self.other + "/a%20b"), (Self.other + "/\u{e9}?q=\u{fc}", Self.other + "/%C3%A9?q=%C3%BC"),
+                               (Self.other + "/q#part", Self.other + "/q#part"), (Self.address(Self.other, "/r", to: Self.other + "/end"), Self.other + "/end")] {
+            try await atStopped(r)
+            let answer = await r.commands.go(r.id, to: typed)
+            XCTAssertEqual(answer, .loaded(r.id), typed)
+            XCTAssertEqual(try r.block().shown?.absoluteString, comes, typed)
+            try await rests(r)
+        }
+    }
+
     /// `failed`: a download ends the same way. The older load that gives way before the typed one begins (`moveEnds`) changes nothing.
     func testTheOldVisitIsBackUnlessTheTypedPageComes() async throws {
         func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
@@ -1247,12 +1260,17 @@ private extension ControlReply {
             XCTAssertFalse(steps.visits.isBlind, address)
         }
         // An agent opened another sign-in page: the service's own pages are no end of that way.
-        let agents = "https://agents.auth0.com/login", opened = try Steps(at: Self.home + "/home")
-        opened.visits.opens(try XCTUnwrap(URL(string: agents)), isAgents: true)
-        for (address, isOpen) in [(agents, true), (google + "/authorize?" + Self.asksA, true), (agents, true), (google + "/acs", true), (forB, true), ("https://mail.google.com/x", false)] {
-            let isLet = try await opened.goes(address)
-            XCTAssertEqual(isLet, isOpen, address)
-            opened.visits.personSignsIn()
+        let agents = "https://agents.auth0.com/login", start = [agents, google + "/authorize?" + Self.asksA, agents]
+        for way in [[google + "/acs", forB], [forB]] {   // the second: the other sign-in page asks for the other product by name
+            let opened = try Steps(at: Self.home + "/home")
+            opened.visits.opens(try XCTUnwrap(URL(string: agents)), isAgents: true)
+            for address in start + way {
+                let isLet = try await opened.goes(address)
+                XCTAssertTrue(isLet, address)
+                opened.visits.personSignsIn()
+            }
+            let isLet = try await opened.goes("https://mail.google.com/x")
+            XCTAssertFalse(isLet, "\(way.count)")
         }
     }
 
