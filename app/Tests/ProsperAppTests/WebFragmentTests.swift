@@ -50,6 +50,8 @@ private final class FragmentGate: @unchecked Sendable {
     var onLoad: (@MainActor () -> Void)?
     /// Starts and commits are told as those of this load. `mutes`: no start is told. `takesAll`: every answer of a server is let in, without the guard.
     var bears: WKNavigation?, mutes = false, takesAll = false
+    /// The pages whose answer of the server was let in.
+    private(set) var letIn: [String] = []
     func lets() {
         let go = held
         (holds, held) = (false, [])
@@ -93,7 +95,11 @@ private final class FragmentGate: @unchecked Sendable {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        if takesAll { decisionHandler(.allow) } else { guardian.webView(webView, decidePolicyFor: response, decisionHandler: decisionHandler) }
+        let decides: @MainActor (WKNavigationResponsePolicy) -> Void = { [weak self] in
+            if $0 == .allow, response.isForMainFrame { self?.letIn.append(response.response.url?.absoluteString ?? "none") }
+            decisionHandler($0)
+        }
+        if takesAll { decides(.allow) } else { guardian.webView(webView, decidePolicyFor: response, decisionHandler: decides) }
     }
 
     /// The app asks for `url`; the page moves at the moment.
@@ -557,13 +563,15 @@ private final class FragmentGate: @unchecked Sendable {
                 XCTAssertTrue(moved, what)
             }
             let isLost = late && moment != .before && !block.isRepeat, asked = mover.loads.count
+            let shown = r.shown(id), isIn = mover.letIn.contains(two), before = "before the stop: \(shown), asking \(block.isAsking), let in \(isIn)"
             block.stop()
             let answer = await going.value
             if answer != .loaded { XCTAssertEqual(answer, WebBlock.stopped, what) }
             let over = await until(.seconds(5)) { !block.isAsking && !block.isStopping && !block.view.isLoading }
             XCTAssertTrue(over, "\(what): asking \(block.isAsking), stopping \(block.isStopping), loading \(block.view.isLoading)")
             if isLost { XCTAssertEqual(mover.loads.count, asked, "\(what): asked again after the stop") }
-            XCTAssertTrue(r.shown(id).hasPrefix(one) || answer == .loaded, "\(what) \(r.shown(id))")
+            // Stop keeps a page that was there, and one whose answer was let in before it can still come (#3624).
+            XCTAssertTrue(r.shown(id).hasPrefix(one) || answer == .loaded || shown == two || isIn, "\(what) \(r.shown(id)); \(before)")
         } } }
     }
 
