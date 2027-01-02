@@ -1,0 +1,30 @@
+{
+  "entry": 3689,
+  "filter": "WebWindowProcessTests",
+  "mutants": [
+    {"name": "m1_a_window_that_hangs_alone_goes_on", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
+     "old": "        WebClosedWindows.endsProcess(of: window)   // the opener answered from another one, or its own is over\n", "new": "",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAWindowThatHangsInAProcessOfItsOwnIsEndedAndItsPageGoesOn"},
+    {"name": "m2_it_goes_on_when_its_page_ends", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
+     "old": "if isOver { endsProcess(of: id) }", "new": "",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAWindowThatHangsInAProcessOfItsOwnIsEndedAndItsPageGoesOn"},
+    {"name": "m3_the_openers_process_is_ended_too", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
+     "old": "            if lives, own.came { return }\n", "new": "",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAProcessThatIsSharedIsNotEndedWhenItWasOnlyBusy"},
+    {"name": "m4_one_that_closed_itself_is_not_asked", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
+     "old": "            if !isOver, !hangs { hangs = !(await answers(id)) }\n", "new": "",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAWindowThatHangsInAProcessOfItsOwnIsEndedAndItsPageGoesOn"},
+    {"name": "m5_a_refused_move_closes_it", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            if isMove, visits?.isBarred(url) != true {", "new": "            if visits?.isBarred(url) != true {",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAMoveThatIsRefusedLeavesTheWindow"},
+    {"name": "m6_a_download_closes_it", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": " && !action.shouldPerformDownload && action.navigationType != .formResubmitted", "new": "",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAMoveThatIsRefusedLeavesTheWindow"},
+    {"name": "m7_a_move_refused_for_a_login_closes_it", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            if isMove, visits?.isBarred(url) != true {", "new": "            if isMove {",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAMoveThatIsRefusedForALoginLeavesTheWindow"},
+    {"name": "m8_a_real_move_leaves_it", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+     "old": "        leaves()\n        // #3675", "new": "        // #3675",
+     "expect": "killed", "filter": "WebWindowProcessTests/testAMoveThatIsRefusedLeavesTheWindow"}
+  ]
+}

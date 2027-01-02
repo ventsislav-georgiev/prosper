@@ -222,11 +222,13 @@ import WebKit
 
     /// The guard was asked about a move of the main frame from `page`, or from the address that redirects.
     /// A visit whose sign-in page never came goes on, with its older note: then more goes, never less.
+    /// `leaves`: called before anything is removed, and not for a move that is refused here (#3689).
     /// False: it must not be asked for. Its address or its form can carry the login to a product the person did not choose, so the login goes too.
     ///
     /// `isThere`: WebKit's own address is `url` already, as for a redirect. Anything else is a move of the page's own, also while another one is on
     /// its way, and so is each POST: its body can ask for another product than that redirect does.
-    @discardableResult func goes(from page: URL?, to url: URL?, inHistory: Bool, isPost: Bool = false, isThere: Bool = false) -> Bool {
+    @discardableResult func goes(from page: URL?, to url: URL?, inHistory: Bool, isPost: Bool = false, isThere: Bool = false,
+                                  leaves: () -> Void = {}) -> Bool {
         let follows = !isPost && (trail == url || isThere && runs), isFirst = trail == nil
         let from = inHistory || !follows ? page : trail ?? page
         if !follows {
@@ -240,6 +242,7 @@ import WebKit
             return true
         }
         guard let url, let host = WebAgentHosts.host(of: url) else {
+            leaves()
             visit?.goesOn(to: nil, inHistory: inHistory)
             return true
         }
@@ -255,6 +258,7 @@ import WebKit
             moveEnds()
             return false
         }
+        leaves()
         // #3675: the login goes before this is asked for (`lets`). For another product a visit of its own begins.
         if !begins, let visit, visit.isUsed, visit.isMisused(by: url, from: from) {
             ends()
@@ -310,7 +314,7 @@ import WebKit
     func holds(_ url: URL) -> Bool { clearing != nil || WebAgentHosts.asks(url).map(isOther) == true || isBarred(url) }
 
     /// #3675: a login that could not be removed would let an agent into another product, whose own pages are for agents.
-    private func isBarred(_ url: URL?) -> Bool { isUnclean(url) && url.flatMap(WebAgentHosts.product(of:)) != nil }
+    func isBarred(_ url: URL?) -> Bool { isUnclean(url) && url.flatMap(WebAgentHosts.product(of:)) != nil }
 
     /// On a third site's page too: a company's own asks for the password there.
     func personUses() { if visit?.third != nil { personSignsIn() } }

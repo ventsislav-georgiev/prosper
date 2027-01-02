@@ -3,16 +3,16 @@
   "filter": "WebSignInWindowTests",
   "mutants": [
     {"name": "m1_the_page_is_not_asked_to_close", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
-     "old": "asks: why == .asked)", "new": "asks: false)",
+     "old": "if why == .asked { hangs = !(await closes(id)) }", "new": "_ = closes",
      "expect": "killed", "filter": "WebSignInWindowTests/testTheRemovalWaitsForTheEndOfThePage", "note": "then the removal does not wait for the page"},
     {"name": "m2_the_window_is_not_forgotten", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
      "old": "        window = nil\n        old.endsAsWindow()\n", "new": "        old.endsAsWindow()\n",
      "expect": "killed", "filter": "WebSignInWindowTests/testItsEndLeavesTheOpenersPortStoreAndProcess"},
     {"name": "m3_the_opener_stays_in_the_hang", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
-     "old": "if await !gone.value { await self?.frees() }", "new": "_ = self; _ = await gone.value",
+     "old": "if !lives, isHere() { _ = await renews() }", "new": "if !lives { return }",
      "expect": "killed", "filter": "WebSignInWindowTests/testTheRemovalWaitsForTheEndOfThePage"},
     {"name": "m4_the_login_stays", "file": "app/Sources/ProsperWebBlock/WebWindow.swift",
-     "old": "if why != .withOpener { old.visits?.ends { [weak self] in if await !gone.value { await self?.frees() } } }", "new": "_ = gone",
+     "old": "if why != .withOpener { old.visits?.ends { await gone.value } }", "new": "_ = gone",
      "expect": "killed", "filter": "WebSignInWindowTests/testTheLoginGoesWithTheWindowHoweverItEnds"},
     {"name": "m5_its_end_is_that_of_the_process", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "if inMainFrame, !allowed, !isWindows {", "new": "if inMainFrame, !allowed {",
@@ -40,7 +40,7 @@
      "expect": "killed", "filter": "WebSignInWindowTests/testABlockAndItsWindowAreFreed"},
     {"name": "m13_the_opener_is_not_marked", "file": "app/Sources/ProsperWebBlock/WebAgentGate.swift", "old": "        opener?.personSignsIn()   // #3261: one store\n", "new": "", "expect": "killed", "filter": "WebSignInWindowTests/testThePersonsPressInItMarksTheOpener", "note": "asked for by the security review"},
     {"name": "m14_only_listed_sites_mark", "file": "app/Sources/ProsperWebBlock/WebAgentGate.swift", "old": "opener != nil && isElsewhere || here.contains", "new": "here.contains", "expect": "killed", "filter": "WebSignInWindowTests/testThePersonsPressInItMarksTheOpener", "note": "asked for by the security review"},
-    {"name": "m15_the_openers_move_is_not_heard", "file": "app/Sources/ProsperWebBlock/WebBlock.swift", "old": "        if inMainFrame { moves(to: url, isThere: false) }   // #3261: first, so that the page waits for the removal\n", "new": "", "expect": "killed", "filter": "WebSignInWindowTests/testWhatTheOpenerOpensNextComesWithoutTheLogin", "note": "asked for by the security review"},
+    {"name": "m15_the_openers_move_is_not_heard", "file": "app/Sources/ProsperWebBlock/WebBlock.swift", "old": "            if isMove, visits?.isBarred(url) != true { moves(to: url, isThere: false) }\n", "new": "", "expect": "killed", "filter": "WebSignInWindowTests/testWhatTheOpenerOpensNextComesWithoutTheLogin", "note": "asked for by the security review"},
     {"name": "m16_the_removal_waits_for_nothing", "file": "app/Sources/ProsperWebBlock/WebVisits.swift", "old": "            await after?()\n", "new": "", "expect": "killed", "filter": "WebSignInWindowTests/testTheRemovalWaitsForTheEndOfThePage", "note": "asked for by the security review"},
     {"name": "m17_the_windows_page_is_not_heard", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift", "old": "        let block = block?.window.flatMap { message.webView === $0.view ? $0 : nil } ?? block   // #3261: its window hears its own page too\n", "new": "", "expect": "killed", "filter": "WebSignInWindowTests/testItTalksWithItsOpenerAndHasAllTheOpenerHas", "note": "asked for by the security review"}
   ]

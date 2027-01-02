@@ -139,12 +139,12 @@ import ProsperBlockCore
             r.blocks.answerLimit = .milliseconds(300)
             block.closesWindow()
         }
-        let gone = await isGone(view)
-        XCTAssertTrue(gone, "the page that hangs never says that it closed")
         XCTAssertFalse(block.crashed)
         let again = await r.blocks.open("a", Self.internet + "/page")
         XCTAssertEqual(again, .loaded)
         XCTAssertTrue(r.blocks.blocks["a"] === block, "the opener went on in its view")
+        let gone = await isGone(view)   // #3689: not before, or nothing could end a window that hangs beside it
+        XCTAssertTrue(gone, "the page that hangs never says that it closed")
     }
 
     /// The same, when the app opens something in the opener while the window is there.

@@ -130,6 +130,7 @@ extension WebBlock {
             view.handover.moves(byOpener: asker === opener.view)
             return true
         }
+        // No frame, no window: WebKit gives one for each way a window can move its page, also when it closes in the same script (#3689, WebWindowProcessTests).
         // Also one that closed just now: its page is there a little longer.
         guard source != nil, asker !== view else { return true }
         // #3686: whoever asked is gone, so it may have been a window. Only what the app asks for needs nobody.

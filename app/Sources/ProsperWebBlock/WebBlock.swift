@@ -573,11 +573,14 @@ import WebKit
     }
 
     /// The guard let a move go on (#3355). False: it must not, for the login of a sign-in that is on its way (#3675).
-    func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType, isPost: Bool) -> Bool {
+    /// `isMove`: nothing the guard can tell by now keeps the page from going there.
+    func passes(_ url: URL?, inMainFrame: Bool, _ type: WKNavigationType, isPost: Bool, isMove: Bool) -> Bool {
         if inMainFrame { comesBack = type == .backForward } else if hosts?.shutsLater(url) == true { hasOutsideFrame = true }
         if !inMainFrame, WebAgentHosts.kind(of: url) == .never { hasNeverFrame = true }
-        if inMainFrame { moves(to: url, isThere: false) }   // #3261: first, so that the page waits for the removal
-        return !inMainFrame || visits?.goes(from: committed, to: url, inHistory: type == .backForward, isPost: isPost, isThere: view.url == url) != false
+        // #3261: the window ends before the page is asked for, so that the page waits for the removal. #3689: not for a move that stays out.
+        return !inMainFrame || visits?.goes(from: committed, to: url, inHistory: type == .backForward, isPost: isPost, isThere: view.url == url, leaves: {
+            if isMove, visits?.isBarred(url) != true { moves(to: url, isThere: false) }
+        }) != false
     }
 
     /// The guard refused a move of the main frame by the lists. Of a reload and a step WebKit tells no start and no failure.
@@ -1201,7 +1204,9 @@ import WebKit
             decisionHandler(.cancel)
             return pageStays(action)
         }
-        if let block, !block.passes(url, inMainFrame: action.targetFrame?.isMainFrame != false, action.navigationType, isPost: (action.request.httpMethod ?? "GET") != "GET") {   // #3675
+        // #3689: what is turned down further below moves nothing, and what wants a new window asks again once it is loaded here.
+        let isMove = action.targetFrame?.isMainFrame == true && !action.shouldPerformDownload && action.navigationType != .formResubmitted && WebAddress(url).kind == kind
+        if let block, !block.passes(url, inMainFrame: action.targetFrame?.isMainFrame != false, action.navigationType, isPost: (action.request.httpMethod ?? "GET") != "GET", isMove: isMove) {   // #3675
             decisionHandler(.cancel)
             block.staysOut(of: url, action.navigationType, asked: isAppsLoad(action) ? block.asked : nil)
             pageStays(action)
