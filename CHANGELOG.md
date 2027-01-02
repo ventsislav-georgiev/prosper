@@ -357,6 +357,8 @@ tag from the now-released section and put it on the new top draft.
   second try. You can still go back to the product you came from, load the page again or type another address. (#3685)
 - Browser pane: when you type an address that turns out to be a file, the page you had stays, with its address and its
   history. The line over it says that the file was not downloaded. (#3665)
+- Browser pane: when you signed in and that led to a site where you did not begin, Claude asks you before it opens,
+  reads or uses that site. Your sign-in itself goes on as before. (#3704)
 
 ## v2.215.0
 

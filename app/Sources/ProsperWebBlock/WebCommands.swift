@@ -399,7 +399,7 @@ extension WebBlockHost {
         if reload?.isShown != true, let block = blocks.blocks[owner.id] {   // #3267
             await block.agentOpens()
             guard owner.running === run else { throw ControlError.gone("the block was closed, or opened again") }
-            if let to = URL(string: url), block.visits?.isUnclean(to) == true { throw Self.never(WebAgentHosts.host(of: to) ?? "") }
+            if let to = URL(string: url), let why = shuts(owner.id, opening: to) { throw why }
         }
         blocks.input(for: owner.id)?.agentActed()   // #3672: an address with another # keeps the document
         let state = await blocks.open(owner.id, url, strict: strict, again: reload?.isShown == true, within: reload?.limit, isAgents: reload?.isShown != true) ?? .loaded
@@ -409,7 +409,7 @@ extension WebBlockHost {
 
         let now = blocks.state(of: owner.id), address = now?.address ?? owner.address, never = blocks.blocks[owner.id]?.neverHost
         var reply: [String: ControlJSON] = ["block": .string(owner.id), "address": .string(address), "title": .string(owner.taking.isOn || never != nil ? "" : now?.title ?? "")]
-        if let never { reply["reason"] = .string(Self.never(never).message) }   // #3621: the page went there by itself
+        if never != nil, let why = shuts(owner.id) { reply["reason"] = .string(why.message) }   // #3621: the page went there by itself
         if blocks.isIncomplete(owner.id) { reply["incomplete"] = .bool(true) }
         switch state {
         case .loaded: reply["state"] = .string("loaded")

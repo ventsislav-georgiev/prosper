@@ -346,6 +346,7 @@ enum WebStroke {
         (personIsIn, isAgents) = (false, true)
         agentBegins()
         view.guardian.block?.foundHere.goesOn()   // #3622
+        view.guardian.block?.visits?.agentActs()   // #3704
         guards.begin(view)
         raiseNet()
         return nil

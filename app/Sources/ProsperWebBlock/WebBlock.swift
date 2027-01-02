@@ -583,7 +583,8 @@ import WebKit
         if !inMainFrame, WebAgentHosts.kind(of: url) == .never { hasNeverFrame = true }
         // #3261: the window ends before the page is asked for, so that the page waits for the removal. #3689: not for a move that stays out.
         return !inMainFrame || visits?.goes(from: committed, to: url, inHistory: type == .backForward, isPost: isPost, isThere: view.url == url,
-                                             byOpener: type != .backForward && view.handover.isOpeners, leaves: {
+                                             byOpener: type != .backForward && view.handover.isOpeners,
+                                             isAllowed: foundHere.isAllowed(shownHost ?? opener?.shownHost), leaves: {
             if isMove, visits?.isBarred(url) != true { moves(to: url, isThere: false) }
         }) != false
     }

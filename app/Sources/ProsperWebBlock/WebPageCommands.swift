@@ -217,8 +217,8 @@ extension WebBlockCommands {
             return out
         }
         // #3621: what was asked for was sent, so this is no error; but nothing of this page is told.
-        if let host = blocks.block(page.owner.id)?.neverHost {
-            none(Self.never(host).message)
+        if let why = shuts(page.owner.id) {
+            none(why.message)
             return out
         }
         try check(page)

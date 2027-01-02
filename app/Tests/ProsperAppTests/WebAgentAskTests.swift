@@ -82,7 +82,8 @@ private extension ControlReply {
     <button aria-label=Greet onclick="CLICKS++">Greet</button><script>var CLICKS=0,KEYS=0;addEventListener('keydown',()=>KEYS++)</script>
     """
 
-    private func rig() throws -> AskRig {
+    private func rig() throws -> AskRig { try rigAndSite().0 }
+    private func rigAndSite() throws -> (AskRig, WebTestSite) {
         let setting = EngineSettings.Key.agentControlEnabled
         EngineHost.current.defaults.removeObject(forKey: setting)
         let site = WebTestSite(), proxy = try server(site), r = AskRig(blocks(proxy.proxy), tempDir("ask"))
@@ -93,7 +94,7 @@ private extension ControlReply {
             r.blocks.closeAll()
             EngineHost.current.defaults.removeObject(forKey: setting)
         }
-        return r
+        return (r, site)
     }
 
     private func opens(_ r: AskRig, _ address: String, isNew: Bool = false, line: UInt = #line) async throws {
@@ -389,6 +390,128 @@ private extension ControlReply {
         let no = try await click(r).value
         XCTAssertEqual(no, .failure("the person signs in here: say what to press and they do it", code: "invalid"))
         XCTAssertNil(r.question)
+    }
+
+    // MARK: where a sign-in led (#3704)
+
+    private static let x = "http://www.x.test", besideX = "http://app.x.test"
+
+    /// The person signed in at the listed service, whose address they typed, and shares the page.
+    private func standing(_ r: AskRig, line: UInt = #line) async throws {
+        guard case .loaded(let id) = await r.commands.openForPerson(beside: "api", address: Self.listed + "/page") else { return XCTFail("not loaded", line: line) }
+        r.id = id
+        try r.show()
+        r.commands.setShared(true, for: id)
+        try presses(r)
+        givesBack(r, line: line)
+    }
+
+    private func presses(_ r: AskRig) throws {
+        let view = try r.view()
+        view.input.noted(try XCTUnwrap(NSEvent.mouseEvent(with: .otherMouseDown, location: view.convert(NSPoint(x: 5, y: 5), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                          windowNumber: r.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+    }
+
+    private func heldRig() throws -> (AskRig, WebTestSite) {
+        let (r, site) = try rigAndSite()
+        site.redirect("/sso", to: Self.x + "/page")
+        site.page("/way", "<!doctype html><title>Way</title><button aria-label=Go onclick=\"location.href='\(Self.listed)/sso'\">Go</button>")
+        return (r, site)
+    }
+
+    private func opening(_ r: AskRig, _ address: String) async throws -> ControlReply { try await r.send("web.open", ["url": address]) }
+
+    /// Each way of an agent to it asks, all of them the one question. Each host has its own.
+    func testAHeldSiteIsAskedOnceForEachHost() async throws {
+        let (r, _) = try heldRig()
+        try await standing(r)
+        let came = try await opening(r, Self.listed + "/sso"), question = try await asked(r)
+        XCTAssertEqual(came["state"], .string("loaded"), "\(came)")
+        XCTAssertEqual(came["title"], .string(""))
+        XCTAssertEqual(came["reason"], .string(WebBlockCommands.unansweredHeld("www.x.test").message))
+        XCTAssertEqual([question.host, "\(question.isHeld)"], ["www.x.test", "true"])
+        let shut = ControlReply.failure(WebBlockCommands.unansweredHeld("www.x.test").message, code: "deadline"), visits = try r.block().visits
+        func rests() async { _ = await until { visits?.clearing == nil } }   // a command is told "busy" in that time
+        await rests()
+        for (name, args) in [("web.snapshot", [:]), ("web.screenshot", [:]), ("web.console", [:]), ("web.wait", ["text": "Greet", "timeout": 1]), ("web.reload", [:]), ("web.click", ["ref": "s1:e1"]),
+                             ("web.type", ["key": "enter"]), ("web.choose", ["ref": "s1:e1", "options": ["a"]]), ("web.steps", ["steps": [["type": ["key": "enter"]]]]),
+                             ("web.open", ["url": Self.x + "/other"])] as [(String, [String: Any])] {
+            let reply = try await r.send(name, args)
+            XCTAssertEqual(reply, shut, name)
+            await rests()
+            XCTAssertEqual(r.question, question, "\(name): one question")
+        }
+        let listed = try await r.send("web.list")
+        XCTAssertFalse("\(listed)".contains("Page"), "\(listed)")
+
+        // A step back to it.
+        let went = await r.commands.go(r.id, to: Self.app + "/page")
+        XCTAssertEqual(went, .loaded(r.id))
+        XCTAssertNil(r.question, "another page is there")
+        let free = try await r.send("web.snapshot")
+        XCTAssertEqual(free.ok, true, "\(free)")
+        XCTAssertTrue(r.commands.back(r.id))
+        let block = try r.block(), isBack = await until { block.shownHost == "www.x.test" && !block.view.isLoading }
+        XCTAssertTrue(isBack)
+        await rests()
+        let again = try await r.send("web.snapshot"), second = try await asked(r)
+        XCTAssertEqual(again, shut)
+
+        XCTAssertTrue(r.commands.answer(second.number, true, of: r.id))
+        try r.view().input.now = { ContinuousClock.now + .seconds(120) }   // long after their step back
+        let read = try await r.send("web.snapshot"), acts = try await click(r).value
+        XCTAssertEqual(read.ok, true, "\(read)")
+        XCTAssertEqual(acts["done"], .bool(true), "\(acts)")
+        _ = await js(block.view, "console.log('from here on'),1")
+        let hears = await until { (try? await r.send("web.console")).map { "\($0)".contains("from here on") } == true }
+        XCTAssertTrue(hears, "the console is open too")
+        XCTAssertNil(r.question, "not asked again")
+        try await moves(r, "http://www.y.test/page", at: "www.y.test")
+        let next = try await r.send("web.snapshot")
+        XCTAssertEqual(next.ok, true, "what an allowed page leads to is not held: \(next)")
+
+        // The cookies of the site are at its other hosts too.
+        let other = try await opening(r, Self.besideX + "/page"), third = try await asked(r)
+        XCTAssertEqual(other.code, "deadline", "\(other)")
+        XCTAssertEqual(third.host, "app.x.test")
+        r.commands.answer(third.number, false, of: r.id)
+        let no = try await opening(r, Self.besideX + "/page")
+        XCTAssertEqual(no, .failure(WebBlockCommands.refusesHeld("app.x.test").message, code: "refused"))
+        XCTAssertNil(r.question)
+        let typed = await r.commands.go(r.id, to: Self.besideX + "/page")
+        XCTAssertEqual(typed, .loaded(r.id))
+        XCTAssertEqual(r.commands.refusedHost(of: r.id), "app.x.test")
+        r.commands.allow("app.x.test", in: r.id)
+        XCTAssertNil(r.commands.refusedHost(of: r.id))
+        let open = try await r.send("web.snapshot")
+        XCTAssertEqual(open.ok, true, "\(open)")
+    }
+
+    /// Nobody is asked about a page they have themselves. The person pressed on the site before, and then the agent did, which leads over the service
+    /// back to it: that is answered without a word of the page.
+    func testAHeldPageThePersonHasAsksNothing() async throws {
+        let (r, _) = try heldRig()
+        try await standing(r)
+        let way = try await opening(r, Self.x + "/way")
+        XCTAssertEqual(way["state"], .string("loaded"), "\(way)")
+        try presses(r)
+        givesBack(r)
+        try r.view().input.now = { ContinuousClock.now + .seconds(120) }
+        let sent = try await click(r, "Go").value, block = try r.block()
+        XCTAssertEqual(sent["done"], .bool(true), "\(sent)")
+        XCTAssertFalse("\(sent)".contains("Greet"), "\(sent)")
+        let isThere = await until { block.shown?.path() == "/page" && !block.view.isLoading }
+        XCTAssertTrue(isThere, "it is not stopped")
+        _ = await until { block.visits?.clearing == nil }
+        try presses(r)
+        XCTAssertNil(r.question)
+        let busy = try await r.send("web.snapshot")
+        XCTAssertEqual(busy.code, "busy", "\(busy)")
+        XCTAssertNil(r.question)
+        givesBack(r)
+        let shut = try await r.send("web.snapshot"), question = try await asked(r)
+        XCTAssertEqual(shut.code, "deadline", "\(shut)")
+        XCTAssertEqual(question.host, "www.x.test")
     }
 
     // MARK: alone

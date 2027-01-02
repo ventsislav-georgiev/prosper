@@ -9,7 +9,10 @@ package struct WebQuestion: Equatable, Sendable {
     /// As WebKit has it: in small ASCII letters, a name of other letters as xn--….
     package let host: String
 
-    package init(number: Int, host: String) { (self.number, self.host) = (number, host) }
+    /// #3704: a sign-in led there, and it is about reading too. Else about pressing and typing where the person signed in.
+    package let isHeld: Bool
+
+    package init(number: Int, host: String, isHeld: Bool = false) { (self.number, self.host, self.isHeld) = (number, host, isHeld) }
 }
 
 /// #3622: the sign-in hosts of one block that are on no list, found by what happened: the person typed a secret on a page, and the main
@@ -23,6 +26,8 @@ package struct WebQuestion: Equatable, Sendable {
     private(set) var typedOn: String?
     /// The oldest first.
     private(set) var hosts: [(host: String, answer: Answer)] = []
+    /// #3704: what the person answered about a host of a held site. Apart from `hosts`, which lets the oldest go: an agent can have asked about many.
+    private var held: [String: Bool] = [:]
     private(set) var question: WebQuestion? { didSet { if question != oldValue { changed() } } }
     /// A question came or went.
     var changed: @MainActor () -> Void = {}
@@ -30,6 +35,10 @@ package struct WebQuestion: Equatable, Sendable {
 
     /// nil: it is no sign-in host of this block.
     func answer(for host: String?) -> Answer? { hosts.first { $0.host == host }?.answer }
+
+    /// #3704: of a held site. An Allow to press and type there counts too.
+    func isAllowed(_ host: String?) -> Bool { host.flatMap { held[$0] } ?? (answer(for: host) == .yes) }
+    func isRefused(_ host: String) -> Bool { held[host] == false }
 
     /// An agent may not act there now.
     func isClosed(_ url: URL) -> Bool { answer(for: WebAgentHosts.host(of: url)).map { $0 != .yes } ?? false }
@@ -60,22 +69,24 @@ package struct WebQuestion: Equatable, Sendable {
     }
 
     /// The number of the question, which may be there already.
-    func asks(_ host: String) -> Int {
-        if let question, question.host == host { return question.number }
+    @discardableResult func asks(_ host: String, isHeld: Bool = false) -> Int {
+        if let question, question.host == host, question.isHeld == isHeld { return question.number }
         Self.asked += 1
-        question = WebQuestion(number: Self.asked, host: host)
+        question = WebQuestion(number: Self.asked, host: host, isHeld: isHeld)
         return Self.asked
     }
 
     /// False: it is not the question any more.
     func takes(_ isYes: Bool, for number: Int) -> Bool {
         guard let question, question.number == number else { return false }
+        if question.isHeld { held[question.host] = isYes }
         answers(isYes, on: question.host)
         self.question = nil
         return true
     }
 
     func answers(_ isYes: Bool, on host: String) {
+        if held[host] != nil { held[host] = isYes }
         if let i = hosts.firstIndex(where: { $0.host == host }) { hosts[i].answer = isYes ? .yes : .no }
     }
 
@@ -118,6 +129,13 @@ extension WebBlockCommands {
         ControlError("the person was asked whether you may press and type on \(host) and has not answered yet; nothing was sent, try again later", code: "deadline")
     }
 
+    static func refusesHeld(_ host: String) -> ControlError {
+        ControlError("the person does not let you read or use \(host), where a sign-in led: ask them to do it", code: "refused")
+    }
+    static func unansweredHeld(_ host: String) -> ControlError {
+        ControlError("a sign-in led to \(host), so the person was asked whether you may read and use it, and has not answered yet: try again later", code: "deadline")
+    }
+
     /// Before an agent's press or text. Returns when it may go; on a host the person signed in to that is after their Allow, and then
     /// all that was asked before is asked anew. `end`: when the call is over, for web.steps.
     func asksPerson(_ page: WebPage, for action: WebAction, until end: ContinuousClock.Instant?) async throws {
@@ -152,16 +170,29 @@ extension WebBlockCommands {
     package func question(of id: String) -> WebQuestion? { owners[id]?.isHidden == false ? blocks.blocks[id]?.found.question : nil }
 
     /// False: that question is over.
-    @discardableResult package func answer(_ number: Int, _ isYes: Bool, of id: String) -> Bool { blocks.blocks[id]?.found.takes(isYes, for: number) ?? false }
+    @discardableResult package func answer(_ number: Int, _ isYes: Bool, of id: String) -> Bool {
+        let isHeld = question(of: id)?.isHeld == true
+        defer { if isHeld { consolesTurn(id) } }
+        return blocks.blocks[id]?.found.takes(isYes, for: number) ?? false
+    }
 
     /// The host of the page on screen, when the person said no there.
     package func refusedHost(of id: String) -> String? {
-        guard let block = blocks.blocks[id], let host = block.shownHost, block.found.answer(for: host) == .no else { return nil }
+        guard let block = blocks.blocks[id], let host = block.shownHost, block.found.answer(for: host) == .no || block.isHeld(block.shown) && block.found.isRefused(host) else { return nil }
         return host
     }
 
     /// The person takes their no back.
-    package func allow(_ host: String, in id: String) { blocks.blocks[id]?.found.answers(true, on: host) }
+    package func allow(_ host: String, in id: String) {
+        blocks.blocks[id]?.found.answers(true, on: host)
+        consolesTurn(id)
+    }
+
+    /// #3704: the lines of a page that is allowed now are for the agent, from here on.
+    private func consolesTurn(_ id: String) {
+        owners[id]?.console.turns()
+        blocks.blocks[id]?.window?.console()?.turns()
+    }
 }
 
 /// #3622: hears in every frame that something was typed into a field for a password or a one-time code, or that a form with such a

@@ -39,7 +39,7 @@
      "old": "visit = Visit(from: home, to: site, isUsed: hasSignedIn, on: page)", "new": "visit = Visit(from: home, to: site, isUsed: false, on: page)",
      "expect": "killed", "filter": "WebVisitsTests/testACompanysOwnPageInTheMiddle"},
     {"name": "m13_an_unclean_site_is_read", "file": "app/Sources/ProsperWebBlock/WebAgentGate.swift",
-     "old": " || visits?.isUnclean($0) == true }", "new": " }",
+     "old": " || visits?.isUnclean($0) == true || isHeld($0) }", "new": " || isHeld($0) }",
      "expect": "killed", "filter": "WebVisitsTests/testWhatCannotBeRemovedIsTriedTwiceAndThenShutToAgents"}
   ]
 }

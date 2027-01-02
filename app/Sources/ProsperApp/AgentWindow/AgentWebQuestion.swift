@@ -61,10 +61,11 @@ struct AgentWebQuestionBar: View {
     func hears(_ number: Int) -> Bool { since[number].map { clock() - $0 >= Self.deaf } ?? false }
 
     nonisolated static func sentence(_ question: WebQuestion) -> String {
-        "Claude wants to press and type on \(shown(question.host)), where you signed in."
+        question.isHeld ? "You signed in, and it led to \(shown(question.host)). May Claude read and use it?"   // #3704
+            : "Claude wants to press and type on \(shown(question.host)), where you signed in."
     }
 
-    nonisolated static func allowHelp(_ host: String) -> String { "You said no on \(shown(host)). Allow lets Claude press and type there after all." }
+    nonisolated static func allowHelp(_ host: String) -> String { "You said no on \(shown(host)). Allow lets Claude use the page there after all." }
 
     /// Cut in the middle: its end says whose it is.
     nonisolated static func shown(_ host: String) -> String {

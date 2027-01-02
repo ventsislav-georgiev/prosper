@@ -129,6 +129,31 @@ import XCTest
         }
     }
 
+    /// #3704: the other question is as whole as the first, and one line in a wide pane.
+    func testTheQuestionAboutASiteASignInLedTo() async throws {
+        XCTAssertEqual(AgentWebQuestions.sentence(WebQuestion(number: 1, host: "www.x.test", isHeld: true)), "You signed in, and it led to www.x.test. May Claude read and use it?")
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let (m, pane, first, _) = try await opened()
+        var number = 20
+        for size in [PaneLayout.minimumPane, CGSize(width: 1100, height: 600)] {
+            for host in ["login.example.test", Self.long] {
+                number += 1
+                let question = WebQuestion(number: number, host: host, isHeld: true), what = "\(size) \(host.count)"
+                stub?.questions = [first: question]
+                pages.refresh()
+                var frames: [String: CGRect] = [:]
+                AgentPaneArea.probe = { frames[$0] = $2 }
+                let (win, view) = hosted(m, pane, size, reduced: true), tree = AXTreeSupport.poll(view) { $0.contains { $0.named("Allow") } }
+                XCTAssertTrue(tree.contains { $0.reads(AgentWebQuestions.sentence(question)) }, what)
+                let bar = frames["webQuestion"] ?? .null, around = frames["web"] ?? .null
+                XCTAssertTrue(around.insetBy(dx: -0.5, dy: -0.5).contains(bar), "\(what): \(bar) in \(around)")
+                if size.width > 1000, host.count < 64 { XCTAssertLessThan(bar.height, 45, "\(what): one line") }
+                win.contentView = nil
+            }
+        }
+    }
+
     /// Nothing that is pressed in the first half second counts, and a question that came back on screen is a new one in that.
     func testTheFirstHalfSecondAndTheAnswers() async throws {
         let off = AXTreeSupport.axOn()

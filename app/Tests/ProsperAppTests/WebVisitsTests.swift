@@ -642,6 +642,7 @@ private extension ControlReply {
             try await opens(r, Self.address(Self.home, "/home", set: ["mine=1"]))
             let block = try r.block(), there = Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=1; Domain=okta-emea.com"])
             let begins = Self.address(broker, "/begin", to: there)
+            try r.personPresses()   // #3704: they begin it, or the page they come back to waits for their Allow
             _ = await js(block.view, isForm ? Self.form(begins) : "location.href='\(begins)',1")
             await arrives(block, there)
             try r.personPresses()
@@ -980,13 +981,24 @@ private extension ControlReply {
 
     /// For names that are asked for over TLS only: a store of its own, and no page. What the guard and the view tell of each step is told here.
     @MainActor private final class Steps {
-        let store = WKWebsiteDataStore.nonPersistent(), visits: WebVisits
+        let store: WKWebsiteDataStore, visits: WebVisits
         var page: URL
         /// What was asked for last answers with a redirect, so the next address is where that leads.
         private var isRedirected = false
         init(at page: String) throws {
+            store = .nonPersistent()
             visits = WebVisits(store)
             self.page = try XCTUnwrap(URL(string: page))
+        }
+
+        /// A window of its page (#3704).
+        init(windowOf opener: Steps) { (store, visits, page) = (opener.store, WebVisits(windowOf: opener.visits, from: opener.page), opener.page) }
+
+        /// A load of the app, up to where the guard is asked.
+        func opens(_ url: URL, isAgents: Bool) {
+            isRedirected = false
+            visits.opens(url, isAgents: isAgents)
+            visits.loads(url, from: page)
         }
 
         /// False: it was stopped. `cookie`: what its page sets. `inHistory`: a step, and each redirect of one. `redirects`: no page of it comes. `isTold`: its start is.
@@ -1630,6 +1642,278 @@ private extension ControlReply {
             }
             try await rests(r)
             try await assertCookies(r, kept ? ["mine=1", "through=1"] : ["mine=1"], way)
+        }
+    }
+
+    // MARK: where a sign-in led (#3704, #3705)
+
+    /// What happens to a page, in its order. `redirects`: no page of it comes, the next address is where it leads.
+    private enum Step {
+        case typed(String, redirects: Bool = false), agent(String, redirects: Bool = false), to(String), via(String), post(String), back(String), press, acts
+    }
+    private static let google = "https://accounts.google.com", okta = "https://acme.okta.com", forA = "/authorize?" + asksA, sso = "/o/saml2/initsso?spid=1"
+    private static let agents = "https://www.agents.test/page", product = "https://www.product.test", X = "https://www.x.test"
+
+    /// Each address must be let: no real way may be stopped here.
+    private func walks(_ steps: Steps, _ way: [Step], _ note: String = "", line: UInt = #line) async throws {
+        for step in way {
+            var isLet = true
+            switch step {
+            case .typed(let address, let redirects):
+                let url = try XCTUnwrap(URL(string: address), line: line)
+                steps.visits.personOpens(url)
+                steps.opens(url, isAgents: false)
+                isLet = try await steps.goes(address, redirects: redirects)
+            case .agent(let address, let redirects):
+                steps.visits.comes(steps.page)   // as WebBlock.agentOpens
+                steps.visits.ends()
+                steps.opens(try XCTUnwrap(URL(string: address), line: line), isAgents: true)
+                isLet = try await steps.goes(address, redirects: redirects)
+            case .to(let address): isLet = try await steps.goes(address)
+            case .via(let address): isLet = try await steps.goes(address, redirects: true)
+            case .post(let address): isLet = try await steps.goes(address, isPost: true, redirects: true)
+            case .back(let address): isLet = try await steps.goes(address, inHistory: true)
+            case .press:
+                steps.visits.personActs(on: [steps.page])
+                if WebAgentHosts.kind(of: steps.page) == .signIn { steps.visits.personSignsIn() } else { steps.visits.personUses() }
+            case .acts: steps.visits.agentActs()
+            }
+            XCTAssertTrue(isLet, "\(note): \(step) was stopped", line: line)
+        }
+    }
+
+    /// Of these the held ones.
+    private func held(_ steps: Steps, _ hosts: [String]) -> [String] { hosts.filter { steps.visits.isHeld(URL(string: $0 + "/any")) } }
+
+    private func assertWay(_ way: [Step], holds wanted: [String], of hosts: [String], _ note: String, line: UInt = #line) async throws {
+        let steps = try Steps(at: "about:blank")
+        try await walks(steps, way, note, line: line)
+        XCTAssertEqual(held(steps, hosts), wanted, note, line: line)
+    }
+
+    private static let signedIn: [Step] = [.typed(google + "/in"), .press]
+
+    /// Design row 1, attacks a to c. By an address that names nothing, and by X's own sign-in.
+    func testALoginMadeWithoutAVisitHoldsWhereItLeads() async throws {
+        let ways: [(String, [Step])] = [
+            ("an agent opens it", [.agent(Self.google + Self.sso, redirects: true), .to(Self.X + "/x")]),
+            ("an agent opens X's own", [.agent(Self.X + "/login", redirects: true), .via(Self.google + Self.forA), .to(Self.X + "/x")]),
+            ("a page's link", [.agent(Self.agents), .via(Self.google + Self.sso), .to(Self.X + "/x")]),
+            ("a page's form", [.agent(Self.agents), .post(Self.google + Self.sso), .to(Self.X + "/x")]),
+            ("the person pressed it there", [.typed(Self.agents), .press, .via(Self.google + Self.sso), .to(Self.X + "/x")]),
+            ("over a second service", [.agent(Self.agents), .via(Self.google + Self.sso), .via(Self.okta + "/second"), .to(Self.X + "/x")]),
+        ]
+        for (note, way) in ways {
+            try await assertWay(Self.signedIn + way, holds: [Self.X], of: [Self.X, Self.agents, "https://mail.google.com"], note)
+        }
+    }
+
+    /// Row 2, attack d: no visit is on at any time. A press on the page does not open X: nobody typed the service's address since.
+    func testTheSameFromAPageOfTheServicesOwnSite() async throws {
+        for press in [false, true] {
+            let steps = try Steps(at: "about:blank")
+            try await walks(steps, Self.signedIn + [.agent("https://docs.google.com/d")] + (press ? [.press] : []))
+            XCTAssertFalse(steps.visits.isOn)
+            try await walks(steps, [.to(Self.google + Self.sso)] + (press ? [.press] : []))
+            XCTAssertFalse(steps.visits.isOn)
+            try await walks(steps, [.to(Self.X + "/x")])
+            XCTAssertEqual(held(steps, [Self.X, "https://docs.google.com"]), [Self.X], "pressed \(press)")
+            if press { continue }
+            // The service was typed, and the page of another site was there since.
+            try await assertWay(Self.signedIn + [.to(Self.agents), .to("https://docs.google.com/d"), .via(Self.google + Self.sso), .to(Self.X + "/x")], holds: [Self.X], of: [Self.X], "over a page elsewhere")
+        }
+    }
+
+    /// Row 3: a product that others let people in with, signed in to over another one; and a typed address in a visit that was used.
+    func testALoginThatAVisitKeptCounts() async throws {
+        let toHub: [Step] = [.typed("https://github.com/a"), .press, .to(Self.okta + Self.forA)], hub = "https://github.com/login/oauth/authorize"
+        try await assertWay(toHub + [.press, .to("https://github.com/b"), .agent(Self.agents), .via(hub), .to(Self.X + "/x")], holds: [Self.X], of: [Self.X], "kept at its end")
+        try await assertWay(toHub + [.to("https://github.com/b"), .agent(Self.agents), .via(hub), .to(Self.X + "/x")], holds: [], of: [Self.X], "nobody signed in")
+        let typed: [Step] = [.typed(Self.okta + "/mine"), .agent(Self.agents), .via(Self.okta + Self.sso), .to(Self.X + "/x")]
+        try await assertWay(toHub + [.press] + typed, holds: [Self.X], of: [Self.X], "the address typed")
+        try await assertWay(toHub + typed, holds: [], of: [Self.X], "the address typed, nobody signed in")
+    }
+
+    /// Row 4.
+    func testWhereThePersonBeganIsFreeWithAStandingLogin() async throws {
+        let over: [Step] = [.to(Self.google + Self.forA), .press, .to(Self.product + "/cb")], all = [Self.product, Self.other, Self.third]
+        try await assertWay(Self.signedIn + [.typed(Self.product + "/a", redirects: true)] + over, holds: [], of: all, "typed, and sent there at once")
+        try await assertWay(Self.signedIn + [.agent(Self.product + "/a"), .press] + over, holds: [], of: all, "pressed")
+        try await assertWay(Self.signedIn + [.agent(Self.product + "/a"), .press, .acts] + over, holds: [Self.product], of: all, "and then an agent pressed")
+        let home = Self.okta + "/app/home"
+        let apps: [Step] = [.typed(home), .press, .to(Self.product + "/1"), .typed(home), .press, .to(Self.other + "/2"), .typed(home), .press, .to(Self.third + "/3")]
+        try await assertWay(apps, holds: [], of: all, "the company's page, typed again each time")
+    }
+
+    /// Row 5.
+    func testTheSecondAppAfterBackIsHeldAndComes() async throws {
+        let home = Self.okta + "/app/home"
+        try await assertWay([.typed(home), .press, .to(Self.product + "/1"), .back(home), .press, .to(Self.other + "/2")], holds: [Self.other], of: [Self.product, Self.other], "")
+        // Nor by the service that was typed, while a second one is on the way.
+        try await assertWay([.typed(home), .press, .typed(home), .via("https://acme.auth0.com" + Self.forA), .to(Self.product + "/1")], holds: [Self.product], of: [Self.product], "a second service")
+    }
+
+    /// Row 6.
+    func testOnlyLookingAtTheServiceRemembersNothing() async throws {
+        try await assertWay([.typed(Self.google + "/in"), .agent(Self.agents), .via(Self.google + Self.sso), .to(Self.X + "/x")], holds: [], of: [Self.X], "")
+    }
+
+    /// Row 7.
+    func testThroughLastsToTheNextPageOnly() async throws {
+        let toService: [Step] = Self.signedIn + [.typed(Self.product + "/a"), .to(Self.google + Self.forA)]
+        try await assertWay(toService + [.to(Self.X + "/x")], holds: [Self.X], of: [Self.X], "the service's page was there")
+        try await assertWay(toService + [.to(Self.product + "/cb"), .to(Self.X + "/x")], holds: [], of: [Self.X, Self.product], "after a page of the product")
+        let steps = try Steps(at: "about:blank")
+        try await walks(steps, Self.signedIn + [.agent(Self.agents), .via(Self.google + Self.sso)])
+        steps.visits.comes(URL(string: Self.agents), isEarly: true)
+        try await walks(steps, [.to(Self.X + "/x")])
+        XCTAssertEqual(held(steps, [Self.X]), [Self.X], "an older page came in between")
+    }
+
+    /// Row 8. What is held in the one is held in the other, and a press in the page counts for its window.
+    func testAWindowSharesWhatStands() async throws {
+        let steps = try Steps(at: "about:blank")
+        try await walks(steps, Self.signedIn + [.agent(Self.product + "/a"), .press])
+        try await walks(Steps(windowOf: steps), [.via(Self.google + Self.forA), .to(Self.product + "/cb")])
+        XCTAssertEqual(held(steps, [Self.product]), [])
+        let window = Steps(windowOf: steps)
+        try await walks(window, [.via(Self.google + Self.sso), .to(Self.X + "/x")])
+        XCTAssertEqual(held(steps, [Self.X]), [Self.X])
+        XCTAssertEqual(held(window, [Self.X]), [Self.X])
+        // The opener is of the service's own site, so the window has no visit.
+        let beside = try Steps(at: "about:blank")
+        try await walks(beside, Self.signedIn + [.agent("https://docs.google.com/d")])
+        try await walks(Steps(windowOf: beside), [.via(Self.google + Self.sso), .to(Self.X + "/x")])
+        XCTAssertEqual(held(beside, [Self.X]), [Self.X])
+    }
+
+    /// sec-1: the service was typed, and a second one in between led back to it.
+    func testTheTypedServiceLeadsOnAfterASecondOne() async throws {
+        let way: [Step] = [.typed(Self.okta + "/home"), .press, .to("https://acme.auth0.com" + Self.forA), .press, .to(Self.okta + "/app/home")]
+        try await assertWay(way + [.press, .to(Self.product + "/1")], holds: [], of: [Self.product], "")
+        try await assertWay(way + [.acts, .press, .to(Self.product + "/1")], holds: [Self.product], of: [Self.product], "an agent pressed")
+    }
+
+    /// sec-1, H1 and H2: from the ask on, and at each host of the site.
+    func testWhatWasAskedForStaysHeld() async throws {
+        for end in ["a stop", "a failure"] {
+            let steps = try Steps(at: "about:blank"), x = try XCTUnwrap(URL(string: Self.X + "/x"))
+            try await walks(steps, Self.signedIn + [.agent(Self.agents), .via(Self.google + Self.sso)])
+            XCTAssertTrue(steps.visits.goes(from: steps.page, to: x, inHistory: false, isThere: true))
+            steps.visits.starts()
+            if end == "a stop" { steps.visits.moveEnds() } else { steps.visits.moveFails() }
+            XCTAssertEqual(held(steps, [Self.X, "https://app.x.test"]), [Self.X, "https://app.x.test"], end)
+            try await walks(steps, [.agent(Self.product + "/a"), .typed(Self.other + "/a"), .typed(Self.X + "/a"), .press])
+            XCTAssertEqual(held(steps, [Self.X, "https://app.x.test"]), [Self.X, "https://app.x.test"], "\(end), and other pages")
+        }
+    }
+
+    /// #3704: to the company's page and back to the service, which makes it blind, and out at `end`.
+    private static func blind(_ end: String) -> [Step] { [.to(google + forA), .press, .to(third + "/company"), .via(google + "/acs"), .to(end)] }
+
+    /// No login stood before. X only led to the service: by a redirect, by its page, or opened by an agent.
+    func testASiteThatWasOnlyPassedThroughIsHeld() async throws {
+        let out = Self.blind(Self.X + "/x")
+        for (note, way) in [("a redirect", [.agent(Self.agents), .via(Self.X + "/go")]), ("its page", [.agent(Self.agents), .to(Self.X + "/go")]),
+                            ("the person was on the page before", [.typed(Self.agents), .press, .via(Self.X + "/go")]),
+                            ("they were at X once", [.typed(Self.X + "/a"), .press, .to(Self.agents), .via(Self.X + "/go")]),
+                            ("an agent opens it", [.agent(Self.X + "/go", redirects: true)])] as [(String, [Step])] {
+            try await assertWay(way + out, holds: [Self.X], of: [Self.X, Self.agents, Self.third], note)
+        }
+        try await assertWay([.agent(Self.agents), .via(Self.X + "/go"), .to(Self.google + Self.forA), .press, .to(Self.X + "/x")], holds: [], of: [Self.X], "not blind")
+    }
+
+    /// A1.
+    func testOnlyThePersonBegins() async throws {
+        let out = Self.blind(Self.product + "/back")
+        for (note, way, isHeld) in [("their press", [.agent(Self.product + "/a"), .press], false), ("an agent's press", [.agent(Self.product + "/a"), .acts], true),
+                                    ("theirs, then an agent's", [.agent(Self.product + "/a"), .press, .acts], true), ("typed", [.typed(Self.product + "/a")], false),
+                                    ("typed, and sent there at once", [.typed(Self.product + "/a", redirects: true)], false)] as [(String, [Step], Bool)] {
+            try await assertWay(way + out, holds: isHeld ? [Self.product] : [], of: [Self.product, Self.third], note)
+        }
+        // They look at what the service led to, and then sign in to it in a window from before. The way from that page is not that of the product they
+        // pressed on, which nobody signed in for.
+        let steps = try Steps(at: "about:blank")
+        try await walks(steps, [.agent("https://docs.google.com/d")])
+        let window = Steps(windowOf: steps)
+        try await walks(window, [.to(Self.google + "/in")])
+        try await walks(steps, [.agent(Self.product + "/a"), .press, .to(Self.google + Self.forA), .to(Self.agents)])
+        try await walks(window, [.press])
+        try await walks(steps, [.via(Self.google + Self.sso), .to(Self.product + "/x")])
+        XCTAssertEqual(held(steps, [Self.product, Self.agents]), [Self.product], "begun anew")
+        // The product's own sign-in is at another site, which nobody saw.
+        try await assertWay([.agent(Self.product + "/a"), .press, .via(Self.other + "/begin"), .to(Self.google + Self.forA), .press, .to(Self.third + "/company"), .via(Self.google + "/acs"),
+                             .via(Self.other + "/cb"), .to(Self.product + "/back")], holds: [Self.other], of: [Self.product, Self.other], "a broker")
+    }
+
+    /// An address that was typed and never came: a stop, and the old page that moves first.
+    func testATypedAddressThatDidNotComeBeganNothing() async throws {
+        for end in ["a stop", "the page moves"] {
+            let steps = try Steps(at: "about:blank"), x = try XCTUnwrap(URL(string: Self.X + "/a"))
+            try await walks(steps, [.typed(Self.agents)])
+            steps.visits.personOpens(x)
+            steps.opens(x, isAgents: false)
+            XCTAssertTrue(steps.visits.goes(from: steps.page, to: x, inHistory: false))
+            if end == "a stop" { steps.visits.moveEnds() }
+            try await walks(steps, [.via(Self.X + "/go")] + Self.blind(Self.X + "/x"), end)
+            XCTAssertEqual(held(steps, [Self.X]), [Self.X], end)
+        }
+    }
+
+    /// A3.
+    func testWhatAHeldPageLeadsToIsHeld() async throws {
+        let atX: [Step] = Self.signedIn + [.agent(Self.agents), .via(Self.google + Self.sso), .to(Self.X + "/x")], all = [Self.X, Self.product, Self.other, Self.agents]
+        try await assertWay(atX + [.via(Self.product + "/r"), .to(Self.other + "/y")], holds: [Self.X, Self.product, Self.other], of: all, "by itself")
+        try await assertWay(atX + [.to(Self.okta + "/in"), .press, .to(Self.other + "/y")], holds: [Self.X, Self.other], of: all, "over another sign-in")
+        try await assertWay(atX + [.press, .to(Self.other + "/y")], holds: [Self.X], of: all, "the person pressed")
+        try await assertWay(atX + [.back(Self.agents)], holds: [Self.X], of: all, "a step back")
+        try await assertWay(atX + [.agent(Self.other + "/y")], holds: [Self.X], of: all, "an agent's open")
+        let steps = try Steps(at: "about:blank"), y = try XCTUnwrap(URL(string: Self.other + "/y"))
+        try await walks(steps, atX)
+        XCTAssertTrue(steps.visits.goes(from: steps.page, to: y, inHistory: false, isAllowed: true))
+        XCTAssertEqual(held(steps, all), [Self.X], "the person allowed it")
+    }
+
+    /// sec-1 on #3704: the typed page came, so the visit that was set aside is over. Its page can have got a login after the removal.
+    func testTheSitesOfAVisitThatWasSetAsideKeepALogin() async throws {
+        let steps = try Steps(at: "about:blank"), visits = steps.visits, typed = try XCTUnwrap(URL(string: Self.product + "/typed"))
+        try await steps.sets("typed", "www.product.test")
+        try await walks(steps, [.typed(Self.agents), .to(Self.okta + Self.forA), .press, .to(Self.third + "/company"), .to(Self.okta + "/acs")])
+        XCTAssertTrue(visits.isBlind)
+        visits.personOpens(typed)
+        steps.opens(typed, isAgents: false)
+        XCTAssertTrue(visits.isAside)
+        try await walks(steps, [.to(typed.absoluteString)])
+        XCTAssertFalse(visits.isAside)
+        let left = await steps.cookies()
+        XCTAssertEqual(left, ["typed"], "the typed site keeps its own")
+        try await walks(steps, [.agent(Self.agents), .via(Self.okta + Self.sso), .to(Self.X + "/x")])
+        XCTAssertEqual(held(steps, [Self.X, Self.product]), [Self.X])
+    }
+
+    /// Section 4 of the design of #3705: none of them is stopped (`walks`), and so often the person is asked when Claude then uses the page.
+    func testHowOftenTheRealWaysAsk() async throws {
+        let claude = "https://claude.ai", mail = "https://mail.google.com", video = "https://www.youtube.com", wiki = "https://wiki.example.test", home = Self.okta + "/app/home"
+        let all = [claude, mail, video, wiki, Self.product, Self.other, Self.third, "https://github.com"], over: [Step] = [.to(Self.google + Self.forA), .press]
+        let ways: [(String, [Step], Int)] = [
+            ("Google, then Gmail", Self.signedIn + [.to("https://myaccount.google.com/"), .typed(mail + "/mail"), .to(mail + "/mail/u/0")], 0),
+            ("and another product of it", Self.signedIn + [.typed(video + "/", redirects: true), .via(Self.google + "/ServiceLogin"), .to(video + "/")], 0),
+            ("Google, then claude.ai, typed", Self.signedIn + [.typed(claude + "/")] + over + [.to(claude + "/new")], 0),
+            ("the same, which Claude opened and the person pressed", Self.signedIn + [.agent(claude + "/"), .press] + over + [.to(claude + "/new")], 0),
+            ("the same, and Claude pressed", Self.signedIn + [.agent(claude + "/"), .acts] + over + [.to(claude + "/new")], 1),
+            ("two accounts", Self.signedIn + [.to(Self.google + "/AddSession"), .press, .typed(claude + "/")] + over + [.to(claude + "/new")], 0),
+            ("the company's page, three apps, typed again", [.typed(home), .press, .to(Self.product + "/1"), .typed(home), .press, .to(Self.other + "/2"), .typed(home), .to(Self.third + "/3")], 0),
+            ("the same, back to it for the second", [.typed(home), .press, .to(Self.product + "/1"), .back(home), .press, .to(Self.other + "/2")], 1),
+            ("a wiki's link to an app", [.typed(home), .press, .typed(wiki + "/a"), .press, .via(Self.okta + Self.sso), .to(Self.product + "/1")], 1),
+            ("a tool's address at the service", Self.signedIn + [.agent(Self.google + Self.forA), .press, .to(Self.google + "/done")], 0),
+            ("a tool's address at claude.ai over Google", Self.signedIn + [.agent(claude + "/oauth/authorize?" + Self.asksA)] + over + [.to(claude + "/oauth/code")], 0),
+            ("the same, which ends at another page", Self.signedIn + [.agent(claude + "/oauth/authorize?" + Self.asksA)] + over + [.to(claude + "/done")], 1),
+        ]
+        for (note, way, asks) in ways {
+            let steps = try Steps(at: "about:blank")
+            try await walks(steps, way, note)
+            let sites = held(steps, all)
+            XCTAssertEqual(sites.count, asks, "\(note): \(sites)")
         }
     }
 

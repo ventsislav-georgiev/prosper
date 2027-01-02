@@ -24,7 +24,7 @@
      "old": "            if isMove, visits?.isBarred(url) != true {", "new": "            if isMove {",
      "expect": "killed", "filter": "WebWindowProcessTests/testAMoveThatIsRefusedForALoginLeavesTheWindow"},
     {"name": "m8_a_real_move_leaves_it", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
-     "old": "        leaves()\n        // #3675", "new": "        // #3675",
+     "old": "        leaves()\n        if isOut", "new": "        if isOut",
      "expect": "killed", "filter": "WebWindowProcessTests/testAMoveThatIsRefusedLeavesTheWindow"},
     {"name": "m9_a_move_refused_for_a_blind_sign_in_closes_it", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
      "old": "        // Before `isMisused`, which removes the login and lets this be asked for.\n        if visit?.letsOut", "new": "        leaves()\n        if visit?.letsOut",
