@@ -34,6 +34,9 @@
      "expect": "killed", "filter": "WebFragmentTests/testAnOlderLoadThatFailsWithoutAStartIsNotThePagesOwnMove"},
     {"name": "m11_the_next_product_named_from_outside_counts_as_opened", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
      "old": "isUsed: true, on: page, first: visit.first)", "new": "isUsed: true, on: page)",
-     "expect": "killed", "filter": "WebVisitsTests/testTheServiceGoesOnToAnotherProduct"}
+     "expect": "killed", "filter": "WebVisitsTests/testTheServiceGoesOnToAnotherProduct"},
+    {"name": "m12_a_typed_address_that_never_loaded_is_remembered", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
+     "old": "        typed = nil   // of an open that ended before its load began\n", "new": "",
+     "expect": "killed", "filter": "WebVisitsTests/testATypedAddressThatNeverLoadedIsForgotten"}
   ]
 }

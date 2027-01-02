@@ -1221,6 +1221,26 @@ private extension ControlReply {
         }
     }
 
+    /// Stopped before its load began, so nothing took the typed address. The same one typed in a later visit sets none aside, as its login would stay.
+    func testATypedAddressThatNeverLoadedIsForgotten() async throws {
+        let steps = try Steps(at: Self.home + "/home"), visits = steps.visits, google = "https://accounts.google.com", typed = try XCTUnwrap(URL(string: Self.other + "/typed"))
+        for address in [google + "/authorize?" + Self.asksA, Self.third + "/company", google + "/acs"] {
+            _ = try await steps.goes(address)
+            visits.personSignsIn()
+        }
+        XCTAssertTrue(visits.isBlind)
+        visits.personOpens(typed)
+        visits.moveEnds()
+        _ = try await steps.goes(Self.home + "/back")
+        XCTAssertFalse(visits.isOn)
+        _ = try await steps.goes(google + "/authorize?" + Self.asksA, cookie: "in")
+        visits.personSignsIn()
+        XCTAssertTrue(visits.isOn && visits.isUsed && !visits.isBlind)
+        visits.personOpens(typed)
+        visits.opens(typed, isAgents: false)
+        XCTAssertTrue(visits.isOn && !visits.isAside)
+    }
+
     // MARK: who asks the service
 
     /// #3685: the service goes on to another product by itself, from its page or by a redirect.

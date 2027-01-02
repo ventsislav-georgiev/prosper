@@ -380,6 +380,7 @@ import WebKit
     /// From the address field: they want to be there. Only the field calls this, so no page and no agent is taken for the person. While the visit is
     /// blind they get there too, without the login: also without one that came while an older removal ran.
     func personOpens(_ url: URL?) {
+        typed = nil   // of an open that ended before its load began
         if isBlind {
             if isAside { moveEnds() }
             typed = url
