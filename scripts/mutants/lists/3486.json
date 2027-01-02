@@ -45,7 +45,11 @@
     {"name": "m18_a_refused_reading_is_the_last", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "case .locked, .refused: false", "new": "case .locked: false\n            case .refused: true", "expect": "killed", "filter": "PhoneSignInSwitchTests/testARefusedReadingIsTriedAgainAtAnUnlock"},
     {"name": "m19_always_done", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift",
      "old": "return canCountAgain ? .off : .none", "new": "return .none", "expect": "killed",
-     "filter": "PhoneSignInSwitchTests/testAWordTakenBackWhileTheKeychainIsLockedCounts"}
+     "filter": "PhoneSignInSwitchTests/testAWordTakenBackWhileTheKeychainIsLockedCounts"},
+    {"name": "m20_a_problem_is_not_asked", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "(!isRead || problem != nil) && !isToGo", "new": "!isRead && !isToGo", "expect": "killed",
+     "filter": "PhoneSignInSwitchTests/testEachErrorOfTheKeychainIsANo"},
+    {"name": "m21_the_note_is_not_asked", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "(!isRead || problem != nil) && !isToGo", "new": "!isRead || problem != nil", "expect": "killed",
+     "filter": "PhoneSignInSwitchTests/testARefusedRemovalStaysOffAfterARestart"}
  ],
  "refused": [
     {"name": "m11_the_old_setting_counts", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift",
