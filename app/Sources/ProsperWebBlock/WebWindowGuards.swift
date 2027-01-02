@@ -32,7 +32,7 @@ import WebKit
     private(set) var awaitsClick = false
     private var host: String?
     /// The opener asked for the move the guard was asked about last, until that starts; then the move itself.
-    private var isOpeners = false
+    private(set) var isOpeners = false
     private weak var openersMove: WKNavigation?
 
     /// This view had a window, or is one.
@@ -126,8 +126,9 @@ extension WebBlock {
         guard opener != nil || window != nil || view.handover.isOn else { return true }
         // By its name: WebKit can have none for a load of the app, though the header says there is always one.
         let source = action.value(forKey: #keyPath(WKNavigationAction.sourceFrame)) as? WKFrameInfo, asker = source.flatMap(WebHandover.view)
-        if let opener {
-            view.handover.moves(byOpener: asker === opener.view)
+        if opener != nil {
+            // #3694: whoever asked is gone, so it may have been the opener. Only what the app asks for needs nobody.
+            view.handover.moves(byOpener: asker !== view && !(asker == nil && isApps(action)))
             return true
         }
         // No frame, no window: WebKit gives one for each way a window can move its page, also when it closes in the same script (#3689, WebWindowProcessTests).

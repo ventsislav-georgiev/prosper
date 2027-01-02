@@ -40,8 +40,23 @@ import WebKit
         private var start: String?
         /// #3685: how many removals of it run or wait while it goes on (`drops`).
         var removals = 0
-        init(from home: String?, to site: String, isUsed: Bool, on page: URL?, first: String? = nil) {
-            (self.home, sites, self.isUsed, self.first, start) = (home, [site], isUsed, first ?? site, page.flatMap(WebAgentHosts.host(of:)))
+        /// #3694, for a window: each site it asked for, of any kind. What its pages left there goes with it.
+        var seen: Set<String> = []
+        /// The site whose sign-in page an agent opened in the opener; and: nothing of signing in was asked for since the marks were taken from there.
+        private var opened: String?
+        private(set) var isCopied = false
+        /// `site` nil: of a window, before its first address is judged. The first sign-in page begins it anew.
+        init(from home: String?, to site: String?, isUsed: Bool, on page: URL?, first: String? = nil) {
+            (self.home, sites, self.isUsed, self.first, start) = (home, site.map { [$0] } ?? [], isUsed, first ?? site ?? "", page.flatMap(WebAgentHosts.host(of:)))
+            isToBegin = site == nil
+        }
+
+        /// #3694: a window goes on with what the visit of its opener knows, or a page could get round that by opening one. Its ways out, its page and
+        /// its note are its own. It counts as having had a page, or its first address would begin it anew without the marks.
+        convenience init(of others: Visit, from home: String, on page: URL?) {
+            self.init(from: home, to: nil, isUsed: others.isUsed, on: page, first: others.first)
+            (sites, hosts, products, isOut, blind) = (others.sites, others.hosts, others.products, others.isOut, others.blind)
+            (hasPage, isToBegin, isCopied, opened) = (true, false, true, others.home == nil ? others.first : nil)
         }
 
         /// #3685: while it is blind the service itself goes on to another product. Nobody knows for whom, so the next visit is blind too, and as
@@ -53,6 +68,7 @@ import WebKit
         }
 
         func asks(_ url: URL, at host: String) {
+            isCopied = false
             hosts.insert(host)
             if blind != nil { blind = host }
             guard let product = WebAgentHosts.product(of: url), !isUsed || products[host] == nil else { return }
@@ -64,6 +80,13 @@ import WebKit
         func startsOver(from home: String?, on page: URL?, isToBegin: Bool) {
             (self.home, self.isToBegin, hasPage, isOut, third) = (home, isToBegin, false, false, nil)
             (shown, outs, stepped, hops, products, start) = ([], [], nil, nil, [:], page.flatMap(WebAgentHosts.host(of:)))
+        }
+
+        /// #3694: the opener moved the window. Its page is there all the time, so it can have shown each of the ways out itself, or been there when
+        /// one came. Before anybody signed in it begins anew; after that what it knows stays.
+        func moved(from home: String, on page: URL?) {
+            guard isUsed else { return startsOver(from: home, on: page, isToBegin: true) }
+            (self.home, third, outs, stepped) = (home, nil, [], nil)
         }
 
         /// #3693: a step to another page of the history. From a company's page back to signing in, that page alone stays a way out. Any other step
@@ -101,7 +124,7 @@ import WebKit
         }
 
         /// An agent opened the sign-in page of this site itself. The person signed in to that one, so the way back to its own pages is open.
-        private func isOpened(_ site: String) -> Bool { home == nil && site == first }
+        private func isOpened(_ site: String) -> Bool { home == nil && site == first || site == opened }
 
         /// A page that came from outside could use the login here without the person: for another page of the site, or for another product.
         func isMisused(by url: URL, from: [URL?]) -> Bool {
@@ -123,11 +146,12 @@ import WebKit
         ///
         /// #3684: to no page of the visit's own sites but those of signing in: its address or its form can carry the login itself, so to remove the
         /// cookies is not enough. And on to another sign-in host of the same provider, where the mark stays: that is no way out.
-        func letsOut(to url: URL, at host: String) -> Bool {
+        /// `openers`: in a window, the site of its opener.
+        func letsOut(to url: URL, at host: String, or openers: String?) -> Bool {
             guard blind != nil else { return true }
             let site = WebSite.of(host), isSignIn = WebAgentHosts.kind(of: url) == .signIn
             if sites.contains(site) { return isSignIn || isOpened(site) }
-            if site == home || outs.contains(site) {
+            if site == home || site == openers || outs.contains(site) {
                 blind = isSignIn ? host : nil
                 return true
             }
@@ -152,8 +176,15 @@ import WebKit
     /// comes. The old page is on screen in that time and asks for nothing. What ends the load brings the visit back (`moveEnds`): a failure, a
     /// stop, a download, a step, a reload.
     private var typed: URL?, aside: Visit?
-    /// #3261: the site of the opener, in a window. There every other site counts as one of signing in: the window is open to come back from it.
+    /// #3261: the site of the opener, in a window: always a way out, and all that is kept there. "": its page has none, so every address is
+    /// elsewhere (#3694).
     let home: String?
+    /// #3694: the visits of the opener, and its page when the window was opened. On another host of it there is no window any more.
+    private weak var opener: WebVisits?
+    private let openersPage: URL?
+    /// The visit of the page on screen. While the person's typed address is on its way in the opener, the page that opened the window is still there,
+    /// and with it the visit that was put aside: a window goes on with that one.
+    private var shownVisit: Visit? { aside ?? visit }
     private(set) var clearing: Task<Void, Never>? { get { shared.clearing } set { shared.clearing = newValue } }
     private var clearings: Int { get { shared.clearings } set { shared.clearings = newValue } }
     /// What could not be removed, twice: their pages are never for agents in this block.
@@ -173,15 +204,15 @@ import WebKit
     }
     var forgets: @MainActor (WKWebsiteDataStore, _ host: String) async -> Bool = { await WebLeftovers.forgets($0, $1) }
 
-    init(_ store: WKWebsiteDataStore) { (shared, home) = (Shared(store), nil) }
+    init(_ store: WKWebsiteDataStore) { (shared, home, openersPage) = (Shared(store), nil, nil) }
     /// #3261. What removes is the opener's too.
     init(windowOf opener: WebVisits, from page: URL?) {
-        (shared, home) = (opener.shared, WebSite.of(page))
+        (shared, home, self.opener, openersPage) = (opener.shared, WebSite.of(page) ?? "", opener, page)
         (notes, clears, forgets) = (opener.notes, opener.clears, opener.forgets)
     }
 
     var isOn: Bool { visit != nil }
-    var isUsed: Bool { (aside ?? visit)?.isUsed == true }
+    var isUsed: Bool { shownVisit?.isUsed == true }
     /// #3675: a third site's page is on screen, and the login of the visit is still there.
     var isOutside: Bool { visit?.third != nil && isUsed }
 
@@ -206,9 +237,11 @@ import WebKit
         trail = url
     }
 
-    /// Another move begins at `page`.
-    private func startsOver(from page: URL?) {
-        if home == nil, let visit, !visit.hasPage { visit.startsOver(from: WebSite.of(page), on: page, isToBegin: true) }
+    /// Another move begins at `page`. `byOpener`: see `goes`.
+    private func startsOver(from page: URL?, byOpener: Bool = false) {
+        guard let visit else { return }
+        if let home, byOpener { visit.moved(from: home, on: page) }
+        if !visit.hasPage { visit.startsOver(from: WebSite.of(page) ?? home, on: page, isToBegin: true) }
     }
 
     /// #3629: the site an agent's load asks for, until its page comes.
@@ -251,36 +284,46 @@ import WebKit
     ///
     /// `isThere`: WebKit's own address is `url` already, as for a redirect. Anything else is a move of the page's own, also while another one is on
     /// its way, and so is each POST: its body can ask for another product than that redirect does.
+    ///
+    /// `byOpener`: #3694, the page that opened this window moves it. So does one of a window without a page: that counts as from the opener's.
     @discardableResult func goes(from page: URL?, to url: URL?, inHistory: Bool, isPost: Bool = false, isThere: Bool = false,
-                                  leaves: () -> Void = {}) -> Bool {
+                                  byOpener: Bool = false, leaves: () -> Void = {}) -> Bool {
+        let page = byOpener ? openersPage : page ?? openersPage
         let follows = !isPost && (trail == url || isThere && runs), isFirst = trail == nil
         if isAside, !follows { return false }   // before anything here changes: it is that of the typed load
         let from = inHistory || !follows ? page : trail ?? page
         // #3702: something was asked for, and its start was not told. This can be its redirect or a move of the page, so both may ask.
         let askers = follows || runs || isFirst ? [from] : [from, trail]
         if !follows {
-            startsOver(from: page)
+            startsOver(from: page, byOpener: byOpener)
             runs = false
         }
         trail = url
-        if let home {   // #3261: in a window the rules below do not count yet (#3694, before windows are on)
-            guard let site = WebSite.of(url), site != home else { return true }
-            if let visit { visit.sites.insert(site) } else { visit = Visit(from: site == agents ? nil : home, to: site, isUsed: hasSignedIn, on: page) }
-            return true
-        }
         guard let url, let host = WebAgentHosts.host(of: url) else {
             leaves()
             visit?.goesOn(to: nil, inHistory: inHistory)
             return true
         }
         let site = WebSite.of(host), kind = WebAgentHosts.kind(of: url)
+        // #3694: in a window any site but the opener's begins a visit, listed or not. Asked at each begin: after a way back the next address meets the
+        // opener's marks again.
+        if let home, visit == nil {
+            if let others = opener?.shownVisit {
+                visit = Visit(of: others, from: home, on: page)
+            } else if site != home {
+                visit = Visit(from: home, to: nil, isUsed: hasSignedIn, on: page)
+            } else {
+                leaves()
+                return true
+            }
+        }
         var begins = false
         if kind == .signIn, let visit, visit.isToBegin && visit.blind == nil || visit.isLeft(page) {
-            visit.startsOver(from: [from, page].compactMap(WebSite.of).first { $0 != site } ?? WebSite.of(page), on: page, isToBegin: false)
+            visit.startsOver(from: [from, page].compactMap(WebSite.of).first { $0 != site } ?? WebSite.of(page) ?? home, on: page, isToBegin: false)
             begins = true
         }
         // Before `isMisused`, which removes the login and lets this be asked for.
-        if visit?.letsOut(to: url, at: host) == false {
+        if visit?.letsOut(to: url, at: host, or: home) == false {
             if visit?.removals == 0 { drops() }   // #3685: a page can ask without end
             moveEnds()
             return false
@@ -289,28 +332,38 @@ import WebKit
         // #3675: the login goes before this is asked for (`lets`). For another product a visit of its own begins.
         if !begins, let visit, visit.isUsed, visit.isMisused(by: url, from: askers) {
             ends()
+            removesOpeners()
             if kind == .signIn {
                 self.visit = visit.blind != nil && !visit.isForeign(host, from: askers) ? visit.goesOnBlind(to: site, at: host, on: page)
                     : Visit(from: visit.third ?? visit.home, to: site, isUsed: true, on: page, first: visit.first)   // or the service's own pages would be an end
+            } else if let home, site != home {
+                self.visit = Visit(from: home, to: nil, isUsed: true, on: page)   // #3694: in a window what this page leaves goes too
             }
         }
+        visit?.seen.insert(site)
         // After the question above: this step can be to one of the ways out. Before its site is one of the visit's.
         if inHistory, !isStepping { visit?.steps(to: host, isSignIn: kind == .signIn) } else { visit?.goesOn(to: host, inHistory: inHistory) }
         if inHistory { isStepping = true }
         guard kind == .signIn else {
             guard let visit else { return true }
-            if !visit.sites.contains(site) { visit.isOut = true }
+            if !visit.sites.contains(site), site != home { visit.isOut = true }
             if isFirst { visit.hops = WebAgentHosts.kind(of: page) == .signIn ? [] : nil }
             if kind == .never { visit.hops = nil } else { visit.hops?.insert(site) }
             return true
         }
+        let isCopied = visit?.isCopied == true
         defer {
             visit?.hops = []
             visit?.asks(url, at: host)
+            // #3694: a window that opens later, or this one after a way back, must know where somebody can have signed in.
+            for others in [opener?.visit, opener?.aside].compactMap(\.self) {
+                others.asks(url, at: host)
+                if site != others.home { others.sites.insert(site) }
+            }
         }
         if let visit {
             if !begins { visit.marks(host, from: askers) }
-            if site != visit.home { visit.sites.insert(site) }
+            if site != visit.home, site != home { visit.sites.insert(site) }
         } else if site == agents {
             visit = Visit(from: nil, to: site, isUsed: hasSignedIn, on: page)
         } else if let home = WebSite.of(from), home != site {
@@ -318,7 +371,8 @@ import WebKit
             begins = true
         }
         // What could not be removed there is a login from before.
-        if begins, unclean.contains(site), WebAgentHosts.product(of: url) == nil { visit?.blind = host }
+        // #3694: what a window took from its opener begins there too.
+        if begins || isCopied, unclean.contains(site), WebAgentHosts.product(of: url) == nil { visit?.blind = host }
         return true
     }
 
@@ -347,7 +401,7 @@ import WebKit
     func isBarred(_ url: URL?) -> Bool { isUnclean(url) && url.flatMap(WebAgentHosts.product(of:)) != nil }
 
     /// On a third site's page too: a company's own asks for the password there.
-    func personUses() { if (aside ?? visit)?.third != nil { personSignsIn() } }
+    func personUses() { if shownVisit?.third != nil { personSignsIn() } }
 
     func personSignsIn() {
         hasSignedIn = true
@@ -367,7 +421,8 @@ import WebKit
         if let visit, visit.home == nil, WebAgentHosts.kind(of: url) != .signIn, let site = WebSite.of(url) { return ends(at: site) }
         if WebSite.of(url) != nil { visit?.third = nil }
         guard let visit, let site = WebSite.of(url), !visit.sites.contains(site) else { return }
-        if site == visit.home { return ends(at: site) }
+        // #3694: in a window only the opener's site is the end. What led to signing in is a way out, and what it left goes with the window.
+        if site == home ?? visit.home { return ends(at: site) }
         visit.third = site   // #3675: `ends` there only with an agent's next act, or a move that could use the login
         visit.shown.insert(site)
         visit.outs.insert(site)
@@ -375,7 +430,7 @@ import WebKit
     }
 
     /// The next page could come with the login of the visit, and for a product nobody knows.
-    var isBlind: Bool { (aside ?? visit)?.blind != nil }
+    var isBlind: Bool { shownVisit?.blind != nil }
 
     /// From the address field: they want to be there. Only the field calls this, so no page and no agent is taken for the person. While the visit is
     /// blind they get there too, without the login: also without one that came while an older removal ran.
@@ -392,6 +447,7 @@ import WebKit
     /// The visit is over. Its first site stays, and `site`, where the person is now: their login may be there. Without one that is the third site on
     /// screen. Where the sign-in led here by itself, so do the sites it only went through: the product's own, which noted the login there.
     /// `after`: not before that (#3261).
+    /// #3694: in a window only the opener's site stays, and all it asked for goes.
     func ends(at site: String? = nil, after: (@MainActor () async -> Void)? = nil) {
         guard let visit else { return }
         self.visit = nil
@@ -402,14 +458,21 @@ import WebKit
         guard visit.isUsed, let noted = visit.noted, store != nil else { return }   // without the view its store is gone, and all in it
         let hops = site == nil ? [] : (visit.hops ?? []).subtracting(visit.sites).subtracting(visit.shown).filter { !WebLeftovers.isOfFamily($0) }
         let site = site ?? visit.third
-        let keeping = Set([visit.home, site].compactMap(\.self)).union(hops)
+        let keeping = home.map { Set([$0]) } ?? Set([visit.home, site].compactMap(\.self)).union(hops)
         runs { [self] in
             await after?()
             guard let store else { return }
-            var left = await clears(store, noted, keeping, visit.sites)
-            if !left.isEmpty { left = await clears(store, noted, keeping, visit.sites) }
+            let sites = home == nil ? visit.sites : visit.seen
+            var left = await clears(store, noted, keeping, sites)
+            if !left.isEmpty { left = await clears(store, noted, keeping, sites) }
             unclean.formUnion(left)
         }
+    }
+
+    /// #3694: after a stop or a misuse in a window. The login can be older than the window, and the window's note leaves that: so what the opener's
+    /// visit noted goes too. That visit itself goes on with its marks, or the next login at its page would be of none.
+    private func removesOpeners() {
+        if let opener, let others = opener.shownVisit { opener.removes(others) }
     }
 
     /// Removes as `ends`, and the services it spares forget the person too. #3685: the visit goes on as it was, so what was refused is refused again,
@@ -419,6 +482,7 @@ import WebKit
         let hosts = visit.hosts.filter { WebLeftovers.spared.contains(WebSite.of($0)) }
         visit.removals += 1
         removes(visit)
+        removesOpeners()
         for host in hosts.sorted() {
             remembers(host, nil)
             runs { [self] in

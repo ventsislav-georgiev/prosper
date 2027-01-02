@@ -580,7 +580,8 @@ import WebKit
         if inMainFrame { comesBack = type == .backForward } else if hosts?.shutsLater(url) == true { hasOutsideFrame = true }
         if !inMainFrame, WebAgentHosts.kind(of: url) == .never { hasNeverFrame = true }
         // #3261: the window ends before the page is asked for, so that the page waits for the removal. #3689: not for a move that stays out.
-        return !inMainFrame || visits?.goes(from: committed, to: url, inHistory: type == .backForward, isPost: isPost, isThere: view.url == url, leaves: {
+        return !inMainFrame || visits?.goes(from: committed, to: url, inHistory: type == .backForward, isPost: isPost, isThere: view.url == url,
+                                             byOpener: type != .backForward && view.handover.isOpeners, leaves: {
             if isMove, visits?.isBarred(url) != true { moves(to: url, isThere: false) }
         }) != false
     }
@@ -1224,7 +1225,7 @@ import WebKit
             decisionHandler(.cancel)
             block.staysOut(of: url, action.navigationType, asked: isAppsLoad(action) ? block.asked : nil)
             pageStays(action, isDownload: block.visits?.isAside == true)   // #3685: what the person typed goes on, as after a download
-            return block.noted(.signIn)
+            return (block.opener ?? block).noted(.signIn)   // #3694: a window has no line of its own
         }
         if action.shouldPerformDownload {
             decisionHandler(.cancel)

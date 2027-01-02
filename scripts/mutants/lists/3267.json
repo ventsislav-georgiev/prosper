@@ -15,7 +15,7 @@
      "old": "        visits.ends()\n        await visits.clearing?.value\n", "new": "        visits.ends()\n",
      "expect": "killed", "filter": "WebVisitsTests/testAnAgentsOpenWaitsForTheClearing"},
     {"name": "m5_no_second_try", "file": "app/Sources/ProsperWebBlock/WebVisits.swift",
-     "old": "            if !left.isEmpty { left = await clears(store, noted, keeping, visit.sites) }\n", "new": "            left.formUnion([])\n",
+     "old": "            if !left.isEmpty { left = await clears(store, noted, keeping, sites) }\n", "new": "            left.formUnion([])\n",
      "expect": "killed", "filter": "WebVisitsTests/testWhatCannotBeRemovedIsTriedTwiceAndThenShutToAgents"},
     {"name": "m6_the_persons_own_open_counts_as_any", "file": "app/Sources/ProsperWebBlock/WebPerson.swift",
      "old": "            blocks.blocks[id]?.visits?.personOpens(URL(string: url))   // #3267\n", "new": "",
