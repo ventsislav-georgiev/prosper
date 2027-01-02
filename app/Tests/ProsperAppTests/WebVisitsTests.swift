@@ -120,9 +120,9 @@ private extension ControlReply {
         XCTAssertTrue(isThere, "\(address) did not come: \(block.shown?.absoluteString ?? "nothing")", line: line)
     }
 
-    /// The visit is over and nothing runs any more.
-    private func rests(_ r: VisitRig, line: UInt = #line) async throws {
-        let visits = try r.visits(), isOver = await until { !visits.isOn && visits.clearing == nil }
+    /// The visit is over and nothing runs any more. `stays`: it goes on after a stop (#3685).
+    private func rests(_ r: VisitRig, stays: Bool = false, line: UInt = #line) async throws {
+        let visits = try r.visits(), isOver = await until { visits.isOn == stays && visits.isBlind == stays && visits.clearing == nil }
         XCTAssertTrue(isOver, "on \(visits.isOn), clearing \(visits.clearing != nil)", line: line)
     }
 
@@ -598,7 +598,7 @@ private extension ControlReply {
     private func assertStopped(_ r: VisitRig, _ host: String, left: Set<String>, _ note: String, line: UInt = #line) async throws {
         let block = try r.block(), isBlocked = await until { block.blockedHost == host && !block.view.isLoading }
         XCTAssertTrue(isBlocked, "\(note): \(block.blockedHost ?? "nothing") blocked", line: line)
-        try await rests(r, line: line)
+        try await rests(r, stays: true, line: line)
         XCTAssertEqual(r.server.saw("/x"), 0, note, line: line)
         XCTAssertEqual(r.commands.notice(of: r.id), .signIn, note, line: line)
         XCTAssertNotNil(block.shown, note, line: line)
@@ -869,7 +869,7 @@ private extension ControlReply {
                 XCTAssertTrue(isBlocked)
                 XCTAssertEqual(block.shown?.absoluteString, Self.B + "/acs")
             } else { await arrives(block, Self.home + "/home") }
-            try await rests(r)
+            try await rests(r, stays: isFar)
             try await assertCookies(r, [], "far \(isFar)")
         }
     }
@@ -988,15 +988,15 @@ private extension ControlReply {
             self.page = try XCTUnwrap(URL(string: page))
         }
 
-        /// False: it was stopped. `cookie`: what its page sets. `inHistory`: a step, and each redirect of one. `redirects`: no page of it comes.
-        func goes(_ address: String, isPost: Bool = false, cookie: String? = nil, inHistory: Bool = false, redirects: Bool = false) async throws -> Bool {
+        /// False: it was stopped. `cookie`: what its page sets. `inHistory`: a step, and each redirect of one. `redirects`: no page of it comes. `isTold`: its start is.
+        func goes(_ address: String, isPost: Bool = false, cookie: String? = nil, inHistory: Bool = false, redirects: Bool = false, isTold: Bool = true) async throws -> Bool {
             let url = try XCTUnwrap(URL(string: address)), visits = visits
             guard visits.goes(from: page, to: url, inHistory: inHistory, isPost: isPost, isThere: isRedirected) else { return false }
             await withCheckedContinuation { done in visits.lets(url, refused: { done.resume() }) { done.resume() } }
             if let cookie, let host = url.host() { try await sets(cookie, host) }
             isRedirected = redirects
             if redirects {
-                visits.starts()
+                if isTold { visits.starts() }
                 return true
             }
             visits.comes(url)
@@ -1048,7 +1048,239 @@ private extension ControlReply {
                 }
                 let left = await steps.cookies()
                 XCTAssertEqual(left, ["mine"], note)
-                XCTAssertFalse(visits.isOn, note)
+                XCTAssertEqual(visits.isOn, way != "home", note)   // #3685: a stop does not end it
+            }
+        }
+    }
+
+    // MARK: after a stop (#3685)
+
+    /// At the sign-in page after the company's, and a form there to another product was stopped.
+    private func atStopped(_ r: VisitRig, line: UInt = #line) async throws {
+        try await atThird(r, Self.asksA, line: line)
+        try await moves(r, to: Self.B + "/acs", line: line)
+        _ = await js(try r.block().view, Self.form(Self.other + "/x"))
+        try await assertStopped(r, "www.other.test", left: ["mine=1"], "the first", line: line)
+        try r.block().blocked(nil)
+    }
+
+    /// Whatever the page asks for next is judged as before, and a login that came since goes too. The way to where it began is open.
+    func testAStoppedSignInPageLeadsNowhereElse() async throws {
+        let r = try rig(), x = Self.other + "/x", sso = Self.address(Self.B, "/o/saml2/initsso", to: Self.other + "/x")
+        for way in ["a form", "a script", "a new window", "the service first", "a form to the service first", "the company's page"] {
+            let isCompanys = way == "the company's page"
+            if isCompanys {
+                try await atThird(r, Self.asksA)
+                _ = await js(try r.block().view, "location.href='\(sso)',1")
+                try await assertStopped(r, "www.other.test", left: ["mine=1", "company=1"], "the first")
+                try r.block().blocked(nil)
+            } else {
+                try await atStopped(r)
+                _ = await js(try r.block().view, "document.cookie='late=1',1")
+                try await assertCookies(r, ["mine=1", "late=1"], way)
+            }
+            let block = try r.block()
+            switch way {
+            case "a form": _ = await js(block.view, Self.form(x))
+            case "a form to the service first": _ = await js(block.view, Self.form(sso))
+            case "a new window": _ = await js(block.view, "(()=>{const a=document.createElement('a');a.href='\(x)';a.target='_blank';document.body.append(a);a.click()})(),1")
+            default: _ = await js(block.view, "location.href='\(way == "a script" ? x : sso)',1")
+            }
+            try await assertStopped(r, "www.other.test", left: isCompanys ? ["mine=1", "company=1"] : ["mine=1"], way)
+            try await moves(r, to: Self.home + "/back")
+            try await rests(r)
+            try await assertCookies(r, ["mine=1"], way)
+        }
+    }
+
+    func testAPageThatAsksAgainAndAgainStartsOneRemoval() async throws {
+        let r = try rig()
+        try await atThird(r, Self.asksA)
+        try await moves(r, to: Self.B + "/acs")
+        let visits = try r.visits(), block = try r.block(), isHeld = holds(visits), held = visits.clears, count = WebBox(0)
+        visits.clears = { count.value += 1; return await held($0, $1, $2, $3) }
+        for n in 0..<5 {
+            block.blocked(nil)
+            _ = await js(block.view, "location.href='\(Self.other)/x?\(n)',1")
+            let isBlocked = await until { block.blockedHost == "www.other.test" }
+            XCTAssertTrue(isBlocked, "\(n)")
+        }
+        isHeld.value = false
+        try await assertStopped(r, "www.other.test", left: ["mine=1"], "")
+        XCTAssertEqual(count.value, 1)
+    }
+
+    /// The person loads it again, without the login, and it leads nowhere else still. Then they begin anew from the address field.
+    func testAStoppedPageCanBeLoadedAgain() async throws {
+        let r = try rig()
+        try await atStopped(r)
+        let seen = r.server.saw("/acs"), answer = await r.commands.reload(r.id)
+        XCTAssertEqual(answer, .over)
+        await arrives(try r.block(), Self.B + "/acs")
+        XCTAssertEqual(r.server.saw("/acs"), seen + 1)
+        XCTAssertEqual(sent(r, "/acs"), "")
+        _ = await js(try r.block().view, Self.form(Self.other + "/x"))
+        try await assertStopped(r, "www.other.test", left: ["mine=1"], "again")
+        let typed = await r.commands.go(r.id, to: Self.home + "/home")
+        XCTAssertEqual(typed, .loaded(r.id))
+        try await rests(r)
+        try await moves(r, to: Self.address(Self.B, "/authorize?" + Self.asksA, set: ["in=1"]))
+        try await moves(r, to: Self.third + "/company")
+        try await moves(r, to: Self.address(Self.B, "/acs", to: Self.home + "/back"), end: Self.home + "/back")
+        XCTAssertEqual(sent(r, "/acs"), "Cookie: in=1")
+        try await rests(r)
+    }
+
+    /// The old page asks for what its own visit leaves open. "removes": the typed address waits for the removal.
+    func testTheOldPageAsksForNothingWhileTheTypedOneIsOnItsWay() async throws {
+        let r = try rig()
+        for way in ["removes", "stopped"] {
+            try await atThird(r, Self.asksA)
+            try await moves(r, to: Self.B + "/acs")
+            let visits = try r.visits(), block = try r.block(), isHeld = holds(visits), address = way == "removes" ? Self.other + "/typed" : Self.home + "/never"
+            isHeld.value = way == "removes"
+            let seen = r.server.saw("/never"), go = Task { @MainActor in await r.commands.go(r.id, to: address) }
+            let isAsked = await until { visits.isAside && (way == "removes" ? visits.clearing != nil && visits.trail != nil : r.server.saw("/never") > seen && !block.isAsking) }
+            XCTAssertTrue(isAsked, way)
+            _ = await js(block.view, "location.href='\(Self.home)/in',1")
+            let isStopped = await until { r.commands.notice(of: r.id) == .signIn }   // not `blockedHost`: the typed load is asked for once more, which empties it
+            XCTAssertTrue(isStopped, way)
+            XCTAssertTrue(visits.isAside, way)
+            XCTAssertEqual(visits.trail?.absoluteString, address, way)
+            isHeld.value = false
+            if way == "removes" {
+                let answer = await go.value
+                XCTAssertEqual(answer, .loaded(r.id))
+                XCTAssertEqual(block.shown?.absoluteString, address)
+                try await rests(r)
+            } else {
+                r.commands.stop(r.id)
+                _ = await go.value
+                _ = await js(block.view, "location.href='\(Self.other)/x',1")
+                try await assertStopped(r, "www.other.test", left: ["mine=1"], way)
+                try await moves(r, to: Self.home + "/back")
+                try await rests(r)
+            }
+            XCTAssertEqual(r.server.saw("/in"), 0, way)
+        }
+    }
+
+    /// `failed`: a download ends the same way. The older load that gives way before the typed one begins (`moveEnds`) changes nothing.
+    func testTheOldVisitIsBackUnlessTheTypedPageComes() async throws {
+        func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
+        for way in ["comes", "fails", "ends", "another is typed"] {
+            let steps = try Steps(at: Self.home + "/home"), visits = steps.visits, typed = try url(Self.other + "/typed"), next = try url(Self.other + "/next")
+            for address in ["https://accounts.google.com/authorize?" + Self.asksA, Self.third + "/company", "https://accounts.google.com/acs"] {
+                let isLet = try await steps.goes(address)
+                XCTAssertTrue(isLet, address)
+                visits.personSignsIn()
+            }
+            func types(_ url: URL) {
+                visits.personOpens(url)
+                visits.moveEnds()
+                XCTAssertTrue(visits.isOn && !visits.isAside, way)
+                visits.opens(url, isAgents: false)
+                visits.loads(url, from: steps.page)
+                XCTAssertTrue(visits.isAside && visits.isBlind && visits.isUsed && !visits.isOn, way)
+                XCTAssertTrue(visits.goes(from: steps.page, to: url, inHistory: false), way)
+            }
+            types(typed)
+            visits.starts()
+            for (to, isPost, inHistory) in [(Self.home + "/back", false, false), (typed.absoluteString, true, false), (Self.third + "/company", false, true)] {
+                XCTAssertFalse(visits.goes(from: steps.page, to: try url(to), inHistory: inHistory, isPost: isPost), "\(way) \(to)")
+                XCTAssertEqual(visits.trail, typed, way)
+            }
+            if way == "another is typed" { types(typed) }
+            XCTAssertTrue(visits.goes(from: steps.page, to: next, inHistory: false, isThere: true), "\(way): its redirect")
+            switch way {
+            case "fails": visits.moveFails()
+            case "ends": visits.moveEnds()
+            default:
+                visits.comes(next)
+                XCTAssertTrue(!visits.isAside && !visits.isOn && !visits.isBlind, way)
+                continue
+            }
+            XCTAssertTrue(!visits.isAside && visits.isBlind, way)
+            let isLet = try await steps.goes(Self.other + "/x"), isHome = try await steps.goes(Self.home + "/back")
+            XCTAssertFalse(isLet, way)
+            XCTAssertTrue(isHome, way)
+            XCTAssertFalse(visits.isOn, way)
+        }
+    }
+
+    // MARK: who asks the service
+
+    /// #3685: the service goes on to another product by itself, from its page or by a redirect.
+    func testTheServiceGoesOnToAnotherProduct() async throws {
+        let google = "https://accounts.google.com", forB = google + "/again?response_type=code&client_id=b"
+        for redirects in [false, true] {
+            for (to, isOpen) in [(Self.other + "/x", false), (Self.home + "/back", true), (Self.third + "/company2", redirects)] {
+                let steps = try Steps(at: Self.home + "/home"), note = "redirects \(redirects), \(to)"
+                _ = try await steps.goes(google + "/authorize?" + Self.asksA, cookie: "in")
+                steps.visits.personSignsIn()
+                for address in [Self.third + "/company", google + "/acs", forB] {
+                    let isLet = try await steps.goes(address, redirects: redirects && address.hasSuffix("/acs"))
+                    XCTAssertTrue(isLet, "\(note): \(address)")
+                }
+                let left = await steps.cookies()
+                XCTAssertEqual(left, [], note)
+                XCTAssertTrue(steps.visits.isBlind, note)
+                let isLet = try await steps.goes(to)
+                XCTAssertEqual(isLet, isOpen, note)
+            }
+        }
+        // The company's page asks once more before a page of the other product came: the way home is still open.
+        let again = try Steps(at: Self.home + "/home")
+        for (address, redirects) in [(google + "/authorize?" + Self.asksA, false), (Self.third + "/company", false), (google + "/acs", true)] {
+            _ = try await again.goes(address, redirects: redirects)
+            again.visits.personSignsIn()
+        }
+        for (address, isThere) in [(forB, true), (google + "/acs", false), (Self.home + "/back", false)] {
+            XCTAssertTrue(again.visits.goes(from: again.page, to: URL(string: address), inHistory: false, isThere: isThere), address)
+        }
+        // Nobody asked from outside: as it was.
+        let steps = try Steps(at: Self.home + "/home")
+        for address in [google + "/authorize?" + Self.asksA, forB, Self.other + "/x"] {
+            let isLet = try await steps.goes(address)
+            XCTAssertTrue(isLet, address)
+            steps.visits.personSignsIn()
+            XCTAssertFalse(steps.visits.isBlind, address)
+        }
+        // An agent opened another sign-in page: the service's own pages are no end of that way.
+        let agents = "https://agents.auth0.com/login", opened = try Steps(at: Self.home + "/home")
+        opened.visits.opens(try XCTUnwrap(URL(string: agents)), isAgents: true)
+        for (address, isOpen) in [(agents, true), (google + "/authorize?" + Self.asksA, true), (agents, true), (google + "/acs", true), (forB, true), ("https://mail.google.com/x", false)] {
+            let isLet = try await opened.goes(address)
+            XCTAssertEqual(isLet, isOpen, address)
+            opened.visits.personSignsIn()
+        }
+    }
+
+    /// #3702: the agent's callback redirects to the service for another product. Without its start that looks like a move of the service's own page.
+    func testARedirectWhoseStartWasNotToldIsFromOutside() async throws {
+        let google = "https://accounts.google.com", tenant = "https://agents.auth0.com", start = google + "/authorize?" + Self.asksA
+        for isTold in [true, false] {
+            for (way, before, to) in [("its tenant led there", [tenant + "/login", start], "/o/saml2/initsso?spid=x"), ("the first time there", [start], "/o/saml2/initsso?spid=x"),
+                                      ("named", [start], "/again?response_type=code&client_id=x")] {
+                let steps = try Steps(at: "http://www.agents.test/page"), note = "\(way), told \(isTold)"
+                for address in before { _ = try await steps.goes(address, cookie: "in") }
+                steps.visits.personSignsIn()
+                let isBack = try await steps.goes(tenant + "/callback", redirects: true, isTold: isTold)
+                let isAsked = try await steps.goes(google + to, redirects: true)
+                XCTAssertTrue(isBack && isAsked, note)
+                XCTAssertTrue(steps.visits.isBlind, note)
+                let have = await steps.cookies()
+                XCTAssertEqual(have, way == "named" ? [] : ["in"], note)
+                let isLet = try await steps.goes(Self.other + "/x")
+                XCTAssertFalse(isLet, note)
+            }
+            // The service's own redirect, told or not, is not from outside.
+            let steps = try Steps(at: Self.home + "/home")
+            _ = try await steps.goes(start, cookie: "in")
+            steps.visits.personSignsIn()
+            for (address, redirects) in [(google + "/one", true), (google + "/two", true), (Self.other + "/y", false)] {
+                let isLet = try await steps.goes(address, redirects: redirects, isTold: isTold)
+                XCTAssertTrue(isLet && !steps.visits.isBlind, "\(address), told \(isTold)")
             }
         }
     }
@@ -1149,7 +1381,7 @@ private extension ControlReply {
                 XCTAssertEqual(isLet, n < all.count - 1, "\(way), \(n): \(step.to)")
                 if n == 0 { steps.visits.personSignsIn() }
             }
-            XCTAssertFalse(steps.visits.isOn, way)
+            XCTAssertTrue(steps.visits.isBlind, way)   // #3685: a stop does not end it
         }
         // Before anybody signed in: a page of the service that is none of signing in, then its sign-in page.
         let steps = try Steps(at: Self.home + "/home")

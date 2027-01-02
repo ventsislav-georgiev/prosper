@@ -989,9 +989,9 @@ import WebKit
 
     /// #3674: on a busy Mac WebKit now and then shows a page whose start it never told, so a failure may come without one too. What the app asked
     /// for, or the step, has started all the same: else its page would count as an older one, and nothing would end the asking. An older page
-    /// stays one.
+    /// stays one, and an older load ends no step on its way.
     private func startsUnsaid(_ navigation: WKNavigation?) {
-        guard let navigation, navigation === asked || !isAsking && navigation === step, !told.contains(navigation) else { return }
+        guard let navigation, navigation === asked || !isAsking && navigation === step, !isStepping || navigation === step, !told.contains(navigation) else { return }
         started(navigation)
         unsaid = navigation
     }
@@ -1067,9 +1067,9 @@ import WebKit
         // Its start came before, also when a rule blocks it, so nothing waits for that any more (#2858).
         if navigation === asked, isUnnamed { (committed, isUnnamed) = (view.url, false) }
         let isCancelled = e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled
-        // #3674: a cancelled one may never have started: the page took its place, and what follows tells these by `isAsking`. And an older load
-        // that fails ends no step on its way.
-        if !isCancelled, !isStepping || navigation === step { startsUnsaid(navigation) }
+        // #3674: a cancelled one may never have started: the page took its place, and what follows tells these by `isAsking`. And when
+        // the page asked for a move of its own since, this failure is not that one's.
+        if !isCancelled, isAsking || navigation === step { startsUnsaid(navigation) }
         if !isCancelled, !isAsking { visits?.moveFails() }
         if isCancelled, isLost, navigation === asked {   // #3356: started, and then the page took its place
             if isAsking { return }
@@ -1209,7 +1209,7 @@ import WebKit
         if let block, !block.passes(url, inMainFrame: action.targetFrame?.isMainFrame != false, action.navigationType, isPost: (action.request.httpMethod ?? "GET") != "GET", isMove: isMove) {   // #3675
             decisionHandler(.cancel)
             block.staysOut(of: url, action.navigationType, asked: isAppsLoad(action) ? block.asked : nil)
-            pageStays(action)
+            pageStays(action, isDownload: block.visits?.isAside == true)   // #3685: what the person typed goes on, as after a download
             return block.noted(.signIn)
         }
         if action.shouldPerformDownload {

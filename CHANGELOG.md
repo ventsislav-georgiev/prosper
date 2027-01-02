@@ -353,6 +353,8 @@ tag from the now-released section and put it on the new top draft.
   on to your company's page instead of being stopped. (#3693)
 - Browser pane: now and then, on a busy Mac, a page was there but the pane behaved as if it still waited for it: it
   said the page did not load in time, or Back did nothing. It now takes the page that is there. (#3674)
+- Browser pane: after Prosper stopped a sign-in, the page that stays on screen can no longer lead to another site by a
+  second try. You can still go back to the product you came from, load the page again or type another address. (#3685)
 
 ## v2.215.0
 

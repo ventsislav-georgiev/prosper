@@ -1398,4 +1398,61 @@ private final class FragmentGate: @unchecked Sendable {
             XCTAssertTrue(block.isStepping, "late \(late): the load started twice")
         }
     }
+
+    /// With no step on its way too: a start that was told is not taken from the commit, so the next one told still counts.
+    func testACommitAfterAToldStartIsNoSecondStart() async throws {
+        let (r, id, block, _, two) = try await shows(.near), other = WKWebView()
+        let step = try XCTUnwrap(other.loadHTMLString("", baseURL: nil)), there = try await r.goes(id, two, "person")
+        XCTAssertEqual(there, "loaded")
+        block.didCommit(block.asked)
+        block.takes(step: step)
+        block.steps()
+        block.started(block.asked)
+        XCTAssertFalse(block.isStepping, "the commit counted as a start")
+    }
+
+    /// #3685: a load is asked for, its start is not told, and something else is asked for since. `then`: what comes of the load at last.
+    private func asksSince(_ since: (WebBlock) throws -> Void, then: (WebBlock) throws -> Void) async throws {
+        let (r, id, block, _, two) = try await shows(.near), mover = FragmentMover(block, .before, "1")
+        mover.holds = true
+        let going = Task { try await r.goes(id, two, "person") }
+        let asked = await until { mover.held.count == 1 }
+        XCTAssertTrue(asked && block.isAsking, "nothing is asked for, so this shows nothing")
+        try since(block)
+        try then(block)
+        r.blocks.close(id)
+        mover.lets()
+        _ = try await going.value
+    }
+
+    func testAnOlderLoadThatComesWithoutAStartEndsNoStep() async throws {
+        let other = WKWebView(), step = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+        try await asksSince({ $0.takes(step: step); $0.steps() }, then: {
+            $0.didCommit($0.asked)
+            XCTAssertTrue($0.isStepping, "the older load ended the step")
+        })
+    }
+
+    /// The page asks for the agent's callback since, which redirects to the service for another product: the older failure is not that one's.
+    func testAnOlderLoadThatFailsWithoutAStartIsNotThePagesOwnMove() async throws {
+        func url(_ text: String) throws -> URL { try XCTUnwrap(URL(string: text)) }
+        let google = try url("https://accounts.google.com/authorize?response_type=code&client_id=a"), callback = try url("https://agents.auth0.com/callback")
+        let forX = try url("https://accounts.google.com/o/saml2/initsso?spid=x"), x = try url("http://www.other.test/x")
+        try await asksSince({
+            let visits = try XCTUnwrap($0.visits)
+            visits.moveEnds()
+            visits.goes(from: try url("http://www.agents.test/page"), to: google, inHistory: false)
+            visits.comes(google)
+            visits.personSignsIn()
+            XCTAssertTrue(visits.goes(from: google, to: callback, inHistory: false))
+            $0.pageMoves(to: callback)
+        }, then: {
+            let visits = try XCTUnwrap($0.visits)
+            $0.failed($0.asked, Self.gone)
+            XCTAssertEqual(visits.trail, callback, "the older failure ended the move")
+            visits.starts()
+            XCTAssertTrue(visits.goes(from: google, to: forX, inHistory: false, isThere: true))
+            XCTAssertFalse(visits.goes(from: google, to: x, inHistory: false, isThere: true))
+        })
+    }
 }
