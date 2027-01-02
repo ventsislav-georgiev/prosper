@@ -406,6 +406,23 @@ import XCTest
         XCTAssertEqual(said, [])
     }
 
+    /// #3665: the page before it stays, with its address in the field, and the line says that there was a file.
+    func testAnAddressThatIsAFileLeavesThePage() async throws {
+        let r = try rig(), id = try await opened(r, "/one"), page = try XCTUnwrap(view(id)), other = try server(r.site)
+        let field = try XCTUnwrap(base.focusViews(r.host, AgentWebAddressTextField.self).first)
+        XCTAssertTrue(r.win.makeFirstResponder(field))
+        enter(other.url("/file"), try XCTUnwrap(r.editor))
+        let there = await shows(r) { self.pages.refresh(); return self.tab?.moving == 0 && self.tab?.notice == .download && r.win.firstResponder === page }
+        XCTAssertTrue(there, "\(String(describing: tab)) \(String(describing: r.win.firstResponder))")
+        XCTAssertEqual(tab?.phase, .page)
+        XCTAssertEqual(tab?.isLoading, false)
+        XCTAssertTrue(tab?.said == nil, tab?.said ?? "")
+        XCTAssertEqual(said, [AgentWebPane.text(of: .download)])
+        XCTAssertEqual(field.stringValue, r.server.url(""))
+        XCTAssertEqual(pages.wholeAddress(try XCTUnwrap(tab?.field)), r.server.url("/one"))
+        XCTAssertTrue(view(id) === page)
+    }
+
     /// #3223: the card of the person's page too: it has the same Reload as the line, which is an icon.
     func testTheCardOfAPageThatIsGoneHasReload() async throws {
         let off = AXTreeSupport.axOn()
@@ -414,7 +431,7 @@ import XCTest
         for isCrash in [true, false] {
             let view = try XCTUnwrap(view(id)), before = r.server.saw("/one")
             if isCrash { view.guardian.webViewWebContentProcessDidTerminate(view) } else {
-                r.site.redirect("/one", to: "/file")   // a download, which no block takes
+                r.site.redirect("/one", to: Self.internet + "/two")   // of the other kind, which the page's block does not take (#3665: a file keeps the page)
                 pages.submit(r.server.url("/one"), in: try XCTUnwrap(tab?.field))
                 let failed = await until { self.tab?.phase == .failed && self.tab?.moving == 0 }
                 XCTAssertTrue(failed, "\(String(describing: tab))")

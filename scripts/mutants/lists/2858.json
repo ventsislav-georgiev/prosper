@@ -33,7 +33,7 @@
      "old": "(isStepping, stepWouldResend) = (step != nil, false)", "new": "(isStepping, stepWouldResend) = (true, false)",
      "expect": "killed", "filter": "WebPersonTests/testABackThatIsRedirectedWaitsForNoSecondStart", "note": "the stop is lost and ends the next move of the page"},
     {"name": "m11_the_pages_own_load_leaves_the_refused_step", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "        (step, stepWouldResend) = (nil, false)\n", "new": "        step = nil\n",
+     "old": "        (step, stepWouldResend, given) = (nil, false, nil)\n", "new": "        step = nil\n",
      "expect": "killed", "filter": "WebPersonTests/testTheRefusedStepIsForgottenAtThePagesOwnLoad", "note": "the address line tells of a form on another page"}
   ]
 }

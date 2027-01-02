@@ -1,0 +1,18 @@
+{
+  "entry": 3665,
+  "filter": "WebPersonTests",
+  "mutants": [
+    {"name": "m1_a_typed_file_takes_the_page_away", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": " || !isAgents && !reloads && block.staysOver(state)", "new": "",
+     "expect": "killed", "filter": "WebPersonTests/testATypedFileLeavesThePageItsAddressAndItsList", "note": "as before #3665"},
+    {"name": "m2_an_agents_file_keeps_the_page_too", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "!isAgents && !reloads && block.staysOver(state)", "new": "block.staysOver(state)",
+     "expect": "killed", "filter": "WebPersonTests/testNothingElseThanATypedFileKeepsThePage", "note": "the agent is told failed and has the old page"},
+    {"name": "m3_the_list_stays_one_page_off", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            if isOver, again != nil { return given = page?.url }\n", "new": "",
+     "expect": "killed", "filter": "WebPersonTests/testTheListIsThatOfThePageAfterAStepTheDownloadsEnded", "note": "the next Back skips a page"},
+    {"name": "m4_the_next_step_of_the_page_is_turned_down_too", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        defer { given = nil }\n", "new": "",
+     "expect": "killed", "filter": "WebPersonTests/testTheListIsThatOfThePageAfterAStepTheDownloadsEnded", "note": "the mark counts once"}
+  ]
+}

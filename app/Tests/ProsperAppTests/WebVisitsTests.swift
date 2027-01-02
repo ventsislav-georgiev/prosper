@@ -81,6 +81,7 @@ private extension ControlReply {
         EngineHost.current.defaults.removeObject(forKey: setting)
         let server = try server { r, done in
             if r.path == "/never", r.method == "GET" { return }
+            if r.path == "/file" { return done(.init(type: "application/octet-stream")) }
             if r.path == "/loop" { return done(.init(status: "302 Found", headers: ["Location: /loop"])) }
             if r.path == "/once", r.head.contains("been=1") { return done(.init(status: "302 Found", headers: ["Location: \(r.query("then"))"])) }   // #3693: the second time
             let set = r.query("c").split(separator: "|").map { "Set-Cookie: \($0)" }, to = r.query("to")
@@ -1162,6 +1163,25 @@ private extension ControlReply {
                 try await rests(r)
             }
             XCTAssertEqual(r.server.saw("/in"), 0, way)
+        }
+    }
+
+    /// #3665: the old page is on screen again and its visit with it: judged as before.
+    func testATypedFileBringsTheOldVisitBackWithItsPage() async throws {
+        let r = try rig()
+        for file in [Self.other + "/file", Self.address(Self.other, "/r", to: Self.other + "/file")] {
+            try await atThird(r, Self.asksA)
+            try await moves(r, to: Self.B + "/acs")
+            let visits = try r.visits(), block = try r.block(), answer = await r.commands.go(r.id, to: file)
+            XCTAssertEqual(answer, .loaded(r.id), file)
+            XCTAssertEqual(r.commands.notice(of: r.id), .download, file)
+            XCTAssertTrue(try r.block() === block, file)
+            XCTAssertEqual(block.shown?.absoluteString, Self.B + "/acs", file)
+            XCTAssertTrue(!visits.isAside && visits.isOn && visits.isBlind && visits.trail == nil, file)
+            _ = await js(block.view, "location.href='\(Self.other)/x',1")
+            try await assertStopped(r, "www.other.test", left: ["mine=1"], file)
+            try await moves(r, to: Self.home + "/back")
+            try await rests(r)
         }
     }
 

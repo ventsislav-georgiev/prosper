@@ -65,7 +65,7 @@ package struct WebDevicePage: Equatable, Sendable {
 
 /// #2836: how something the person asked for ended.
 public enum WebPersonAnswer: Equatable, Sendable {
-    /// The page of this block is there.
+    /// The page of this block is there; when the address was a file (#3665), the one from before, and `notice` says so.
     case loaded(String)
     /// The page of this block did not load and it has none now; its tab stays, and `reload` asks for the address again.
     case failed(String, reason: String)
@@ -468,6 +468,7 @@ extension WebBlockCommands {
         switch state {
         case .refused(let reason) where again: return .refused(reason)
         case .loaded: return .loaded(owner.id)
+        case .failed where blocks.blocks[owner.id]?.staysOver(state) == true: return .loaded(owner.id)
         case .failed(let reason), .refused(let reason): return .failed(owner.id, reason: WebFailure.forPerson(reason))
         case .unavailable: return .failed(owner.id, reason: "the page's protections could not be built, so nothing was loaded")
         }

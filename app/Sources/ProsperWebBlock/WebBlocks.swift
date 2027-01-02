@@ -38,7 +38,7 @@ package struct WebBlockProxy: Sendable {
 
 public enum WebOpenState: Equatable, Sendable {
     case loaded
-    /// The page did not load, or a newer open or a close came first. No view is left.
+    /// The page did not load, or a newer open or a close came first. No view is left, but for a file (#3665): the page before it stays.
     case failed(String)
     /// The address is not one a block may open. Nothing changed: a block already open under the id keeps its page.
     case refused(String)
@@ -264,7 +264,8 @@ public struct WebBlockState: Equatable, Sendable {
         let state = reloads ? await block.reload(within: limit ?? loadLimit, toEnd: true) ?? .loaded : await block.load(target, within: limit ?? loadLimit)
         if case .refused = state { return state }   // only a reload; the page stays
         // #2836: stopped by the person, with a page to stay on or something newer in its view.
-        let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine)
+        // #3665: or a file, for the person: an agent's open and its reload leave no page.
+        let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine) || !isAgents && !reloads && block.staysOver(state)
         if !stays { if state != .loaded, blocks[id] === block { end(id) } }
         // Not even in private where a sign-in goes.
         tell("web block: a page \(state == .loaded ? "loaded" : Self.failure(state))", hosts == nil ? WebAddress.origin(target) : nil)

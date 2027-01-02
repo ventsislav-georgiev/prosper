@@ -1044,26 +1044,201 @@ private extension ControlReply {
             _ = await js(block.view, "(window.mark=1)")
             if way == "address" {
                 let answer = await r.commands.go(id, to: base + "/file")
-                XCTAssertEqual(answer, .failed(id, reason: WebFailure.forPerson("blocked a download")), what)
+                XCTAssertEqual(answer, .loaded(id), what)   // #3665
             } else { _ = await js(block.view, "(()=>{\(script)})()") }
             let told = await until { r.commands.notice(of: id) == .download }
             XCTAssertTrue(told, "\(what): no download, so this shows nothing")
             let over = await until { r.commands.moves(of: id)?.isLoading == false && !block.isAsking && !block.isMoving }
             XCTAssertTrue(over, "\(what): asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)")
-            if way == "address" {   // as after every typed address that does not load: no page, and the field keeps what was typed
-                XCTAssertTrue(r.blocks.state(of: id) == nil, what)
-                XCTAssertEqual(r.commands.fullAddress(of: id), base + "/file", what)
-            } else {
-                let mark = await js(block.view, "window.mark")
-                XCTAssertEqual(mark, "1", "\(what): another page is there")
-                XCTAssertEqual(r.commands.fullAddress(of: id), base + "/one", what)
-                XCTAssertEqual(r.blocks.state(of: id)?.title, "one", what)
-            }
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, "1", "\(what): another page is there")
+            XCTAssertEqual(r.commands.fullAddress(of: id), base + "/one", what)
+            XCTAssertEqual(r.blocks.state(of: id)?.title, "one", what)
             let next = await r.commands.go(id, to: base + "/two"), two = await titled(r.blocks, id, "two")
             XCTAssertEqual(next, .loaded(id), what)
             XCTAssertTrue(two, what)
             r.blocks.close(id)
         } }
+    }
+
+    // MARK: #3665: a typed address that is a file, and what the page ends before it starts
+
+    /// Opens /three, /two and /one, each from the one before.
+    private func onThree(_ r: PersonRig, _ base: String, line: UInt = #line) async throws -> (String, WebBlock) {
+        r.site.page("/three", "<!doctype html><title>three</title>")
+        let id = await r.opens(base + "/three", line: line)
+        for path in ["/two", "/one"] {
+            let there = await r.commands.go(id, to: base + path)
+            XCTAssertEqual(there, .loaded(id), line: line)
+        }
+        let block = try XCTUnwrap(r.view(id)?.guardian.block, line: line)
+        _ = await js(block.view, "(window.mark=1)")
+        return (id, block)
+    }
+
+    func testATypedFileLeavesThePageItsAddressAndItsList() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, server) in kinds { for file in ["/file", "/attached", "/r?u=/file"] {
+            let (id, block) = try await onThree(r, base), what = "\(base) \(file)", view = r.view(id)
+            XCTAssertTrue(r.commands.back(id), what)
+            let isBack = await titled(r.blocks, id, "two")
+            XCTAssertTrue(isBack, what)
+            _ = await js(view, "(window.mark=2)")
+            let asked = server.saw("/two"), answer = await r.commands.go(id, to: base + file)
+            XCTAssertEqual(answer, .loaded(id), what)
+            XCTAssertEqual(r.commands.notice(of: id), .download, what)
+            let rests = await until { r.commands.moves(of: id) == WebMoves(canGoBack: true, canGoForward: true, isLoading: false) && !block.isMoving }
+            XCTAssertTrue(rests, "\(what): \(String(describing: r.commands.moves(of: id))), moving \(block.isMoving)")
+            await settle()
+            let mark = await js(view, "window.mark")
+            XCTAssertEqual(mark, "2", what)
+            XCTAssertTrue(r.view(id) === view, what)
+            XCTAssertEqual(r.commands.fullAddress(of: id), base + "/two", what)
+            XCTAssertEqual([r.back(id), r.forward(id)], [[base + "/three"], [base + "/one"]], what)
+            XCTAssertEqual(server.saw("/two"), asked, "\(what): the page was loaded again")
+            XCTAssertTrue(r.commands.back(id), what)
+            let next = await titled(r.blocks, id, "three")
+            XCTAssertTrue(next, what)
+            r.blocks.close(id)
+        } }
+    }
+
+    /// The other side: no page was there, the address fails in another way, or an agent asks.
+    func testNothingElseThanATypedFileKeepsThePage() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, _) in kinds {
+            let empty = await r.commands.openForPerson(beside: "api", address: base + "/file"), new = r.last
+            XCTAssertEqual(empty, .failed(new, reason: WebFailure.forPerson("blocked a download")), base)
+            XCTAssertTrue(r.blocks.state(of: new) == nil, base)
+            XCTAssertEqual(r.commands.fullAddress(of: new), base + "/file", base)
+            XCTAssertEqual(r.commands.notice(of: new), .download, base)
+            r.blocks.close(new)
+
+            // A file before, so that nothing of it is taken for this one.
+            let id = await r.opens(base + "/one"), far = base == Self.internet ? r.server.url("/two") : Self.two, file = await r.commands.go(id, to: base + "/file")
+            XCTAssertEqual(file, .loaded(id), base)
+            let other = await r.commands.go(id, to: base + "/r?u=" + far)
+            guard case .failed(id, let why) = other else { return XCTFail("\(base): \(other)") }
+            XCTAssertNotEqual(why, WebFailure.forPerson("blocked a download"), base)
+            XCTAssertTrue(r.blocks.state(of: id) == nil, base)
+            r.blocks.close(id)
+
+            for command in ["web.open", "web.reload"] {
+                let agents = try await r.agentOpens(base + "/one")
+                if command == "web.reload" { r.site.redirect("/one", to: "/file") }
+                let reply = try await r.send(command, command == "web.open" ? ["url": base + "/file", "block": agents] : ["block": agents])
+                r.site.redirect("/one", to: nil)
+                XCTAssertEqual(reply["state"], .string("failed"), "\(base) \(command): \(reply)")
+                XCTAssertEqual(reply["reason"], .string("blocked a download"), "\(base) \(command)")
+                XCTAssertTrue(r.blocks.state(of: agents) == nil, "\(base) \(command)")
+                r.blocks.close(agents)
+            }
+        }
+    }
+
+    /// A typed page that leads to a file at once: that page is on screen by then, and it stays.
+    func testATypedPageThatLeadsToAFileStays() async throws {
+        let (r, kinds) = try twoKinds()
+        r.site.page("/lands", "<!doctype html><title>lands</title><script>location='/file'</script>")
+        for (base, _) in kinds { for isFirst in [true, false] {
+            let id = await r.opens(base + (isFirst ? "/lands" : "/one")), what = "\(base) \(isFirst)"
+            if !isFirst {
+                let answer = await r.commands.go(id, to: base + "/lands")
+                XCTAssertEqual(answer, .loaded(id), what)
+            }
+            let told = await until { r.commands.notice(of: id) == .download && r.commands.moves(of: id)?.isLoading == false }
+            XCTAssertTrue(told, what)
+            await settle()
+            XCTAssertEqual(r.blocks.state(of: id)?.title, "lands", what)
+            XCTAssertEqual(r.commands.fullAddress(of: id), base + "/lands", what)
+            r.blocks.close(id)
+        } }
+    }
+
+    /// WebKit forgets a step twice and its list stands on the page of it. Nobody asked for a load, so none may come.
+    func testTheListIsThatOfThePageAfterAStepTheDownloadsEnded() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, server) in kinds { for (isBack, isPages) in [(true, false), (true, true), (false, false)] {
+            let (id, block) = try await onThree(r, base), what = "\(base) back \(isBack) page's \(isPages)"
+            if !isBack {
+                for title in ["two", "three"] {
+                    XCTAssertTrue(r.commands.back(id), what)
+                    let there = await titled(r.blocks, id, title)
+                    XCTAssertTrue(there, what)
+                }
+                _ = await js(block.view, "(window.mark=1)")
+            }
+            let held = WebHeldAnswers(block), address = base + (isBack ? "/one" : "/three")
+            addTeardownBlock { @MainActor in held.lets() }
+            let lists = isBack ? [[base + "/three", base + "/two"], []] : [[], [base + "/two", base + "/one"]]
+            XCTAssertEqual([r.back(id), r.forward(id)], lists, what)
+            XCTAssertTrue(isBack ? r.commands.back(id) : r.commands.forward(id), what)
+            for time in 1...2 {
+                let asked = await until(.seconds(5)) { held.asked == time }
+                XCTAssertTrue(asked, "\(what): the guard was asked \(held.asked) times, not \(time)")
+                held.holds = time < 2
+                if time == 2 { print("#3665 \(what): before, back \(r.back(id)), forward \(r.forward(id))") }
+                _ = await js(block.view, "(()=>{\(Self.downloads[1].script)})()")
+            }
+            let over = await until(.seconds(5)) { [r.back(id), r.forward(id)] == lists && r.commands.moves(of: id)?.isLoading == false && !block.isMoving }
+            print("#3665 \(what): after, asked \(held.asked), back \(r.back(id)), forward \(r.forward(id)), loading \(block.view.isLoading), moving \(block.isMoving)")
+            XCTAssertTrue(over, what)
+            held.lets()
+            let seen = server.requests.count
+            await settle()
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, "1", what)
+            XCTAssertEqual(server.requests.count, seen, "\(what): something was loaded")
+            XCTAssertEqual([r.back(id), r.forward(id)], lists, what)
+            XCTAssertEqual(r.commands.fullAddress(of: id), address, what)
+            // The next step goes to the next page, also one of the page itself.
+            if isPages { _ = await js(block.view, "(history.back(),1)") } else { XCTAssertTrue(isBack ? r.commands.back(id) : r.commands.forward(id), what) }
+            let next = await titled(r.blocks, id, "two")
+            XCTAssertTrue(next, what)
+            XCTAssertEqual([r.back(id), r.forward(id)], [[base + "/three"], [base + "/one"]], what)
+            r.blocks.close(id)
+        } }
+    }
+
+    /// The page asks for an address that is refused, between the guard's yes to what the person asked for and its start. WebKit forgets that one, but
+    /// it does not go on saying that it loads, as it does for a download. A load and a reload are answered at their limit.
+    func testARefusedAddressLeavesNothingLoading() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, _) in kinds { for bad in ["mailto:a@example.test", base == Self.internet ? r.server.url("/two") : Self.two] { for isLink in [false, true] { for way in ["load", "reload", "step"] {
+            let (id, block) = try await onThree(r, base), what = "\(base) \(way) \(bad.prefix(6)) link \(isLink)", held = WebHeldAnswers(block), isLimit = WebBox(false)
+            addTeardownBlock { @MainActor in isLimit.value = true; held.lets() }
+            block.sleeps = { _ in while !isLimit.value, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) } }
+            var going: Task<WebPersonAnswer, Never>?
+            switch way {
+            case "load": going = Task { await r.commands.go(id, to: base + "/two") }
+            case "reload": going = Task { await r.commands.reload(id) }
+            default: XCTAssertTrue(r.commands.back(id), what)
+            }
+            let asked = await until(.seconds(5)) { held.asked == 1 }
+            XCTAssertTrue(asked, "\(what): the guard was not asked, so this shows nothing")
+            _ = await js(block.view, isLink ? "(()=>{const a=document.createElement('a');a.href='\(bad)';document.body.append(a);a.click()})()" : "(location.href='\(bad)',1)")
+            let told = await until { block.blockedHost != nil }
+            XCTAssertTrue(told, "\(what): nothing was refused, so this shows nothing")
+            await settle()
+            print("#3665 \(what): asked \(held.asked), asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading), back \(r.back(id))")
+            isLimit.value = true
+            let answer = await going?.value
+            let over = await until(.seconds(5)) { r.commands.moves(of: id)?.isLoading == false }
+            XCTAssertTrue(over, "\(what): loading \(block.view.isLoading)")
+            if way == "load" {
+                let host = bad.hasPrefix("mailto") ? "mailto" : base == Self.internet ? "127.0.0.1" : "other.example.test"
+                XCTAssertEqual(answer, .failed(id, reason: "blocked \(host)"), what)
+            } else {
+                let mark = await js(block.view, "window.mark")
+                XCTAssertEqual(mark, "1", what)
+                XCTAssertEqual(r.commands.fullAddress(of: id), base + "/one", what)
+            }
+            held.lets()
+            block.sleeps = { try? await Task.sleep(for: $0) }
+            let next = await r.commands.go(id, to: base + "/three")
+            XCTAssertEqual(next, .loaded(id), what)
+            r.blocks.close(id)
+        } } } }
     }
 
     /// The download comes between the guard's yes to what the person asked for and its start: WebKit forgets that one and tells nothing.

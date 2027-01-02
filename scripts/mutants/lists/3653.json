@@ -24,7 +24,7 @@
      "old": "return isDownload ? goesAgain() : () }", "new": "return goesAgain() }",
      "expect": "killed", "filter": "WebFragmentTests/testARefusedMoveOfThePageAnswersTheOpen", "note": "the open would load on and not say what was blocked"},
     {"name": "m8_the_step_goes_one_page_too_far", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "step = page.flatMap { view.go(to: $0) }", "new": "step = page.flatMap { _ in view.goBack() }",
+     "old": "again = page.flatMap { view.go(to: $0) }", "new": "again = page.flatMap { _ in view.goBack() }",
      "expect": "killed", "filter": "WebPersonTests/testADownloadEndsNoMoveOfThePerson", "note": "seen in the second run of #3653: three in place of two"}
   ]
 }

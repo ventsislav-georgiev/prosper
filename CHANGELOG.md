@@ -355,6 +355,8 @@ tag from the now-released section and put it on the new top draft.
   said the page did not load in time, or Back did nothing. It now takes the page that is there. (#3674)
 - Browser pane: after Prosper stopped a sign-in, the page that stays on screen can no longer lead to another site by a
   second try. You can still go back to the product you came from, load the page again or type another address. (#3685)
+- Browser pane: when you type an address that turns out to be a file, the page you had stays, with its address and its
+  history. The line over it says that the file was not downloaded. (#3665)
 
 ## v2.215.0
 

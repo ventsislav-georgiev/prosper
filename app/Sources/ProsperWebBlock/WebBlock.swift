@@ -389,6 +389,8 @@ import WebKit
     private var step: WKNavigation?
     /// #3653: that step was made a second time; there is no third.
     private var stepIsRepeat = false
+    /// #3665: the page of a step that the page on screen ended twice, until the guard turns the step to it down (`turnsBack`).
+    private var given: URL?
     /// #2858: the guard let `step` go on and it has not started: the moment in which WebKit loses a stop. A redirect of the step
     /// asks the guard too, after the start, and a step of the page itself does; neither is waited for.
     private(set) var isStepping = false
@@ -719,11 +721,18 @@ import WebKit
             if isAsking { asksPart = part }   // a move within the page has no start the second time either
         } else if isStepping {
             // WebKit's list stands at the page of the step by now, so the same step once more would go one page too far.
-            let page = stepIsRepeat ? nil : view.backForwardList.currentItem
-            (step, isStepping, stepIsRepeat) = (nil, false, page != nil)
-            step = page.flatMap { view.go(to: $0) }
+            let page = view.backForwardList.currentItem, isOver = stepIsRepeat, again = page.flatMap { view.go(to: $0) }
+            (step, isStepping, stepIsRepeat) = (isOver ? nil : again, false, !isOver && page != nil)
+            if isOver, again != nil { return given = page?.url }
         } else { return }
         if !isAsking, step == nil, view.isLoading { view.loadsNothing() }
+    }
+
+    /// #3665: WebKit's list stands at the page of a step it forgot, and only the guard's no to a step sets it back to the page on screen. So that
+    /// step is asked for a last time and turned down: nothing is loaded.
+    func turnsBack(_ url: URL?) -> Bool {
+        defer { given = nil }
+        return given != nil && given == url
     }
 
     private func isHalted(_ navigation: WKNavigation?) -> Bool { navigation != nil && navigation === halted }
@@ -803,7 +812,7 @@ import WebKit
 
     /// #2858: the person steps back or forward.
     func takes(step navigation: WKNavigation?) {
-        (step, stepIsRepeat) = (navigation, false)
+        (step, stepIsRepeat, given) = (navigation, false, nil)
         if navigation != nil { halted = nil }
     }
 
@@ -822,6 +831,10 @@ import WebKit
     /// Scheme, host and port of the page on screen; empty before the first commit and after a crash or a close.
     package var address: String { WebAddress.origin(committed) }
     var hasPage: Bool { committed != nil || isUnnamed }
+
+    static let file = WebOpenState.failed("blocked a download")
+    /// #3665: the address that ended with `state` is a file, and a page is on screen: it stays, as after a download the page asked for.
+    func staysOver(_ state: WebOpenState) -> Bool { state == Self.file && hasPage }
 
     /// A fragment or pushState move commits nothing and only changes view.url, within the origin. With no load running
     /// view.url is the page on screen, so it is taken from there.
@@ -1018,7 +1031,7 @@ import WebKit
         }
         if isHalted(navigation) { view.stopLoading() }
         if isPart, isLost, request != nil { waits(for: navigation) }   // the page loaded anew is all a reload wants
-        (step, stepWouldResend) = (nil, false)
+        (step, stepWouldResend, given) = (nil, false, nil)
         guard navigation === asked || isReload || isStepping || isPart else { return }
         (isAsking, isStepping) = (false, false)
         reloading = nil
@@ -1129,7 +1142,7 @@ import WebKit
         last = shown ?? last
         console()?.ended()
         halted = nil
-        (step, isStepping) = (nil, false)
+        (step, isStepping, given) = (nil, false, nil)
         if renewal != nil {
             (committed, isUnnamed) = (nil, false)
             view.processRenewed()
@@ -1187,6 +1200,7 @@ import WebKit
         }
         let isMade = action.targetFrame?.isMainFrame == true && block?.visits?.isMade(url) == true   // #3629: before every return below
         if isAppsLoad(action), url?.absoluteString == "about:blank" { return decisionHandler(.cancel) }   // #3640: `loadsNothing`
+        if action.targetFrame?.isMainFrame == true, action.navigationType == .backForward, block?.turnsBack(url) == true { return decisionHandler(.cancel) }   // #3665
         // #2921: before every branch below, so also for a step back, which WebKit may answer from its page cache without a request, a
         // reload, a POST and each redirect. What wants a new window would become this page.
         if let block, !block.allows(url, inMainFrame: action.targetFrame?.isMainFrame != false) {
