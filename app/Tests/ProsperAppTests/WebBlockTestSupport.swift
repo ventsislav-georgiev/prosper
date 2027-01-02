@@ -87,6 +87,8 @@ final class WebTestServer: @unchecked Sendable {
             guard let self else { return c.cancel() }
             let all = have + (data ?? Data())
             guard let end = all.range(of: Data("\r\n\r\n".utf8)) else {
+                // A name this macOS knows as https only: the page waits for ever, and this line says why.
+                if !host.isEmpty, have.isEmpty, all.first == 0x16 { print("TEST SERVER: TLS for \(host)") }
                 // Closed here too, or a caller that left early stays in CLOSE_WAIT until the row ends.
                 if !ended, error == nil, all.count < 1 << 20 { read(c, all, host: host) } else { c.cancel() }
                 return
