@@ -980,7 +980,24 @@ import WebKit
         console()?.downloads(url, how)
     }
 
+    /// #3674: the loads whose start was told, and the newest one whose start was taken from its commit.
+    private let told = NSHashTable<WKNavigation>.weakObjects()
+    private var unsaid: WKNavigation?
+
+    /// #3674: on a busy Mac WebKit now and then shows a page whose start it never told, so a failure may come without one too. What the app asked
+    /// for, or the step, has started all the same: else its page would count as an older one, and nothing would end the asking. An older page
+    /// stays one.
+    private func startsUnsaid(_ navigation: WKNavigation?) {
+        guard let navigation, navigation === asked || !isAsking && navigation === step, !told.contains(navigation) else { return }
+        started(navigation)
+        unsaid = navigation
+    }
+
     func started(_ navigation: WKNavigation?) {
+        if let navigation {
+            guard navigation !== unsaid else { return }   // told after its page came
+            told.add(navigation)
+        }
         view.handover.started(navigation)   // #3262
         wasDownload = false
         console()?.moveStarts()
@@ -1015,6 +1032,7 @@ import WebKit
     private var isStillOld: Bool { leaves != nil && committed.map(Self.page) == leaves }
 
     func didCommit(_ navigation: WKNavigation? = nil) {
+        startsUnsaid(navigation)
         // From here on the page may lead anywhere, also back to the one before.
         if navigation === asked { leaves = nil }
         files.end()
@@ -1046,6 +1064,9 @@ import WebKit
         // Its start came before, also when a rule blocks it, so nothing waits for that any more (#2858).
         if navigation === asked, isUnnamed { (committed, isUnnamed) = (view.url, false) }
         let isCancelled = e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled
+        // #3674: a cancelled one may never have started: the page took its place, and what follows tells these by `isAsking`. And an older load
+        // that fails ends no step on its way.
+        if !isCancelled, !isStepping || navigation === step { startsUnsaid(navigation) }
         if !isCancelled, !isAsking { visits?.moveFails() }
         if isCancelled, isLost, navigation === asked {   // #3356: started, and then the page took its place
             if isAsking { return }

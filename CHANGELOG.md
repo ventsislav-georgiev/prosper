@@ -351,6 +351,8 @@ tag from the now-released section and put it on the new top draft.
   program used last. (#3688)
 - Browser pane: when you go back from your company's page to the sign-in page and sign in again, the sign-in now goes
   on to your company's page instead of being stopped. (#3693)
+- Browser pane: now and then, on a busy Mac, a page was there but the pane behaved as if it still waited for it: it
+  said the page did not load in time, or Back did nothing. It now takes the page that is there. (#3674)
 
 ## v2.215.0
 

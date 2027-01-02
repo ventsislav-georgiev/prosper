@@ -145,6 +145,7 @@ private final class FragmentGate: @unchecked Sendable {
         site.page("/form", "<!doctype html><title>form</title><form id=f method=post action=/two><input name=a value=1></form>")
         site.page("/slow", "<!doctype html><title>slow</title><img src=/never>")
         site.page("/", "<!doctype html><title>root</title>")
+        site.page("/away", "<!doctype html><title>away</title><script>location.replace('http://other.example.test/two')</script>")
         site.page("/leaves", "<!doctype html><title>leaves</title><script>onhashchange=()=>{location.href='/two'}</script>")
         for (name, to) in [("on", "/two"), ("back", "/one")] {
             site.redirect("/moved-\(name)", to: to)
@@ -1250,6 +1251,151 @@ private final class FragmentGate: @unchecked Sendable {
             XCTAssertTrue(block.halted != nil, end)
             if end == "close" { r.blocks.close(id) } else { block.processEnded() }
             XCTAssertTrue(block.halted == nil, end)
+        }
+    }
+
+    // MARK: #3674: WebKit shows a page and never told its start
+
+    /// At rest, and the next step works.
+    private func rests(_ r: Rig, _ id: String, _ block: WebBlock, _ mover: FragmentMover, on want: String, then: String, _ what: String, line: UInt = #line) async {
+        let came = await until { r.shown(id) == want && self.isStill(block) }
+        XCTAssertTrue(came, "\(what): \(r.shown(id)), asking \(block.isAsking), moving \(block.isMoving), loading \(block.view.isLoading)", line: line)
+        mover.mutes = false
+        XCTAssertTrue(what.hasPrefix("back") ? r.commands.forward(id) : r.commands.back(id), what, line: line)
+        let stepped = await until { r.shown(id) == then && self.isStill(block) }
+        XCTAssertTrue(stepped, "\(what), then a step: \(r.shown(id)), moving \(block.isMoving), loading \(block.view.isLoading)", line: line)
+    }
+
+    /// What the app asks for, and a link to another host and a page that sends on to one, which the app loads for the page.
+    func testALoadWithoutAStartIsThere() async throws {
+        for place in [Place.far, .near] { for way in place == .far ? ["open", "link", "away"] : ["open"] {
+            let (r, id, block, one, two) = try await shows(place), mover = FragmentMover(block, .before, "1"), what = "\(way) \(place)"
+            let other = "http://other.example.test/two"
+            mover.mutes = true
+            if way == "link" {
+                _ = await js(block.view, link(other))
+            } else {
+                let answer = await block.load(try XCTUnwrap(URL(string: way == "away" ? Self.internet + "/away" : two)), within: .seconds(15))
+                XCTAssertEqual(answer, .loaded, what)
+            }
+            if way == "away" {   // its page stays in the list, and would send on again
+                let came = await until { r.shown(id) == other && self.isStill(block) }
+                XCTAssertTrue(came, "\(what): \(r.shown(id)), asking \(block.isAsking)")
+            } else {
+                await rests(r, id, block, mover, on: way == "link" ? other : two, then: one, what)
+            }
+        } }
+    }
+
+    func testAStepWithoutAStartIsThere() async throws {
+        for place in [Place.far, .near] {
+            let (r, id, block, one, two) = try await shows(place), what = "back \(place)", there = try await r.goes(id, two, "person")
+            XCTAssertEqual(there, "loaded", what)
+            let mover = FragmentMover(block, .before, "1")
+            mover.mutes = true
+            XCTAssertTrue(r.commands.back(id), what)
+            await rests(r, id, block, mover, on: one, then: two, what)
+        }
+    }
+
+    func testAReloadWithoutAStartIsThere() async throws {
+        for place in [Place.far, .near] { for toEnd in [false, true] {
+            let (r, id, block, one, two) = try await shows(place), what = "reload \(place) \(toEnd)", there = try await r.goes(id, two, "person")
+            XCTAssertEqual(there, "loaded", what)
+            _ = await js(block.view, "(window.mark=1)")
+            let mover = FragmentMover(block, .before, "1")
+            mover.mutes = true
+            let answer = await block.reload(within: .seconds(15), toEnd: toEnd)
+            XCTAssertEqual(answer, toEnd ? .loaded : nil, what)
+            let mark = await js(block.view, "window.mark")
+            XCTAssertEqual(mark, "undefined", "\(what): the old page is still there")
+            await rests(r, id, block, mover, on: two, then: one, what)
+        } }
+    }
+
+    /// A load that fails is over, and the next one is judged by itself.
+    func testALoadThatFailsWithoutAStartIsOver() async throws {
+        let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), dead = try server(), gone = dead.url("/x")
+        dead.stop()
+        mover.mutes = true
+        let answer = await block.load(try XCTUnwrap(URL(string: gone)), within: .seconds(15))
+        guard case .failed = answer else { return XCTFail("\(answer)") }
+        XCTAssertTrue(isStill(block), "asking \(block.isAsking), moving \(block.isMoving)")
+        XCTAssertNil(block.visits?.trail, "the next page would be judged by this address")
+        let next = await block.load(try XCTUnwrap(URL(string: two)), within: .seconds(15))
+        XCTAssertEqual(next, .loaded)
+        await rests(r, id, block, mover, on: two, then: one, "failed")
+    }
+
+    /// Its failure came late: a step was asked for since.
+    func testAnOlderLoadThatFailsWithoutAStartEndsNoStep() async throws {
+        let (r, id, block, _, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), other = WKWebView()
+        let step = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+        mover.holds = true
+        let going = Task { try await r.goes(id, two, "person") }
+        let asked = await until { mover.held.count == 1 }
+        XCTAssertTrue(asked && block.isAsking, "nothing is asked for, so this shows nothing")
+        block.takes(step: step)
+        block.steps()
+        block.failed(block.asked, Self.gone)
+        XCTAssertTrue(block.isStepping, "the older load ended the step")
+        XCTAssertNotNil(block.visits?.trail)
+        r.blocks.close(id)
+        mover.lets()
+        _ = try await going.value
+    }
+
+    /// Stop was pressed while the load was asked for. Its page is there by then, and loads nothing more.
+    func testAStoppedLoadWithoutAStartLoadsNothingMore() async throws {
+        let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1")
+        let slow = two.replacingOccurrences(of: "/two", with: "/slow")
+        mover.mutes = true
+        try stops(block, mover, on: one, isLost: false)
+        let answer = await block.load(try XCTUnwrap(URL(string: slow)), within: .seconds(15))
+        XCTAssertEqual(answer, WebBlock.stopped)
+        await rests(r, id, block, mover, on: slow, then: one, "stopped")
+    }
+
+    /// The page of an older move commits while another one is asked for: its own start was told, or not, or it is a step.
+    func testAnOlderPageWithoutAStartIsNotTheOneAskedFor() async throws {
+        for older in ["told", "untold", "step"] {
+            let (r, id, block, one, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), other = WKWebView()
+            let old = try XCTUnwrap(other.loadHTMLString("", baseURL: nil)), answer = WebBox("none")
+            mover.holds = true
+            let going = Task { answer.value = try await r.goes(id, two, "person") }
+            let asked = await until { mover.held.count == 1 }
+            XCTAssertTrue(asked && block.isAsking, "\(older): nothing is asked for, so this shows nothing")
+            if older == "told" { block.started(old) }
+            if older == "step" {
+                block.takes(step: old)
+                block.steps()
+            }
+            block.didCommit(old)
+            XCTAssertTrue(block.isAsking, "\(older): the older page ended the asking")
+            XCTAssertTrue(block.shown == nil, "\(older): the older page has the address of the one asked for")
+            block.finished(old)
+            await settle()
+            XCTAssertEqual(answer.value, "none", "\(older): the older page answered")
+            mover.lets()
+            try await going.value
+            XCTAssertEqual(answer.value, "loaded", older)
+            await rests(r, id, block, mover, on: two, then: one, older)
+        }
+    }
+
+    /// A load starts once: neither its commit after a start that was told, nor a start told after its commit, ends the step asked for since.
+    func testALoadStartsOnce() async throws {
+        for late in [false, true] {
+            let (r, id, block, _, two) = try await shows(.near), mover = FragmentMover(block, .before, "1"), other = WKWebView()
+            let step = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+            mover.mutes = late
+            let there = try await r.goes(id, two, "person")
+            XCTAssertEqual(there, "loaded")
+            XCTAssertTrue(isStill(block), "late \(late)")
+            block.takes(step: step)
+            block.steps()
+            if late { block.started(block.asked) } else { block.didCommit(block.asked) }
+            XCTAssertTrue(block.isStepping, "late \(late): the load started twice")
         }
     }
 }

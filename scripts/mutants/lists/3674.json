@@ -1,0 +1,33 @@
+{
+  "entry": 3674,
+  "filter": "WebFragmentTests",
+  "mutants": [
+    {"name": "m1_a_page_without_a_start_is_not_the_one_asked_for", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        startsUnsaid(navigation)\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testALoadWithoutAStartIsThere", "note": "as before #3674: the page is there, and the open ends with its limit"},
+    {"name": "m2_a_step_without_a_start_waits_on", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "navigation === asked || !isAsking && navigation === step, !told", "new": "navigation === asked, !told",
+     "expect": "killed", "filter": "WebFragmentTests/testAStepWithoutAStartIsThere", "note": "after Back the block counts as moving until the next load"},
+    {"name": "m3_an_older_page_is_taken_for_the_one_asked_for", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "guard let navigation, navigation === asked || !isAsking && navigation === step, !told", "new": "guard let navigation, isAsking || navigation === asked || navigation === step, !told",
+     "expect": "killed", "filter": "WebFragmentTests/testAnOlderPageWithoutAStartIsNotTheOneAskedFor", "note": "an older page whose start was not told ends the asking"},
+    {"name": "m4_an_older_step_ends_the_asking", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "!isAsking && navigation === step, !told", "new": "navigation === step, !told",
+     "expect": "killed", "filter": "WebFragmentTests/testAnOlderPageWithoutAStartIsNotTheOneAskedFor", "note": "the page of a step from before gets the address of the load asked for since"},
+    {"name": "m5_a_load_starts_again_at_its_commit", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "navigation === step, !told.contains(navigation) else", "new": "navigation === step else",
+     "expect": "killed", "filter": "WebFragmentTests/testALoadStartsOnce", "note": "a start that was told counts twice, and ends the step asked for since"},
+    {"name": "m6_a_start_told_late_counts_again", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            guard navigation !== unsaid else { return }   // told after its page came\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testALoadStartsOnce", "note": "a start told after the commit ends the step asked for since"},
+    {"name": "m7_stop_is_forgotten", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        started(navigation)\n        unsaid = navigation\n", "new": "        let isStopped = isStopping\n        isStopping = false\n        started(navigation)\n        unsaid = navigation\n        if isStopped { halted = nil }\n",
+     "expect": "killed", "filter": "WebFragmentTests/testAStoppedLoadWithoutAStartLoadsNothingMore", "note": "Stop was pressed before the start: the page would load on"},
+    {"name": "m8_a_failure_without_a_start_ends_nothing", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if !isCancelled, !isStepping || navigation === step { startsUnsaid(navigation) }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testALoadThatFailsWithoutAStartIsOver", "note": "the block goes on asking, and the next page is judged by the address that failed"},
+    {"name": "m9_an_older_failure_ends_the_step", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "if !isCancelled, !isStepping || navigation === step { startsUnsaid", "new": "if !isCancelled { startsUnsaid",
+     "expect": "killed", "filter": "WebFragmentTests/testAnOlderLoadThatFailsWithoutAStartEndsNoStep", "note": "sec-1's F1 of #3693 again"}
+  ]
+}
