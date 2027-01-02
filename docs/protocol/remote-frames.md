@@ -1080,7 +1080,8 @@ alone. `v` is looked at before `do`: a higher one gets `version`. Unknown keys a
   Another hash than the Mac's gets the code `off` with `why` `other_key`, and `off` alone while the Mac cannot compare.
   `{"v": 1, "do": "confirmed", "key": ""}` takes the word back and gets `{"confirmed": "none", "v": 1}`. That, and another hash, turn the
   switch off when they come from the device that was let in, and everything it opened ends; from any other device only its own offer goes. The
-  reply does not say which it was. A missing `key`, another type and another length get `bad_request` and change nothing. A device the Mac
+  reply does not say which it was. While the Mac cannot read whom it let in, because its keychain is locked for example, the reply to `""` is
+  the code `off` for every device: what was allowed before may count again later, so the phone sends its person to the Mac's Settings. A missing `key`, another type and another length get `bad_request` and change nothing. A device the Mac
   could not look up in the tailnet gets `off`, for this word too.
 - **The state:** `{id, n, state, until?, person?}`. `n` grows with each change. `until` is when the state runs out, in whole seconds since 1970.
   `person: true`: the page wants a person at the Mac. `state` is `waiting`, `page`, `question`, `sent` or `signed_in` while it

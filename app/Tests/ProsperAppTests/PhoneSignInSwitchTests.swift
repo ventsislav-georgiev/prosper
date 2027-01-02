@@ -108,6 +108,7 @@ final class MadeUpPhoneStore: PhoneSignInStore {
             XCTAssertEqual(phone.problem, problem)
             XCTAssertFalse(phone.isOn)
             XCTAssertFalse(phone.mayAnswer("n-phone"))
+            XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.node), .off, "a later start may be able to read it: \(problem)")
         }
         for data in [Data("no".utf8), try item(version: 2), try item(node: ""), try item(key: "")] {
             let phone = await start(MadeUpPhoneStore(data), scratchDefaults("phone"))
@@ -139,7 +140,7 @@ final class MadeUpPhoneStore: PhoneSignInStore {
             store.fails(reading: .refused(errSecIO))
             let phone = await start(store, scratchDefaults("phone"))
             XCTAssertEqual(phone.problem, .refused(errSecIO))
-            if isTakenBack { XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.node), .none) }
+            if isTakenBack { XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.node), .off) }
             store.fails()
             phone.unlocked()
             await rig.until { isTakenBack ? phone.isRead && !phone.isToGo && store.reads == 2 : phone.isOn }
@@ -220,11 +221,13 @@ final class MadeUpPhoneStore: PhoneSignInStore {
         let store = MadeUpPhoneStore(try item())
         store.fails(reading: .locked)
         let phone = await start(store, scratchDefaults("phone"))
-        XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.node), .none)
+        XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.node), .off, "the iPhone tells its person to look at the Mac")
+        XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.other), .off, "nor is another device told more")
         store.fails()
         phone.unlocked()
         await rig.until { store.item == nil }
         XCTAssertFalse(phone.isOn)
+        XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.node), .none)
     }
 
     // MARK: the press
@@ -305,6 +308,7 @@ final class MadeUpPhoneStore: PhoneSignInStore {
         await rig.until { phone.problem == .locked }
         XCTAssertTrue(phone.isToGo)
         XCTAssertNotNil(store.item)
+        XCTAssertEqual(phone.confirmed("", from: MadeUpPhone.node), .none, "it counts for nothing, whatever still lies there")
         let next = await start(store, defaults)
         XCTAssertFalse(next.isOn)
         XCTAssertNil(next.record, "no record counts while the note stands")

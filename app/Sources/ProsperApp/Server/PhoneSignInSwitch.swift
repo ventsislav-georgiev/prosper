@@ -261,7 +261,7 @@ struct PhoneSignInKeychain: PhoneSignInStore {
         guard !id.isEmpty else { return .off }
         if key.isEmpty {
             takesBack(id)
-            return .none
+            return canCountAgain ? .off : .none
         }
         guard let mac = self.key else { return .off }
         guard key == mac else {
@@ -280,6 +280,10 @@ struct PhoneSignInKeychain: PhoneSignInStore {
         changed()
         return .offered
     }
+
+    /// A record that was not read, or not understood, may be by a later start, and who took its word back is kept in memory only. The iPhone says
+    /// it once, so it gets `none` only when this is false, and tells its person to look here otherwise. The same for every device.
+    private var canCountAgain: Bool { (!isRead || problem != nil) && !isToGo }
 
     /// The recorded device ends what the person allowed; any other one only its own offer.
     private func takesBack(_ id: String) {

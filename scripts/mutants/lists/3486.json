@@ -42,7 +42,10 @@
     {"name": "m15_an_offer_that_is_gone_is_taken", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "guard offers.contains(offer), offer.key == key else { return }", "new": "guard offer.key == key else { return }", "expect": "killed", "filter": "PhoneSignInSwitchTests/testThePressForAnOfferThatIsGoneDoesNothing"},
     {"name": "m16_nothing_is_asked_after_the_write", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "        guard offers.contains(offer), key == new.key else { return off() }\n", "new": "", "expect": "killed", "filter": "PhoneSignInSwitchTests/testAnOfferOrAKeyThatGoesDuringTheWriteLeavesItOff"},
     {"name": "m17_an_offer_said_again_moves", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "            guard offers[at] != offer else { return .offered }\n            offers[at] = offer\n", "new": "            offers.append(offers.remove(at: at))\n            offers[offers.count - 1] = offer\n", "expect": "killed", "filter": "PhoneSignInSwitchTests/testThreeOffersAtMostAndEachKeepsItsPlace"},
-    {"name": "m18_a_refused_reading_is_the_last", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "case .locked, .refused: false", "new": "case .locked: false\n            case .refused: true", "expect": "killed", "filter": "PhoneSignInSwitchTests/testARefusedReadingIsTriedAgainAtAnUnlock"}
+    {"name": "m18_a_refused_reading_is_the_last", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift", "old": "case .locked, .refused: false", "new": "case .locked: false\n            case .refused: true", "expect": "killed", "filter": "PhoneSignInSwitchTests/testARefusedReadingIsTriedAgainAtAnUnlock"},
+    {"name": "m19_always_done", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift",
+     "old": "return canCountAgain ? .off : .none", "new": "return .none", "expect": "killed",
+     "filter": "PhoneSignInSwitchTests/testAWordTakenBackWhileTheKeychainIsLockedCounts"}
  ],
  "refused": [
     {"name": "m11_the_old_setting_counts", "file": "app/Sources/ProsperApp/Server/PhoneSignInSwitch.swift",
