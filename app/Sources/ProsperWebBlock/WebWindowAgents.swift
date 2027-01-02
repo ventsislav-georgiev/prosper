@@ -10,15 +10,36 @@ struct WebWindowName {
     let wanted: URL?
 }
 
+/// #3708: whether two hosts are of one owner, for presses in a window alone. WebSite takes the customers of one hosting service, and all below an
+/// end such as go.jp, as one site: good for what is removed, too much for what may be pressed.
+enum WebWindowSite {
+    /// Each name below one of these can be another customer's. A short table: one that is missing counts as one owner.
+    private static let hosting: Set<String> = Set(WebAgentHosts.signInBelow).union([
+        "amazonaws.com", "amazoncognito.com", "appspot.com", "azurestaticapps.net", "azurewebsites.net", "blogspot.com", "cloudfront.net", "firebaseapp.com",
+        "fly.dev", "github.io", "gitlab.io", "herokuapp.com", "myshopify.com", "netlify.app", "ngrok.app", "ngrok.io", "ngrok-free.app",
+        "onrender.com", "pages.dev", "railway.app", "replit.app", "run.app", "surge.sh", "trycloudflare.com", "vercel.app", "web.app", "windows.net",
+        "wordpress.com", "workers.dev",
+    ])
+
+    /// The same host always. Another of the same site not below a hosting service, nor below a country's end with a short second label (go.jp), which
+    /// can be an end too: so app.ab.de and login.ab.de count as two.
+    static func isOne(_ host: String, _ other: String) -> Bool {
+        if host == other { return true }
+        let site = WebSite.of(host), labels = site.split(separator: ".")
+        guard site == WebSite.of(other), !hosting.contains(site) else { return false }
+        return !(labels.count == 2 && labels.last?.count == 2 && (labels.first?.count ?? 0) <= 3)
+    }
+}
+
 extension WebBlock {
     /// Scheme, host and port alone: a path or a query of a sign-in carries codes.
     var windowsSite: String { [address, WebAddress.origin(view.url), WebAddress.origin(name?.wanted)].first { !$0.isEmpty } ?? "" }
 
     /// #3691: of a window: the page on screen, the one being asked for and the opener's are of one site. In doubt not.
     private var isOnOpenersSite: Bool {
-        guard let opener, !crashed, !opener.crashed, let home = WebSite.of(opener.shown) else { return false }
+        guard let opener, !crashed, !opener.crashed, let home = opener.shown.flatMap(WebAgentHosts.host(of:)) else { return false }
         let here = [shown, view.url].compactMap(\.self)
-        return !here.isEmpty && (here + [opener.view.url].compactMap(\.self)).allSatisfy { WebSite.of($0) == home }
+        return !here.isEmpty && (here + [opener.view.url].compactMap(\.self)).allSatisfy { WebAgentHosts.host(of: $0).map { WebWindowSite.isOne($0, home) } == true }
     }
 
     /// #3691, THE ONE rule for presses, texts and choices in a window, asked when a command begins (`checkActs`) and right before each event

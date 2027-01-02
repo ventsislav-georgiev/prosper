@@ -27,31 +27,44 @@ final class WebTypedNews: NSObject, WKScriptMessageHandlerWithReply {
           let home = globalThis;
           try { if (top.document) home = top; } catch {}
           const book = home[Symbol.for('typed')] ??= (() => {
-            const sure = new WeakSet(), asked = new WeakMap(), last = [], recent = new Set();
-            const keeps = (el, value) => {
+            // #3708: `last` has the newest value of each field that was not empty, `done` the finished ones. The stages on the way to a value
+            // are nobody's secret: "1" on the way to "1200" would hide every "1" of the page.
+            const sure = new WeakSet(), asked = new WeakMap(), last = [], done = new Set(), waiting = new Set();
+            const finish = value => {
               if (!value) return;
+              done.delete(value);
+              done.add(value);
+              if (done.size > 500) done.delete(done.values().next().value);
+            };
+            const keeps = (el, value) => {
               const own = last.find(x => x.field.deref() === el);
-              if (own) own.value = value; else last.push({ field: new WeakRef(el), value });
-              recent.delete(value);
-              recent.add(value);
-              if (recent.size > 500) recent.delete(recent.values().next().value);
+              if (!value) finish(own?.value);   // it was emptied
+              else if (own) own.value = value;
+              else last.push({ field: new WeakRef(el), value });
             };
             return {
-              documents: new WeakSet(), sure, asked, keeps,
+              documents: new WeakSet(), sure, asked, waiting, finish, keeps,
               has: el => sure.has(el) || (asked.get(el) ?? 0) > 0,
-              holds: value => recent.has(value) || last.some(x => x.value === value),
+              holds: value => done.has(value) || last.some(x => x.value === value),
+              ends: () => {
+                for (const x of last) finish(x.value);
+                for (const reads of waiting) reads();
+              },
             };
           })();
           book.documents.add(document);
           const note = el => { if (book.sure.has(el)) book.keeps(el, valueOf(el)); };
           const mark = async el => {
-            const value = valueOf(el);
+            const value = valueOf(el), ended = [], reads = () => ended.push(valueOf(el));   // what was finished before the answer came
+            book.waiting.add(reads);
             book.asked.set(el, (book.asked.get(el) ?? 0) + 1);
             let isPersons = true;
             try { isPersons = await webkit.messageHandlers.typed.postMessage(0) !== false; } catch {}
+            book.waiting.delete(reads);
             if (isPersons) {
               book.sure.add(el);
-              book.keeps(el, value);
+              if (value) book.keeps(el, value);
+              ended.forEach(book.finish);
               note(el);
             }
             book.asked.set(el, book.asked.get(el) - 1);
@@ -75,10 +88,16 @@ final class WebTypedNews: NSObject, WKScriptMessageHandlerWithReply {
               setTimeout(() => note(el));   // as the page wrote it anew
             }
           };
-          const seen = e => { if (e.isTrusted) { passwords(); for (const el of fields(e)) note(el); } };
+          const isEnd = e => e.type === 'focusout' || e.type === 'mousedown' || e.type === 'keydown' && (e.key === 'Enter' || e.key === 'Tab');
+          const seen = e => {
+            if (!e.isTrusted) return;
+            passwords();
+            for (const el of fields(e)) note(el);
+            if (isEnd(e)) book.ends();
+          };
           const listen = () => {
             for (const name of ['keydown', 'input']) window.addEventListener(name, typed, true);
-            for (const name of ['focusin', 'focusout', 'mousedown', 'keydown', 'keyup']) window.addEventListener(name, seen, true);
+            for (const name of ['focusin', 'focusout', 'mousedown', 'keydown', 'keyup', 'beforeinput']) window.addEventListener(name, seen, true);
           };
           listen();
           new MutationObserver(listen).observe(document, { childList: true });   // document.open() takes every listener away

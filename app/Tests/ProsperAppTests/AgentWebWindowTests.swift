@@ -73,14 +73,27 @@ import XCTest
         ['mousedown','mousemove','keydown'].forEach(t=>addEventListener(t,e=>LOG.push(t),true));</script>
         """
     }
+    /// #3708: a page whose key opens the window, and two whose frame has the button: of another site, and of the page's own.
+    private nonisolated static func other(_ name: String, _ path: String) -> String? {
+        func framed(_ host: String) -> String {
+            "<!doctype html><title>framed</title><iframe src='http://\(host)/page' onload='window.READY=1' style='position:fixed;inset:0;width:100%;height:100%;border:0'></iframe>"
+        }
+        return switch name {
+        case "/keys": "<!doctype html><title>keys</title><script>addEventListener('keydown',()=>{window.open('\(path)','w')},true)</script>"
+        case "/framed": framed("www.login.test")
+        case "/framed-own": framed("login.example.test")
+        default: nil
+        }
+    }
     private nonisolated static func answer(_ q: WebTestServer.Request, _ path: String) -> WebTestServer.Reply? {
         if q.path == "/slow" { return nil }
+        if let html = other(q.path, path) { return .init(type: "text/html", body: html) }
         let body = q.path == "/page" ? page(path) : "<!doctype html><title>\(q.path)</title><input id=i autofocus><script>var LOG=[];addEventListener('keydown',e=>LOG.push(e.key),true)</script>"
         return .init(type: "text/html", body: body)
     }
 
-    /// The browser pane of "api" with `count` pages, the first in front. `press`: how the block will say that a window was opened.
-    private func rig(_ path: String = there + "/login", count: Int = 1, press: AgentWebWindow.Opening.Press? = .click, line: UInt = #line) async throws -> Rig {
+    /// The browser pane of "api" with `count` pages, the first in front. `press`: how a window was opened, unless the block itself says it (`real`).
+    private func rig(_ path: String = there + "/login", count: Int = 1, press: AgentWebWindow.Opening.Press? = .click, real: Bool = false, first: String = "/page", line: UInt = #line) async throws -> Rig {
         pages.engine?.closeAll()
         shown?.close()
         AgentWebPages.shared = AgentWebPages()
@@ -100,14 +113,14 @@ import XCTest
         windows.append(win)
         var ids: [String] = []
         for n in 0..<count {
-            guard case .object(let o) = try await command("web.open", ["url": .string(Self.internet + (n == 0 ? "/page" : "/other"))]), case .string(let id)? = o["block"] else {
+            guard case .object(let o) = try await command("web.open", ["url": .string(Self.internet + (n == 0 ? first : "/other"))]), case .string(let id)? = o["block"] else {
                 XCTFail("no block", line: line)
                 throw ControlError("no block")
             }
             ids.append(id)
         }
         let engine = try XCTUnwrap(pages.engine as? AgentWebBlocks, line: line)
-        engine.opening = { _ in .init(press: press) }
+        if !real { engine.opening = { _ in .init(press: press) } }
         let terminal = InputRecorder(frame: NSRect(x: 0, y: 0, width: 5, height: 5)), nap = WebBox<CheckedContinuation<Void, Never>?>(nil)
         host.addSubview(terminal)
         win.webKeys?.nap = { _ in await withCheckedContinuation { nap.value = $0 } }
@@ -384,6 +397,61 @@ import XCTest
                     if !had { XCTAssertTrue(has(r, r.terminal), note) }
                 }
             }
+        }
+    }
+
+    /// #3708: the same with what the block itself saw: the press, and nothing the page says of it.
+    func testTheBlockSaysWhoPressed() async throws {
+        for what in ["click", "key", "agent", "nobody"] {
+            let r = try await rig(real: true, first: what == "key" ? "/keys" : "/page"), page = try XCTUnwrap(r.page, what)
+            await self.page(page, is: what == "key" ? "keys" : "page")
+            var window: WebBlockView?
+            switch what {
+            case "click": window = try await opened(r)
+            case "key":   // after a click that opened nothing
+                time += 10
+                clicks(page, r)
+                XCTAssertTrue(has(r, page), "nothing to take along")
+                types(page, r)
+            case "agent":
+                guard case .object(let seen) = try await command("web.snapshot", ["block": .string(r.id)]), case .array(let nodes)? = seen["nodes"],
+                      case .object(let button)? = nodes.first(where: { if case .object(let o) = $0 { o["label"] == .string("x") } else { false } }), let ref = button["ref"] else { return XCTFail("no button") }
+                _ = try await command("web.click", ["block": .string(r.id), "ref": ref])
+            default:
+                // A script of the app counts as a press for WebKit, so the app is asked.
+                let none = await js(page, "(sign(),W===null)")
+                XCTAssertTrue(["true", "1"].contains(none), none)
+            }
+            if what != "nobody", window == nil {
+                let isMade = await until { r.window != nil }
+                XCTAssertTrue(isMade, what)
+                window = r.window
+            }
+            draws(r)
+            let want: AgentWebWindow.Opening.Press? = ["click": .click, "key": .key, "agent": .agent][what]
+            XCTAssertEqual(tab(r)?.window?.opening, want.map { .init(press: $0) }, what)
+            XCTAssertEqual(tab(r)?.window?.spoken.contains("Claude") ?? false, what == "agent", what)
+            if what == "click" {
+                await pauses(r)
+                let came = await until { self.has(r, window) }
+                XCTAssertTrue(came, what)
+            } else {
+                for _ in 0..<5 { await Task.yield(); draws(r) }
+                XCTAssertTrue(r.nap.value == nil, "\(what): nothing waits")
+                XCTAssertFalse(has(r, window), what)
+            }
+        }
+    }
+
+    /// #3708: a frame is named by its origin, and only when it is of another site than the page.
+    func testAForeignFrameThatOpenedItIsNamed() async throws {
+        for (first, frame) in [("/framed", "www.login.test" as String?), ("/framed-own", nil)] {
+            let r = try await rig(real: true, first: first), page = try XCTUnwrap(r.page)
+            let isThere = await until { await self.js(page, "window.READY") == "1" }
+            XCTAssertTrue(isThere, "\(first): no frame")
+            _ = try await opened(r)
+            XCTAssertEqual(tab(r)?.window?.opening, .init(press: .click, frame: frame), first)
+            XCTAssertEqual(tab(r)?.window?.openedBy, frame.map { "opened by \($0) in page.example.test" } ?? "opened by page.example.test", first)
         }
     }
 

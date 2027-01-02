@@ -448,6 +448,16 @@ extension WebBlockCommands {
         return true
     }
 
+    /// #3708: Back in the window of page `id`: as `step`, on the window's own input and block. A page that loads in it gives way to the step. With
+    /// nothing to go back to nothing happens, and what loads goes on.
+    @discardableResult package func windowBack(_ id: String) -> Bool {
+        guard let window = blocks.blocks[id]?.window, !window.crashed, window.view.canGoBack else { return false }
+        window.view.input.personDid()
+        if window.isStopping { window.stop(followed: true) }   // as `makeWay`; the app opens nothing in a window
+        window.takes(step: window.view.goBack())
+        return true
+    }
+
     /// In a block that is there. An agent's web.open that runs on it is over, as by a newer web.open.
     private func open(_ url: String, in owner: WebOwner) async -> WebPersonAnswer {
         if owner.running?.isOpen == true { owner.runs.cancel() }

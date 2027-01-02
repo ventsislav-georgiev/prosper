@@ -141,8 +141,12 @@ extension AgentWebEngine {
     func answer(_ number: Int, _ isYes: Bool, of id: String) { commands.answer(number, isYes, of: id) }
     func refusedHost(of id: String) -> String? { commands.refusedHost(of: id) }
     func allow(_ host: String, in id: String) { commands.allow(host, in: id) }
-    /// #3265: who wanted the window. The block does not know it yet, so nothing is claimed; once it does, it is read here and nowhere else.
-    var opening: @MainActor (WebBlock) -> AgentWebWindow.Opening = { _ in .init() }
+    /// #3265: who wanted the window, as its block has it (#3708). Read here and nowhere else.
+    var opening: @MainActor (WebBlock) -> AgentWebWindow.Opening = { block in
+        guard let wanted = block.wanted else { return .init() }
+        let press: AgentWebWindow.Opening.Press = switch wanted.press { case .click: .click; case .key: .key; case .agent: .agent }
+        return .init(press: press, frame: wanted.frame)
+    }
     func window(of id: String) -> AgentWebWindow? {
         blocks.window(of: id).map { now in
             AgentWebWindow(view: ObjectIdentifier(now.block.view), address: now.block.address, isLoading: now.block.view.isLoading, canGoBack: now.block.view.canGoBack,
@@ -150,7 +154,7 @@ extension AgentWebEngine {
         }
     }
     func windowView(of id: String) -> NSView? { blocks.window(of: id)?.block.view }
-    func windowBack(of id: String) { blocks.window(of: id)?.block.view.goBack() }
+    func windowBack(of id: String) { commands.windowBack(id) }
     func closeWindow(of id: String) { blocks.closeWindow(of: id) }
 }
 

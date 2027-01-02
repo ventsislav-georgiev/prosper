@@ -108,6 +108,8 @@ enum WebStroke {
     /// `phones`: the person's on their iPhone (#3520). A window of the page loads here as after one at the Mac (#3672); a file panel never opens.
     enum Press { case persons, agents, phones }
     private var unusedPress: Press?
+    /// #3708: the person's newest press was a key.
+    private(set) var pressIsKey = false
     /// #3223: when the person's newest press, or the way up of its button, came; nil once they gave the page back.
     private var personPressed: ContinuousClock.Instant?
     /// #3622: the person pressed, typed or edited here, and neither gave the page back nor has an agent acted since.
@@ -676,10 +678,12 @@ enum WebStroke {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             held.insert(max(0, min(event.buttonNumber, 31)))
             (unusedPress, personPressed) = (.persons, now())
+            pressIsKey = false
             let isFirst = takesOver()
             if event.type == .leftMouseDown { (presses, pressTakes) = (presses + 1, isFirst) }
         case .keyDown:
             if !event.isARepeat { (unusedPress, personPressed) = (.persons, now()) }
+            if !event.isARepeat { pressIsKey = true }
             if !event.modifierFlags.contains(.command) { takesOver() } else { view?.guardian.block?.console()?.commandSent(at: event.timestamp) }
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             held.remove(max(0, min(event.buttonNumber, 31)))

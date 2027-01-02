@@ -433,6 +433,8 @@ import WebKit
     var name: WebWindowName?
     var namesWindow: @MainActor () -> String? = { nil }
     let openersHost: String?
+    /// #3708: of a window: who wanted it. Set by `opensWindow` alone.
+    package internal(set) var wanted: WebWindowWish?
     /// The main frame goes back or forward: a page WebKit kept comes with its frames, and the guard is not asked about these.
     private var comesBack = false
     /// #3355: the landing is through, or this view was made after it.

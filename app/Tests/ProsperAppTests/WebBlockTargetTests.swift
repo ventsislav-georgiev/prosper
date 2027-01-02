@@ -76,6 +76,8 @@ final class WebBlockTargetTests: XCTestCase {
         let frame = "action.value(forKey: #keyPath(WKNavigationAction.sourceFrame))"
         XCTAssertEqual(sources["WebWindowGuards.swift"]?.ranges(of: frame).count, 1)
         sources["WebWindowGuards.swift"]?.replace(frame, with: "")
+        XCTAssertEqual(sources["WebWindow.swift"]?.ranges(of: frame).count, 1)   // #3708: the same property, for who asked
+        sources["WebWindow.swift"]?.replace(frame, with: "")
         for (name, text) in sources {
             for word in ["perform(", "setValue(", "NSSelectorFromString", "Selector(", "value(forKey"] {
                 XCTAssertFalse(text.contains(word), "\(name) contains \(word)")

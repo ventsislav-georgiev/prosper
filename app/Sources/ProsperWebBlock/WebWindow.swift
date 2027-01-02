@@ -9,6 +9,14 @@ import WebKit
     static var isOn = false
 }
 
+/// #3708: who wanted a window, as Prosper saw the press and WebKit names the frame. Nothing of it is the page's word.
+package struct WebWindowWish {
+    package enum Press { case click, key, agent }
+    package let press: Press
+    /// The host of the frame that asked, when that is of another site than its page.
+    package let frame: String?
+}
+
 /// Why a window ends.
 enum WebWindowEnd {
     /// Prosper wants it, and the opener's page is there: it must read `closed`.
@@ -172,8 +180,19 @@ extension WebBlockGuard {
         if block.isMoving, !(press == .persons && block.isStopping && !block.isLeaving) { return nil }
         let window = WebBlock(windowOf: block, configuration)
         window.name = block.namesWindow().map { WebWindowName(id: $0, wanted: action.request.url) }   // #3263
+        window.wanted = WebWindowWish(press: press == .agents ? .agent : view.input.pressIsKey ? .key : .click, frame: foreignFrame(of: action, in: block))
         block.window = window
         return window.view
+    }
+
+    /// The host of the frame that asked, by its origin as WebKit has it, when that is of another site than the page on screen. nil also for a frame
+    /// without an origin of its own (a sandbox): WebKit gives no host for it.
+    private func foreignFrame(of action: WKNavigationAction, in block: WebBlock) -> String? {
+        // By its name, as in `lets`: WebKit can have none, though the header says there is always one.
+        guard let source = action.value(forKey: #keyPath(WKNavigationAction.sourceFrame)) as? WKFrameInfo, !source.isMainFrame else { return nil }
+        let host = source.securityOrigin.host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard !host.isEmpty, WebSite.of(host) != block.shown.flatMap(WebAddress.host(of:)).map({ WebSite.of($0) }) else { return nil }
+        return host
     }
 
     /// A link or a form of a window that wants a new one is loaded in the window, by its page: a load of the app would cut it from its opener.

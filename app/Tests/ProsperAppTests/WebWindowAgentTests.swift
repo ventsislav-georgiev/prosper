@@ -97,17 +97,17 @@ private extension ControlReply {
     }
 
     /// The session's block shows the page, whose button opens `path` of the other site. `persons`: the person opened it and has not shared it.
-    private func opened(_ path: String = "/login?code=77#part", at there: String = there, persons: Bool = false, line: UInt = #line) async throws -> WindowRig {
+    private func opened(_ path: String = "/login?code=77#part", at there: String = there, from: String = internet, persons: Bool = false, line: UInt = #line) async throws -> WindowRig {
         let site = WebTestSite(), proxy = try server { q, done in if let own = Self.answer(q) { done(own) } else { site.answer(q, done) } }
         let r = WindowRig(blocks: blocks(proxy.proxy), server: proxy)
         site.page("/page", Self.page(path, at: there))
         site.page("/two", "<!doctype html><title>two</title>")
         addTeardownBlock { @MainActor in r.blocks.closeAll() }
         if persons {
-            guard case .loaded(let id) = await r.commands.openForPerson(beside: "api", address: Self.internet + "/page") else { XCTFail("not loaded", line: line); return r }
+            guard case .loaded(let id) = await r.commands.openForPerson(beside: "api", address: from + "/page") else { XCTFail("not loaded", line: line); return r }
             r.id = id
         } else {
-            let reply = await r.registry.reply(to: try JSONSerialization.data(withJSONObject: ["cmd": "web.open", "args": ["url": Self.internet + "/page"], "from": "api"] as [String: Any]))
+            let reply = await r.registry.reply(to: try JSONSerialization.data(withJSONObject: ["cmd": "web.open", "args": ["url": from + "/page"], "from": "api"] as [String: Any]))
             guard reply["state"] == .string("loaded"), case .string(let id)? = reply["block"] else { XCTFail("\(reply)", line: line); return r }
             r.id = id
         }
@@ -662,6 +662,88 @@ private extension ControlReply {
         XCTAssertEqual(now, "0")
     }
 
+    /// The page below is on its way to another site, and its old page still there.
+    func testTheSiteThePageGoesToCountsToo() async throws {
+        let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r), page = try r.view()
+        try presses(r, window.view)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        let seen = try await r.send("web.snapshot", block: id)
+        _ = await js(page, "(location.href='\(Self.there)/never',1)")
+        let isOnItsWay = await until { page.url?.host() == "www.login.test" }
+        XCTAssertTrue(isOnItsWay)
+        let reply = try await r.send("web.click", ["ref": seen.ref("Allow")], block: id)
+        XCTAssertEqual(reply.code, "invalid", "\(reply)")
+        let now = await js(window.view, "PRESSED")
+        XCTAssertEqual(now, "0")
+    }
+
+    /// #3708: two customers of one hosting service are two sites, and so are two names below a country's end.
+    func testTwoCustomersOfOneHostAreTwoSites() async throws {
+        for (one, other, isOne) in [("bank.vercel.app", "evil.vercel.app", false), ("bank.vercel.app", "bank.vercel.app", true), ("a.github.io", "b.github.io", false),
+                                    ("bank.web.app", "web.app", false), ("one.auth0.com", "two.auth0.com", false), ("one.go.jp", "two.go.jp", false), ("one.go.jp", "one.go.jp", true),
+                                    ("app.example.com", "login.example.com", true), ("example.com", "login.example.com", true), ("app.example.co.uk", "login.example.co.uk", true),
+                                    ("app.example.co.uk", "login.sample.co.uk", false), ("app.example.de", "login.example.de", true), ("localhost", "localhost", true),
+                                    ("127.0.0.1", "127.0.0.2", false), ("app.example.com", "app.sample.com", false)] {
+            XCTAssertEqual(WebWindowSite.isOne(one, other), isOne, "\(one) \(other)")
+            XCTAssertEqual(WebWindowSite.isOne(other, one), isOne, "\(other) \(one)")
+        }
+        for (site, isDone) in [("http://two.go.jp", false), ("http://one.go.jp", true)] {
+            let r = try await opened("/form", at: site, from: "http://one.go.jp"), (window, id, _, _) = try await pair(r)
+            try presses(r, window.view)
+            XCTAssertTrue(r.commands.giveBack(r.id))
+            let seen = try await r.send("web.snapshot", block: id), reply = try await r.send("web.click", ["ref": seen.ref("Allow")], block: id)
+            if isDone { XCTAssertEqual(reply["done"], .bool(true), "\(reply)") } else { assertRefused(reply, "invalid", Self.persons(site)) }
+            let now = await js(window.view, "PRESSED")
+            XCTAssertEqual(now, isDone ? "1" : "0", site)
+        }
+    }
+
+    /// #3708: Back in the window's line is the person's step there, as Back on a page is.
+    func testBackInTheWindowIsThePersonsStep() async throws {
+        let r = try await opened(), (window, _, _, _) = try await pair(r), view = window.view
+        XCTAssertFalse(r.commands.windowBack(r.id), "there is nothing to go back to")
+        XCTAssertFalse(r.commands.windowBack("w-none"))
+        XCTAssertTrue(view.title == "code 1234" && !view.isLoading && !view.input.isUsedHere)
+        func goesOn(_ what: String) async {
+            _ = await js(view, "(location.href='\(Self.there)/two',1)")
+            let isThere = await until { view.title == "two" && !view.isLoading }
+            XCTAssertTrue(isThere, what)
+        }
+        func isBack(_ what: String) async {
+            let came = await until { view.title == "code 1234" && !view.isLoading }
+            XCTAssertTrue(came, what)
+        }
+        await goesOn("step")
+        let held = WebHeldAnswers(window)
+        addTeardownBlock { @MainActor in held.lets() }
+        XCTAssertTrue(r.commands.windowBack(r.id))
+        XCTAssertTrue(view.input.isUsedHere, "the person did it")
+        XCTAssertFalse(try r.view().input.isUsedHere, "not on the page below")
+        let isAsked = await until { !held.held.isEmpty }
+        XCTAssertTrue(isAsked && window.isStepping, "the block knows the step")
+        held.lets()
+        await isBack("step")
+        // A stop that still waits for the start of a load ends nothing of the step.
+        await goesOn("stop")
+        held.holds = true
+        let going = Task { _ = await window.reload(within: .seconds(20)) }
+        let isReloading = await until { !held.held.isEmpty }
+        window.stop()
+        XCTAssertTrue(isReloading && window.isStopping)
+        held.holds = false
+        XCTAssertTrue(r.commands.windowBack(r.id))
+        XCTAssertFalse(window.isStopping)
+        held.lets()
+        await isBack("stop")
+        await going.value
+        // A page that loads gives way.
+        await goesOn("load")
+        _ = await js(view, "(location.href='\(Self.there)/never',1)")
+        let isLoading = await until { view.isLoading }
+        XCTAssertTrue(isLoading && r.commands.windowBack(r.id))
+        await isBack("load")
+    }
+
     // Rule 3: the person signed in earlier in this block.
 
     func testSignedInEarlierItIsReadAndNotPressedElsewhere() async throws {
@@ -741,6 +823,80 @@ private extension ControlReply {
         let after = try await r.send("web.snapshot", block: id)
         XCTAssertEqual(node(after, "Free")["value"], .string("agents own"), "\(after)")
         XCTAssertEqual(node(after, "User")["filled"], .bool(true))
+    }
+
+    /// Into the field that has the focus, which keeps it.
+    private func inserts(_ window: WebBlock, _ text: String, line: UInt = #line) async throws {
+        try XCTUnwrap(window.view as? any NSTextInputClient, line: line).insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        let isIn = await until { await self.js(window.view, "u.value.includes('\(text)')") == "true" }
+        XCTAssertTrue(isIn, "the text did not come", line: line)
+    }
+    /// Plain fields with these values, as a page copies them.
+    private func copies(_ window: WebBlock, _ first: String, _ second: String) async {
+        _ = await js(window.view, "(more.insertAdjacentHTML('beforebegin','<input id=c1 aria-label=Copy1><input id=c2 aria-label=Copy2>'),c1.value=\(first),c2.value=\(second),1)")
+    }
+
+    /// #3708: one field for two steps keeps both values, by each way in which the first is finished.
+    func testBothStepsOfOneFieldAreHidden() async throws {
+        let was = WebHandover.now
+        addTeardownBlock { @MainActor in WebHandover.now = was }
+        for way in ["enter", "tab", "focus", "mouse", "emptied"] {
+            WebHandover.now = was
+            let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r), view = window.view
+            WebHandover.now = { ProcessInfo.processInfo.systemUptime + 5 }   // past the time in which a new window takes no press
+            _ = await js(view, "(window.HEARD=0,['keydown','mousedown','focusout'].forEach(t=>addEventListener(t,e=>{HEARD++;if(t==='keydown')e.preventDefault()})),1)")
+            try await focuses(r, window, "u")
+            try await inserts(window, "first")
+            switch way {
+            case "enter", "tab":
+                let key = way == "tab" ? ("\t", UInt16(48)) : ("\r", 36)
+                view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + 4,
+                                                                  windowNumber: r.window.windowNumber, context: nil, characters: key.0, charactersIgnoringModifiers: key.0, isARepeat: false, keyCode: key.1)))
+            case "focus": _ = await js(view, "(f.focus(),1)")
+            case "mouse":   // in the field itself, so it keeps the focus
+                let y = await js(view, "Math.round(u.getBoundingClientRect().top+12)"), top = try XCTUnwrap(Double(y))
+                let at = view.convert(NSPoint(x: 60, y: view.isFlipped ? top : view.bounds.height - top), to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + 4, windowNumber: r.window.windowNumber,
+                                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                    if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+                }
+            default: break
+            }
+            if way != "emptied" {
+                let isHeard = await until { await self.js(view, "HEARD>0") == "true" }
+                XCTAssertTrue(isHeard, way)
+            }
+            _ = await js(view, "(u.value='\(way == "emptied" ? "" : "next")',u.focus(),1)")
+            try await inserts(window, "second")
+            await copies(window, "'first'", "u.value")
+            XCTAssertTrue(r.commands.giveBack(r.id))
+            let seen = try await r.send("web.snapshot", block: id)
+            for name in ["User", "Copy1", "Copy2"] {
+                XCTAssertEqual(node(seen, name)["filled"], .bool(true), "\(way) \(name)")
+                XCTAssertTrue(node(seen, name)["value"] == nil, "\(way) \(name)")
+            }
+            XCTAssertEqual(node(seen, "Free")["value"], .string("free words"), way)
+        }
+    }
+
+    /// #3708: what was only on the way to a value hides no other field.
+    func testAStageOfATextHidesNothingElse() async throws {
+        let r = try await opened("/form", at: Self.own), (window, id, _, _) = try await pair(r)
+        try await focuses(r, window, "u")
+        for (text, all) in [("1", "1"), ("2", "12"), ("0", "120"), ("0", "1200")] {
+            try await inserts(window, text)
+            let isIn = await until { await self.js(window.view, "u.value.length") == "\(all.count)" }
+            XCTAssertTrue(isIn)
+        }
+        await copies(window, "'1'", "'1200'")
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        let seen = try await r.send("web.snapshot", block: id)
+        XCTAssertEqual(node(seen, "Copy1")["value"], .string("1"))
+        for name in ["User", "Copy2"] {
+            XCTAssertEqual(node(seen, name)["filled"], .bool(true), name)
+            XCTAssertTrue(node(seen, name)["value"] == nil, name)
+        }
     }
 
     /// Where our script never ran nobody knows what was typed.

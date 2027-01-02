@@ -377,6 +377,22 @@ import XCTest
         XCTAssertEqual(e.string, "more")
     }
 
+    /// #3708: what leads the page elsewhere closes its window first. Of a page the person opened: Back is dead on any other.
+    func testBackAndForwardCloseTheWindowOfThePage() async throws {
+        let r = try rig(), id = try await opened(r, "/one"), field = try XCTUnwrap(tab?.field)
+        pages.submit(r.server.url("/two"), in: field)
+        let isTwo = await settled("two")
+        XCTAssertTrue(isTwo)
+        let block = try XCTUnwrap((pages.engine as? AgentWebBlocks)?.blocks.blocks[id])
+        for (back, title) in [(true, "one"), (false, "two")] {
+            block.window = WebBlock(windowOf: block, block.view.configuration)
+            pages.step(id, back: back)
+            XCTAssertTrue(block.window == nil, title)
+            let there = await settled(title)
+            XCTAssertTrue(there, title)
+        }
+    }
+
     func testBackForwardReloadAndStop() async throws {
         let r = try rig(), id = try await opened(r, "/one"), field = try XCTUnwrap(tab?.field)
         XCTAssertEqual(tab?.moves?.canGoBack, false)
