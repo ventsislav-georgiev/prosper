@@ -78,7 +78,7 @@ extension AgentWindowD1Tests {
                 let f = sidebarFrames(host, names)
                 cut = names.first { n in
                     guard let r = f.rows[n] else { return false }
-                    return r.intersects(f.area) && r.intersection(f.area).height > r.height * 0.6 && !f.area.insetBy(dx: 0, dy: -1).contains(r)
+                    return r.intersects(f.area) && r.intersection(f.area).height > r.height * 0.6 && !f.area.insetBy(dx: 0, dy: -3).contains(r)   // #3656: up to 5 % short is whole
                 }
             }
             guard let n = cut else { return XCTFail("no height left a row mostly shown but cut by the edge") }

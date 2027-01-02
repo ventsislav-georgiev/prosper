@@ -13,7 +13,7 @@
   {
    "name": "visibility-half-threshold",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": ".onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 1)",
+   "old": ".onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 0.95)",
    "new": ".onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 0.5)",
    "expect": "killed",
    "note": "AgentWindowD1Tests/testSidebarSwitchToAPartlyVisibleRowScrollsItIntoView: a cut row counts as visible, no scroll"

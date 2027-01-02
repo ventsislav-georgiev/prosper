@@ -26,11 +26,11 @@ final class AgentSidebarRowAskTests: XCTestCase {
         var inView: Bool { m.sidebarFullyVisible.contains(item) }
     }
 
-    private func withRig(height: CGFloat = 600, _ body: (Rig) throws -> Void) throws {
+    private func withRig(height: CGFloat = 600, oneLine: Bool = false, _ body: (Rig) throws -> Void) throws {
         try w.withCachePrefs {
             let (st, m, win, _) = w.rowRig((1...40).map { "s\($0)" })
             defer { win.contentView = nil; win.close(); m.close(); AgentSidebarList.scrollProbe = nil }
-            _ = st
+            if oneLine { st.details = AgentIslandRowDetailsSection.toggles.reduce(into: st.details) { $0[keyPath: $1.path] = false } }
             m.makeMap = {   // nothing of this Mac is read
                 AgentMapModel(pool: {
                     AgentMapPool(open: { AgentMapReader(read: { _, _ in Task { nil } }, close: {}) }, levels: { _ in [] }, limits: { _, _ in AgentPlanLimits(groups: []) })
@@ -85,8 +85,8 @@ final class AgentSidebarRowAskTests: XCTestCase {
     }
 
     func testARowAskedForBeforeTheListIsLaidOutComesIntoView() throws {
-        for turns in [0, 1, 3, 12] {
-            try withRig { r in
+        for (turns, oneLine) in [(0, false), (1, false), (3, false), (12, false), (3, true)] {
+            try withRig(oneLine: oneLine) { r in
                 r.m.setCollapsed(r.section, true)
                 r.turn(8)
                 var scrolled: [AgentSidebarList.ItemID] = []
@@ -96,7 +96,7 @@ final class AgentSidebarRowAskTests: XCTestCase {
                 r.turn(turns)
                 r.host.held = false
                 for _ in 0..<200 where !r.inView || r.m.rowToShow != nil { r.turn() }
-                XCTAssertTrue(r.inView, "held back for \(turns) turns: \(said(r, scrolled))")
+                XCTAssertTrue(r.inView, "held back for \(turns) turns, one line: \(oneLine): \(said(r, scrolled))")
                 XCTAssertEqual(Set(scrolled), [r.item])
                 XCTAssertLessThanOrEqual(scrolled.count, AgentRowAsk.most)
                 XCTAssertTrue(r.m.rowToShow == nil && r.m.rowAsk == nil, "done: \(said(r, scrolled))")

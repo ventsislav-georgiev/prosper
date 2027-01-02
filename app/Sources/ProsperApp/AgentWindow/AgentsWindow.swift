@@ -1933,7 +1933,7 @@ struct AgentSidebarView: View {
 }
 
 /// #3656: a row asked for from the agents map, until it is wholly in view. One scroll was not always enough (CI: it
-/// was sent and the row never came; why is not known). So it is asked again on the next main turns and then as the list's
+/// was sent and the row never counted as whole; see the threshold below). So it is asked again on the next main turns and then as the list's
 /// layout or its visible rows change, at most `most` times and with no timer. It ends also when the row is listed or
 /// unfolded no more, when something else is selected, when the list goes, and when the person scrolls.
 @MainActor
@@ -2177,7 +2177,9 @@ struct AgentSidebarList: View, Equatable {
         }
         // #2131: SwiftUI calls this only when the set of wholly visible rows changes (a scroll, a list change), not on a
         // switch; a row built by the lazy stack's prefetch or cut by an edge is not in it, so it is still scrolled to.
-        .onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 1) { [weak model] in
+        // #3656: not 1: on a display with one pixel a point the list rests on whole points and a row can begin at a half one, so a row
+        // scrolled to stayed half a point short of whole for good. A share of the height: this one fits rows from 10 points up.
+        .onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 0.95) { [weak model] in
             model?.sidebarFullyVisible = Set($0)
             model?.rowAsk?.look()
         }
