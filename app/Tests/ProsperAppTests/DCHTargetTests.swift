@@ -23,7 +23,7 @@ final class DCHTargetTests: XCTestCase {
                              "DchListRow.swift", "SessionFeed.swift"]
     static let dchFiles = ["AgentIslandPoller.swift", "AgentRemoteFollow.swift", "AgentSession.swift", "DchBackends.swift",
                            "DchCommand.swift", "DchHere.swift", "DchListMapping.swift",   // #3298: DchHere; #2708: the library row mapping
-                           "DchListRow.swift", "DchNames.swift", "DchPutFile.swift", "DchPutImage.swift", "LoginPath.swift",   // #3173, #3309
+                           "DchListRow.swift", "DchNames.swift", "DchPutFile.swift", "DchPutImage.swift", "DchSay.swift", "LoginPath.swift",   // #3173, #3309, #3669
                            "PromptReader.swift", "SessionActions.swift",   // #2707: a host's prompt reader and session actions
                            "SessionEnvContributor.swift",   // #2644: DCH's env port, out of AgentIslandController.swift
                            "SessionFeed.swift",
