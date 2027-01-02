@@ -1168,7 +1168,7 @@ private extension ControlReply {
     /// WebKit spells an address its own way, and the typed load must not be taken for a move of the old page.
     func testATypedAddressComesHoweverItIsSpelled() async throws {
         let r = try rig()
-        for (typed, comes) in [(Self.other, Self.other + "/"), ("http://WWW.Other.test:80/a b", Self.other + "/a%20b"), (Self.other + "/\u{e9}?q=\u{fc}", Self.other + "/%C3%A9?q=%C3%BC"),
+        for (typed, comes) in [(Self.other, Self.other + "/"), ("http://WWW.Other.test:80/a/../b", Self.other + "/b"), (Self.other + "/\u{e9}?q=\u{fc}", Self.other + "/%C3%A9?q=%C3%BC"),
                                (Self.other + "/q#part", Self.other + "/q#part"), (Self.address(Self.other, "/r", to: Self.other + "/end"), Self.other + "/end")] {
             try await atStopped(r)
             let answer = await r.commands.go(r.id, to: typed)
